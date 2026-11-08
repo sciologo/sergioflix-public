@@ -51,9 +51,15 @@ if "%PERFIL%"=="" (
 )
 
 rem -------------------------------------------------- direccion de la videoteca
+set "MODO_JUEGOS="
+if /i "%~3"=="--juegos" set "MODO_JUEGOS=--juegos"
+if not "%~3"=="" if not defined MODO_JUEGOS (
+  echo   El tercer argumento admite solo --juegos.
+  exit /b 1
+)
 echo.
 echo   Ajustando la direccion de la videoteca...
-".venv\Scripts\python.exe" -X utf8 -m tizen.direccion
+".venv\Scripts\python.exe" -X utf8 -m tizen.direccion %MODO_JUEGOS%
 if errorlevel 1 goto :error
 
 rem ------------------------------------------------------------------ conectar
@@ -67,8 +73,10 @@ if errorlevel 1 goto :sinTele
 rem ----------------------------------------------------------------- empaquetar
 echo.
 echo   Empaquetando...
-call "%TIZENBAT%" build-web -- "private\tizen-app"
-if errorlevel 1 goto :error
+if not defined MODO_JUEGOS (
+  call "%TIZENBAT%" build-web -- "private\tizen-app"
+  if errorlevel 1 goto :error
+)
 call "%TIZENBAT%" package -t wgt -s "%PERFIL%" -- "private\tizen-app\.buildResult"
 if errorlevel 1 goto :sinFirma
 

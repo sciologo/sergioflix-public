@@ -54,15 +54,25 @@ def test_tizen_preparation_keeps_templates_generic_and_output_private(tmp_path, 
     settings = SimpleNamespace(lan_ip="192.168.50.10", media_port=8765)
     destination = direccion.prepare(settings)
     assert destination == tmp_path / "private" / "tizen-app"
-    assert "http://192.168.50.10:8765" in (destination / "arranque.js").read_text(encoding="utf-8")
-    assert ">192.168.50.10</tizen:allow-navigation>" in (destination / "config.xml").read_text(encoding="utf-8")
+    startup = destination / "arranque.js"
+    config = destination / "config.xml"
+    assert "http://192.168.50.10:8765" in startup.read_text(encoding="utf-8")
+    assert ">192.168.50.10</tizen:allow-navigation>" in config.read_text(encoding="utf-8")
+    assert "var JUEGOS = false;" in startup.read_text(encoding="utf-8")
+    assert "application.launch" not in config.read_text(encoding="utf-8")
     assert not (destination / "author-signature.xml").exists()
     assert all((templates / name).read_bytes() == data for name, data in before.items())
     build = destination / ".buildResult"
     build.mkdir()
     (build / "stale.wgt").write_bytes(b"stale generated package")
+    assert direccion.prepare(settings, juegos=True) == build
+    assert not (build / "stale.wgt").exists()
+    assert "var JUEGOS = true;" in (build / "arranque.js").read_text(encoding="utf-8")
+    assert 'name="http://tizen.org/privilege/application.launch"' in (build / "config.xml").read_text(encoding="utf-8")
     direccion.prepare(settings)
     assert not build.exists()
+    assert "var JUEGOS = false;" in startup.read_text(encoding="utf-8")
+    assert "application.launch" not in config.read_text(encoding="utf-8")
 
 
 def test_ffmpeg_can_be_installed_on_path(tmp_path, monkeypatch):

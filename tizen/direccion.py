@@ -3,6 +3,7 @@
 Las plantillas públicas permanecen genéricas. Certificados, firmas y el paquete
 se generan en private/tizen-app; nunca se reescriben dentro del árbol público.
 """
+import argparse
 import ipaddress
 import re
 import shutil
@@ -10,7 +11,7 @@ import shutil
 from app.settings import ROOT, Settings
 
 
-def prepare(settings):
+def prepare(settings, *, juegos=False):
     """Copia las plantillas y actualiza URL y navegación antes del empaquetado."""
     ipaddress.IPv4Address(settings.lan_ip)
     source = ROOT / "tizen" / "app"
@@ -21,6 +22,10 @@ def prepare(settings):
         if not build.resolve().is_relative_to((ROOT / "private").resolve()):
             raise RuntimeError("La salida Tizen queda fuera de private/.")
         shutil.rmtree(build)
+    # El arranque es estático. El piloto se puede firmar directamente desde
+    # una carpeta limpia incluso si build-web falla en el SDK instalado.
+    if juegos:
+        destination = build
     shutil.copytree(source, destination, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(".buildResult", "*-signature.xml", "signature1.xml", "*.wgt"))
     script = destination / "arranque.js"
@@ -29,6 +34,11 @@ def prepare(settings):
                          script.read_text(encoding="utf-8"), count=1)
     if count != 1:
         raise RuntimeError("No se encontró la dirección en la plantilla Tizen.")
+    if juegos:
+        flag = "var JUEGOS = false;"
+        if text.count(flag) != 1:
+            raise RuntimeError("No se encontró la opción Juegos en la plantilla Tizen.")
+        text = text.replace(flag, "var JUEGOS = true;")
     script.write_text(text, encoding="utf-8")
     config = destination / "config.xml"
     text, count = re.subn(r"(<tizen:allow-navigation>)[^<]*(</tizen:allow-navigation>)",
@@ -36,12 +46,20 @@ def prepare(settings):
                          config.read_text(encoding="utf-8"), count=1)
     if count != 1:
         raise RuntimeError("No se encontró allow-navigation en la plantilla Tizen.")
+    if juegos:
+        marker = "<!-- permiso-juegos -->"
+        if text.count(marker) != 1:
+            raise RuntimeError("No se encontró el permiso Juegos en la plantilla Tizen.")
+        text = text.replace(marker, '<tizen:privilege name="http://tizen.org/privilege/application.launch"/>')
     config.write_text(text, encoding="utf-8")
     return destination
 
 
 def main():
-    destination = prepare(Settings())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--juegos", action="store_true", help="Muestra la entrada a Moonlight en el arranque.")
+    args = parser.parse_args()
+    destination = prepare(Settings(), juegos=args.juegos)
     print("Arranque Tizen preparado en " + str(destination.relative_to(ROOT)))
     return 0
 

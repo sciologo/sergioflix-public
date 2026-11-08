@@ -12,6 +12,7 @@ la raíz del proyecto, salvo que se indique otra carpeta.
 4. [Configurar fuentes y funciones opcionales](#configurar-fuentes-y-funciones-opcionales)
 5. [Aplicación Android y Chromecast](#aplicación-android-y-chromecast)
 6. [Aplicación Samsung Tizen](#aplicación-samsung-tizen)
+   - [Juegos en la red local](#juegos-en-la-red-local)
 7. [Uso cotidiano](#uso-cotidiano)
 8. [Configuración](#configuración)
 9. [API y organización del código](#api-y-organización-del-código)
@@ -258,6 +259,43 @@ Cambiar solo `tv/app.js` o `tv/style.css` se entrega al reabrir la app con el
 servidor disponible. Cambiar la dirección del servidor o el propio arranque exige
 volver a preparar el paquete. La aceptación de certificados y los pasos concretos
 del modo desarrollador dependen del modelo y de las herramientas Samsung.
+
+### Juegos en la red local
+
+La opción **Juegos** del arranque Tizen abre el cliente comunitario
+[Moonlight Tizen](https://github.com/brightcraft/moonlight-tizen). El PC ejecuta el
+emulador y [Sunshine](https://github.com/LizardByte/Sunshine) transmite su pantalla
+y audio a la TV por la red local. Empareja el joystick inalámbrico con Windows.
+Desde que se abre el emulador, el joystick controla el menú de juegos y la partida.
+
+1. Instala [DuckStation](https://github.com/stenzek/duckstation) para PS1 y
+   configura el mando, la BIOS de tu consola y la carpeta de tus juegos. Comprueba
+   que puedes elegir y abrir un juego desde su interfaz Big Picture en el PC.
+   Para PS2 se puede configurar [PCSX2](https://github.com/PCSX2/pcsx2) como una
+   segunda aplicación de Sunshine, con su propia BIOS y biblioteca.
+2. En el [panel local de Sunshine](https://localhost:47990), añade una aplicación
+   llamada **PlayStation 1**. En **Command** indica la ruta completa al ejecutable
+   de DuckStation entre comillas y añade `-bigpicture` después de las comillas.
+   En **Working Directory** indica la carpeta donde se instaló el emulador.
+   Mantén Sunshine en la red local.
+3. Instala el [paquete estándar de Moonlight](https://github.com/brightcraft/moonlight-tizen/wiki/Installation-Guide)
+   en una Samsung con Tizen 5.5 o posterior. El acceso abre el identificador
+   `MoonLightS.MoonlightWasm` del paquete de BrightCraft. Abre Moonlight, añade
+   el PC y confirma su PIN en Sunshine. Antes de actualizar SergioFlix, prueba
+   **PlayStation 1** desde Moonlight con video, audio y mando desde el sofá.
+   Como punto de partida en Wi-Fi, prueba 720p, 60 fps y H.264.
+4. Instala el arranque de SergioFlix con el mismo perfil de firma de la TV y la
+   opción `--juegos`. Sustituye la IP de ejemplo por la del televisor:
+
+   ```powershell
+   & '.\Instalar en televisor.cmd' 192.168.1.50 MiPerfilSamsung --juegos
+   ```
+
+   Al abrir SergioFlix, elige **Juegos** con el mando de la TV. En Moonlight,
+   selecciona el PC y **PlayStation 1**. Una vez visible DuckStation, usa el
+   joystick conectado al PC. **Videoteca** abre la interfaz habitual. Para volver
+   al arranque que abre la videoteca directamente, vuelve a instalar con el mismo
+   perfil y sin el argumento `--juegos`.
 
 ## Uso cotidiano
 

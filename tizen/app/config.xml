@@ -11,7 +11,7 @@
   Cada usuario debe firmar el paquete para sus propios dispositivos.
 -->
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://sergioflix.casa/tv" version="1.0.3" viewmodes="maximized">
+        id="http://sergioflix.casa/tv" version="1.0.4" viewmodes="maximized">
   <tizen:application id="SergioFlx1.SergioFlix" package="SergioFlx1" required_version="2.4"/>
   <tizen:profile name="tv"/>
   <content src="index.html"/>
@@ -24,6 +24,7 @@
                  encryption="disable" install-location="auto" hwkey-event="enable"/>
   <tizen:privilege name="http://tizen.org/privilege/internet"/>
   <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <!-- permiso-juegos -->
   <!-- Sin esto la aplicación no puede salir a la dirección de la videoteca. -->
   <access origin="*" subdomains="true"/>
   <!-- Tizen aplica una política de contenido estricta si no se declara ninguna, y con

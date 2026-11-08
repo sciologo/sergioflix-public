@@ -11,8 +11,12 @@
     <path d="M51.66,47.07 A19,19 0 1 1 31,66" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
   </svg>
   <div class="wordmark"><span class="light">SERGIO</span><span class="heavy">FLIX</span></div>
-  <div class="spinner"></div>
-  <p id="nota">Buscando tu videoteca…</p>
+  <div id="spinner" class="spinner"></div>
+  <p id="nota" aria-live="polite">Buscando tu videoteca…</p>
+  <div id="opciones" class="opciones" hidden>
+    <button id="videoteca" type="button">Videoteca</button>
+    <button id="juegos" type="button">Juegos</button>
+  </div>
   <div id="reintentar" class="reintentar" role="button" hidden>Reintentar</div>
   <p id="donde"></p>
 </div>
