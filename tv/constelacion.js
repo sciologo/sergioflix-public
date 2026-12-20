@@ -62,6 +62,12 @@
     }
 
     function cuadro() {
+      // Tras la transición queda el SVG. Evitar repintar el lienzo invisible.
+      if (logo && timer && Date.now() - inicio >= 1500) {
+        window.clearInterval(timer);
+        timer = null;
+        return;
+      }
       if (document.hidden) return;
       var t = quieto ? 3 : Math.max(0, Date.now() - inicio) / 1000;
       var pulso = 1 + .025 * sin(2.6 * t);
@@ -69,7 +75,7 @@
       ctx.globalCompositeOperation = 'lighter';
       for (var i = 0; i < recurso.puntos.length; i++) {
         var p = recurso.puntos[i], meta = metas[i];
-        var f = (t - p.fase * (logo ? .32 : .06)) / (logo ? 1.08 : .30);
+        var f = (t - p.fase * (logo ? .24 : .06)) / (logo ? .82 : .30);
         f = Math.max(0, Math.min(1, f));
         f = f * f * (3 - 2 * f);
         var a = p.angulo + t * (.55 + .38 * p.fase) + (1 - f) * 2.7;

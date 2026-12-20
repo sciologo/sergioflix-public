@@ -3086,12 +3086,28 @@ avanzar(1100);
 comprobar('Volver cancela las partículas y descarta el catálogo tardío',
           app.state.screen === 'home' && marcaTV.hidden && puntosMarca === puntosAlVolver &&
           app.state.rows === filasAntes);
+// El lanzador de Samsung no tiene conexión al servidor durante su arranque.
+['marca.svg', 'nombre.svg'].forEach(function (archivo) {
+  var local = fs.readFileSync(path.join(__dirname, '..', 'tizen', 'app', archivo), 'utf8');
+  var servido = fs.readFileSync(path.join(__dirname, '..', 'tv', archivo), 'utf8');
+  comprobar('el arranque sin red y la interfaz comparten ' + archivo,
+            local.replace(/\r/g, '') === servido.replace(/\r/g, ''));
+});
+// Si el catálogo tarda, el doble pliegue queda visible sin repintar el lienzo.
+var finMarca = global.ConstelacionTV(marcaTV, 'home');
+avanzar(1600);
+var puntosFinales = puntosMarca;
+avanzar(500);
+comprobar('la S de doble pliegue detiene sus partículas mientras continúa la carga',
+          !marcaTV.hidden && puntosFinales > puntosAlVolver && puntosFinales === puntosMarca);
+finMarca();
+comprobar('se puede retirar la marca después de terminar la animación', marcaTV.hidden);
 global.matchMedia = function () { return { matches: true }; };
 var cerrarDibujo = global.ConstelacionTV(marcaTV, 'list');
 var puntosQuietos = puntosMarca;
 avanzar(400);
 comprobar('con movimiento reducido se dibuja el símbolo una sola vez',
-          !marcaTV.hidden && puntosQuietos > puntosAlVolver && puntosQuietos === puntosMarca);
+          !marcaTV.hidden && puntosQuietos > puntosFinales && puntosQuietos === puntosMarca);
 cerrarDibujo(); delete global.matchMedia;
 comprobar('sin Canvas la carga puede usar la marca estática',
           global.ConstelacionTV(nodo('sin-canvas'), 'home') === null);

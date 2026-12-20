@@ -16,12 +16,10 @@ img { border: 0; }
 /* ------------------------------------------------------------------ marca */
 
 .brand-mark { display: block; }
-.wordmark { letter-spacing: 4px; white-space: nowrap; }
-.wordmark .light { font-weight: 300; color: #fff; }
-.wordmark .heavy { font-weight: 800; color: #e53d49; }
+.wordmark { display: block; height: auto; }
 
 #brand, #pair { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-#brand .wordmark { font-size: 46px; margin-top: 20px; }
+#brand .wordmark { width: 310px; margin-top: 20px; }
 #brand-note { font-size: 22px; color: #b9b8be; margin: 30px 0 0; max-width: 900px; }
 .brand-back { min-width: 190px; margin-top: 28px; padding: 14px 30px; border-radius: 30px;
               background: #e53d49; border: 3px solid #fff; color: #fff; font-size: 22px;
@@ -39,8 +37,17 @@ img { border: 0; }
 #constelacion { width: 49.12vh; height: 24.56vh; }
 #constelacion:not([hidden]) ~ .brand-mark, #constelacion:not([hidden]) ~ #brand-spinner,
 #brand.figura .wordmark { display: none; }
-#brand.animada .wordmark { font-size: 6.8vh; letter-spacing: .68vh; line-height: 1.1; margin-top: -2.6vh;
-                           animation: aparecer-marca 650ms ease-out both; }
+/* El símbolo vectorial ocupa el centro del lienzo al terminar la reunión de partículas. */
+#brand.animada:not(.figura) .brand-mark {
+  display: block; width: 16.8vh; height: 16.8vh; margin: -20.68vh 0 3.88vh;
+  animation: completar-marca 420ms 1.06s ease-out both;
+}
+#brand.animada:not(.figura) #constelacion { animation: completar-marca 420ms 1.06s ease-in reverse both; }
+@keyframes completar-marca { from { opacity: 0; } to { opacity: 1; } }
+#brand.animada .wordmark { width: 43vh; margin-top: -1.1vh; }
+#brand.animada .wordmark, #player-brand .brand-mark {
+  animation: aparecer-marca 560ms cubic-bezier(.23,1,.32,1) both;
+}
 @keyframes aparecer-marca { from { opacity: 0; transform: translateY(1.4vh); }
                             to { opacity: 1; transform: translateY(0); } }
 #brand.animada #brand-note { margin: 4.2vh 0 0; color: #b2b0b9; font-size: 2.78vh;
@@ -50,12 +57,14 @@ img { border: 0; }
 #assistant-sphere { width: 76px; height: 76px; }
 #assistant-sphere:not([hidden]) + svg { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  #brand.animada .wordmark { animation: none; }
+  #brand.animada .wordmark, #player-brand .brand-mark,
+  #brand.animada:not(.figura) .brand-mark { animation: none; }
+  #brand.animada:not(.figura) #constelacion { animation: none; opacity: 0; }
 }
 
 /* --------------------------------------------------------------- emparejar */
 
-#pair .wordmark { font-size: 34px; }
+#pair .wordmark { width: 230px; }
 #pair h1 { font-size: 46px; margin: 30px 0 14px; font-weight: 600; }
 #pair p { font-size: 23px; color: #b9b8be; margin: 0 0 6px; max-width: 1100px; line-height: 1.5; }
 #pair b { color: #fff; font-weight: 600; }
@@ -77,7 +86,7 @@ img { border: 0; }
 /* ------------------------------------------------------------------ inicio */
 
 .topbar { height: 74px; display: flex; align-items: center; }
-.topbar .wordmark { font-size: 26px; }
+.topbar .wordmark { width: 172px; }
 .topbar .left { display: flex; align-items: center; flex: none; cursor: pointer; }
 .topbar .brand-mark { margin-right: 12px; }
 #clock { margin-left: auto; font-size: 22px; color: #8d8c93; letter-spacing: 1px; }
@@ -156,7 +165,7 @@ img { border: 0; }
    panorámico entra completo en ambas vistas, incluso si solo hay un afiche. */
 #home .topbar { position: relative; z-index: 2; height: 5.85vw; padding: 0 4.4vw; }
 #home .brand-mark { width: 2.35vw; height: 2.35vw; margin-right: .7vw; }
-#home .wordmark { font-size: 1.76vw; letter-spacing: .21vw; }
+#home .wordmark { width: 11.6vw; }
 #home .nav { margin-left: 3.25vw; }
 #home .nav-item { margin-right: .66vw; padding: .65vw .88vw; font-size: 1.32vw; }
 #home .nav-item.active:after { bottom: 0; left: .88vw; right: .88vw; height: .17vw; }
@@ -370,6 +379,7 @@ img { border: 0; }
 .assistant-mark { flex: none; width: 78px; height: 78px; margin-right: 24px; border-radius: 22px;
                   display: flex; align-items: center; justify-content: center;
                   background: rgba(229,61,73,.1); border: 1px solid rgba(229,61,73,.35); color: #f07883; }
+.assistant-eyebrow img { width: 104px; height: auto; vertical-align: middle; }
 .assistant-eyebrow { margin-bottom: 6px; color: #d17e87; font-size: 14px; letter-spacing: 2.4px; }
 .assistant-heading h1 { margin: 0 0 5px; font-size: 38px; font-weight: 600; }
 .assistant-heading p { margin: 0; color: #aaa7b2; font-size: 21px; }
@@ -571,7 +581,7 @@ img { border: 0; }
 
 .overlay-brand { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #0a0a0b;
                  display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.overlay-brand .wordmark { font-size: 40px; margin-top: 18px; }
+.overlay-brand .wordmark { width: 270px; margin-top: 18px; }
 #player-note { font-size: 24px; color: #dedde2; margin-top: 26px; max-width: 1100px; text-align: center; line-height: 1.5; }
 #player-action { margin-top: 30px; justify-content: center; }
 

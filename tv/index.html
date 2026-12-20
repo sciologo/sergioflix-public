@@ -3,19 +3,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
+<link rel="icon" href="marca.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- La S de la marca, trazada en SVG: la misma que el icono de la aplicación. -->
+<!-- La marca estática permanece disponible si el televisor no admite Canvas. -->
 <div id="brand" class="screen">
   <img id="brand-art" alt="" hidden>
   <canvas id="constelacion" width="544" height="272" aria-hidden="true" hidden></canvas>
-  <svg class="brand-mark" width="112" height="112" viewBox="0 0 100 100">
-    <path d="M69,34 A19,19 0 1 0 48.34,52.93" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-    <path d="M51.66,47.07 A19,19 0 1 1 31,66" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-  </svg>
-  <div class="wordmark"><span class="light">SERGIO</span><span class="heavy">FLIX</span></div>
+  <img class="brand-mark" width="112" height="112" src="marca.svg" alt="">
+  <img class="wordmark" src="nombre.svg" alt="SergioFlix">
   <div id="brand-spinner" class="spinner"></div>
   <p id="brand-note" role="status">Conectando con tu videoteca…</p>
   <div id="brand-percent" role="progressbar" aria-label="Carga de la videoteca" hidden></div>
@@ -23,11 +21,8 @@
 </div>
 
 <div id="pair" class="screen" hidden>
-  <svg class="brand-mark" width="72" height="72" viewBox="0 0 100 100">
-    <path d="M69,34 A19,19 0 1 0 48.34,52.93" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-    <path d="M51.66,47.07 A19,19 0 1 1 31,66" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-  </svg>
-  <div class="wordmark"><span class="light">SERGIO</span><span class="heavy">FLIX</span></div>
+  <img class="brand-mark" width="72" height="72" src="marca.svg" alt="">
+  <img class="wordmark" src="nombre.svg" alt="SergioFlix">
   <h1>Conecta tu televisor</h1>
   <p>En tu videoteca abre el panel y pulsa <b>Conectar televisor</b>.</p>
   <p>Escribe aquí el código de ocho dígitos.</p>
@@ -40,11 +35,8 @@
 <div id="home" class="screen" hidden>
   <div class="topbar pad">
     <div id="brand-home" class="left" role="button" aria-label="Inicio">
-      <svg class="brand-mark" width="34" height="34" viewBox="0 0 100 100">
-        <path d="M69,34 A19,19 0 1 0 48.34,52.93" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-    <path d="M51.66,47.07 A19,19 0 1 1 31,66" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-      </svg>
-      <div class="wordmark"><span class="light">SERGIO</span><span class="heavy">FLIX</span></div>
+      <img class="brand-mark" width="34" height="34" src="marca.svg" alt="">
+      <img class="wordmark" src="nombre.svg" alt="SergioFlix">
     </div>
     <div id="nav" class="nav" role="navigation" aria-label="Secciones principales">
       <div id="nav-home" class="nav-item" role="button">Inicio</div>
@@ -142,7 +134,7 @@
           <circle cx="22" cy="50" r="3" fill="currentColor"/>
         </svg>
       </div>
-      <div><div class="assistant-eyebrow">SERGIOFLIX · BÚSQUEDA INTELIGENTE</div>
+      <div><div class="assistant-eyebrow"><img src="nombre.svg" alt="SergioFlix"> · BÚSQUEDA INTELIGENTE</div>
         <h1>¿Qué quieres ver?</h1><p>Describe lo que te apetece. Descubre por qué encaja cada título.</p></div>
     </div>
     <div class="assistant-search">
@@ -205,11 +197,8 @@
   <div id="subtitle" class="subtitle"></div>
   <div id="subtitle-preview" class="subtitle" hidden>¿Tú también viste la señal?</div>
   <div id="player-brand" class="overlay-brand">
-    <svg class="brand-mark" width="96" height="96" viewBox="0 0 100 100">
-      <path d="M69,34 A19,19 0 1 0 48.34,52.93" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-    <path d="M51.66,47.07 A19,19 0 1 1 31,66" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
-    </svg>
-    <div class="wordmark"><span class="light">SERGIO</span><span class="heavy">FLIX</span></div>
+    <img class="brand-mark" width="96" height="96" src="marca.svg" alt="">
+    <img class="wordmark" src="nombre.svg" alt="SergioFlix">
     <div id="player-spinner" class="spinner"></div>
     <p id="player-note">Preparando…</p>
     <div id="player-action" class="acciones" hidden></div>
