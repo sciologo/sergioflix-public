@@ -1603,7 +1603,8 @@
     var vista = window.visualViewport;
     var ancho = (vista && vista.width) || window.innerWidth || 1920;
     var alto = (vista && vista.height) || window.innerHeight || 1080;
-    var compacto = state.assistantEditing || (alto < ancho * 0.45 && !state.assistantResults.length);
+    var enBoton = state.assistantZone === 'submit' && !state.assistantBusy;
+    var compacto = state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
     var resultados = state.assistantResults.length && !state.assistantEditing;
     var escala = Math.min(ancho / 1920, alto / (compacto ? 506 : 1080));
     var modal = el('assistant-modal');
@@ -1629,7 +1630,7 @@
 
   function ayudaConsulta() {
     el('assistant-status').textContent = el('assistant-input').value ?
-      'Pulsa OK para buscar' : 'Escribe o usa el micrófono del teclado';
+      'Selecciona Buscar o pulsa Hecho en el teclado' : 'Escribe o usa el micrófono del teclado';
   }
 
   function cerrarAsistente(reanudar) {
@@ -1637,7 +1638,7 @@
     state.assistantOpen = false; state.assistantEditing = false; state.assistantBusy = false;
     el('assistant-overlay').hidden = true;
     detenerEsfera();
-    try { el('assistant-input').blur(); } catch (error) { /* DOM mínimo de prueba */ }
+    try { el('assistant-input').blur(); el('assistant-submit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     if (reanudar && state.assistantResume && state.screen === 'player' && state.playing)
       try { el('video').play(); } catch (error) { /* algunos Tizen exigen el mando */ }
     state.assistantResume = false;
@@ -1699,6 +1700,7 @@
 
   function focusAsistente() {
     state.assistantZone = 'results';
+    el('assistant-submit').blur();
     detenerEsfera(); ajustarAsistente();
     el('assistant-position').textContent = (state.assistantIndex + 1) + ' / ' + state.assistantResults.length;
     el('assistant-box').className = 'assistant-box';
@@ -1737,9 +1739,10 @@
       el('assistant-status').textContent = resumenAsistente();
     }
     ajustarAsistente();
-    try { el('assistant-input').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     el('assistant-box').className = 'assistant-box';
-    el('assistant-submit').className = 'assistant-submit focus';
+    var boton = el('assistant-submit');
+    boton.className = 'assistant-submit focus';
+    if (document.activeElement !== boton) boton.focus();
   }
 
   function enviarAsistente() {
@@ -1753,7 +1756,7 @@
     // Solo enviar otra consulta reemplaza los resultados de la búsqueda anterior.
     state.assistantResults = []; state.assistantIndex = 0; state.assistantStartMs = null;
     detenerEsfera(); mostrarEsfera();
-    try { input.blur(); } catch (error) { /* DOM mínimo de prueba */ }
+    try { input.blur(); el('assistant-submit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
     el('assistant-status').textContent = 'Buscando títulos y preparando el porqué de cada elección…';
@@ -1799,6 +1802,15 @@
   }
 
   function tecladoAsistente(code, event) {
+    // Tizen distingue Hecho y Cancelar del teclado de las teclas del mando.
+    // Cerrar el teclado deja Buscar al alcance sin enviar el texto.
+    if (code === 65385 && state.assistantEditing) {
+      seleccionarBuscarAsistente(); event.preventDefault(); return;
+    }
+    if (code === 65376 && (state.assistantEditing || state.assistantZone === 'submit')) {
+      if (!event.isComposing) enviarAsistente();
+      event.preventDefault(); return;
+    }
     if (state.assistantEditing) {
       // Backspace pertenece al campo: dejar el borrado nativo sin cerrar el asistente.
       if (code === 8 || event.isComposing || code === 229) return;
@@ -4805,7 +4817,12 @@
     el('search-submit').onclick = buscar;
     el('gpt-launcher').onclick = abrirAsistente;
     el('assistant-submit').onclick = enviarAsistente;
-    el('assistant-submit').onmouseover = seleccionarBuscarAsistente;
+    // El puntero solo resalta el botón por CSS. Cambiar de modo al pasar
+    // encima movía el botón antes del clic y cerraba el teclado nativo.
+    el('assistant-submit').onmousedown = function (event) { event.preventDefault(); };
+    el('assistant-submit').onfocus = function () {
+      if (state.assistantZone !== 'submit') seleccionarBuscarAsistente();
+    };
     el('ia-close').onclick = function () { cerrarAsistente(true); };
     el('assistant-input').onfocus = function () {
       if (!state.assistantOpen || state.assistantBusy) return;

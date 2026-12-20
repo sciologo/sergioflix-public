@@ -1311,6 +1311,17 @@ var campoGPT = doc.getElementById('assistant-input');
 var peticionesAntesDeBorrarGPT = servidor.llamadas.length;
 campoGPT.value = 'Un misterio con final inesperado';
 campoGPT.oninput(); avanzar(120);
+var botonEnviarIA = doc.getElementById('assistant-submit');
+if (botonEnviarIA.onmouseover) botonEnviarIA.onmouseover();
+comprobar('apuntar a Buscar conserva el teclado y la posición del botón hasta el clic',
+          doc.activeElement === campoGPT && app.state.assistantEditing &&
+          doc.getElementById('assistant-status').textContent.indexOf('OK') < 0);
+tecla(65385);
+comprobar('Cancelar en el teclado de Tizen deja Buscar enfocado sin enviar',
+          app.state.assistantZone === 'submit' && doc.activeElement === botonEnviarIA &&
+          campoGPT.value === 'Un misterio con final inesperado' &&
+          servidor.llamadas.length === peticionesAntesDeBorrarGPT);
+tecla(37);
 comprobar('el dictado conserva el espacio del teclado sin enviar consultas',
           doc.getElementById('assistant-overlay').className.indexOf('writing') >= 0 &&
           !esferaTV.hidden && servidor.llamadas.length === peticionesAntesDeBorrarGPT);
@@ -1399,7 +1410,10 @@ tecla(10225); avanzar(100);
 // Al reabrir se enfoca la búsqueda anterior; subir dos veces permite editarla.
 tecla(38); tecla(38);
 doc.getElementById('assistant-input').value = 'Muéstrame películas de Robert De Niro';
-tecla(13);
+var enviosAntesDeHecho = consultasIA();
+tecla(65376); tecla(65376);
+comprobar('Hecho en el teclado de Tizen envía una sola búsqueda aunque se repita',
+          consultasIA() === enviosAntesDeHecho + 1);
 comprobar('la esfera acompaña la petición del asistente', app.state.assistantBusy && !esferaTV.hidden);
 avanzar(800);
 comprobar('al responder el asistente se retira la esfera', esferaTV.hidden);
@@ -1413,6 +1427,9 @@ comprobar('GPT muestra las veinte elecciones en el orden recibido',
           doc.getElementById('assistant-status').textContent === '20 resultados');
 for (gptIndex = 0; gptIndex < 19; gptIndex++) tecla(39);
 comprobar('el mando permite llegar a la vigésima elección de la IA', app.state.assistantIndex === 19);
+tecla(38); tecla(40);
+comprobar('al bajar a resultados se libera el foco nativo de Buscar',
+          app.state.assistantZone === 'results' && doc.activeElement !== botonEnviarIA);
 comprobar('cada tarjeta muestra el motivo propio sin mezclar títulos',
           doc.getElementById('assistant-reason0').textContent === eleccionesGPT[0].assistant_reason &&
           doc.getElementById('assistant-reason19').textContent === eleccionesGPT[19].assistant_reason);
