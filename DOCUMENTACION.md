@@ -254,6 +254,19 @@ la interfaz se actualiza desde allí. El JavaScript del televisor se mantiene en
 5. Abre SergioFlix en la TV. En el panel del PC genera una conexión para TV e
    introduce con el mando el código de ocho dígitos. Caduca a los cinco minutos.
 
+**Dictado opcional.** En equipos compatibles, añade `--voz` después del perfil del
+instalador para preparar un arranque con los permisos de micrófono y captura.
+Sin esa opción se conserva el acceso habitual con teclado. Instalar la variante
+requiere firmar con el mismo autor que la aplicación anterior.
+
+Desde la primera carátula pulsa izquierda para mostrar IA, baja a **Voz** y
+confirma con el botón central. Mantén pulsado el micrófono, espera «Habla ahora»,
+di la consulta y suelta. Con **Continuar** puedes añadir otra frase hasta llegar a 800 caracteres.
+Puedes buscar, repetir desde cero, editar o cancelar con Volver.
+El navegador puede procesar la voz en un servicio externo. El servidor recibe
+la consulta solo al confirmar Buscar. El modo directo usa Web Speech en español
+de México. No cambia el idioma ni el reconocimiento general del televisor.
+
 Cambiar solo `tv/app.js` o `tv/style.css` se entrega al reabrir la app con el
 servidor disponible. Cambiar la dirección del servidor o el propio arranque exige
 volver a preparar el paquete. La aceptación de certificados y los pasos concretos

@@ -235,6 +235,7 @@ require('../tv/constelacion.js');
 var haloTV = doc.getElementById('ia-halo');
 haloTV.getContext = pincelPrueba;
 require('../tv/ia.js');
+require('../tv/voz.js');
 eval(codigo);
 function porcentaje() { return parseInt(doc.getElementById('player-percent').textContent, 10); }
 function muestrasOrbita() { return JSON.parse(guardadoLocal['sergioflix.orbita.v1'] || '[[],[],[]]'); }
@@ -1297,6 +1298,83 @@ servidor.responder = function (url, datos) {
   } };
   return { status: 200, body: {} };
 };
+// Web Speech se habilita solo en el arranque con permisos. El doble entrega eventos como Tizen.
+(function () {
+  var intentos = [], campo = doc.getElementById('assistant-input'), copia = doc.getElementById('voice-copy');
+  var antes = servidor.llamadas.length, borrador = campo.value;
+  var ejemplo = 'Busca Películas que me gusten, que sean de ciencia ficción, que hablen sobre androides y que sean futuristas. Ojalá inspiradas en Isaac Asimov';
+  function Motor() {
+    intentos.push(this);
+    this.start = function () {};
+    this.abort = function () { this.cancelado = true; this.onend(); };
+  }
+  function abrirVoz() {
+    app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37); tecla(40); tecla(13);
+    return intentos[intentos.length - 1];
+  }
+  function dictar(motor, texto, parcial) {
+    var resultado = [{ transcript: texto }];
+    resultado.isFinal = !parcial;
+    motor.onresult({results: [resultado]});
+  }
+  window.SpeechRecognition = Motor;
+  comprobar('sin permisos de arranque se conserva solo IA', !window.VozTV.disponible());
+  window.location.search = '?voz=1';
+  var primero = abrirVoz();
+  comprobar('Voz se abre con Abajo y centro sin teclado', primero.lang === 'es-MX' &&
+    !app.state.assistantEditing && app.state.assistantZone === 'voz' && doc.activeElement !== campo);
+  primero.onaudiostart();
+  comprobar('espera audio del mando para indicar Habla ahora', doc.getElementById('voice-title').textContent === 'Habla ahora');
+  dictar(primero, 'parcial', true);
+  comprobar('no se muestra la hipótesis parcial', copia.textContent !== 'parcial');
+  tecla(10009); dictar(primero, 'tardío');
+  comprobar('Volver cancela voz y descarta resultados tardíos', primero.cancelado && campo.value === borrador &&
+    !app.state.assistantOpen && !copia.textContent);
+  var segundo = abrirVoz();
+  dictar(segundo, ejemplo);
+  comprobar('se revisa la consulta larga completa sin enviarla', copia.textContent === ejemplo &&
+    servidor.llamadas.length === antes && doc.activeElement.textContent === 'Buscar');
+  tecla(39); tecla(13);
+  var tercero = intentos[intentos.length - 1];
+  dictar(tercero, 'x'.repeat(800));
+  comprobar('un exceso al continuar conserva la primera parte', copia.textContent === ejemplo);
+  tecla(39); tecla(13);
+  dictar(intentos[intentos.length - 1], 'Sin terror.');
+  comprobar('Continuar añade otra frase sin perder el dictado', copia.textContent === ejemplo + ' Sin terror.');
+  tecla(39); tecla(39); tecla(39); tecla(13);
+  comprobar('Editar conserva las dos partes y devuelve el foco al teclado', app.state.assistantEditing &&
+    doc.activeElement === campo && campo.value === ejemplo + ' Sin terror.');
+  tecla(10009);
+  var cuarto = abrirVoz();
+  cuarto.onerror({error:'not-allowed'});
+  comprobar('el permiso denegado ofrece teclado sin borrar la consulta', doc.activeElement.textContent === 'Repetir' &&
+    campo.value === ejemplo + ' Sin terror.');
+  tecla(39); tecla(13);
+  comprobar('se puede seguir escribiendo tras un error', doc.activeElement === campo);
+  tecla(10009);
+  var sinAudio = abrirVoz();
+  avanzar(25200);
+  comprobar('sin audio se detiene la sesión sin enviar el borrador', sinAudio.cancelado &&
+    doc.activeElement.textContent === 'Repetir' && campo.value === ejemplo + ' Sin terror.');
+  tecla(10009);
+  var quinto = abrirVoz();
+  dictar(quinto, 'x'.repeat(800));
+  comprobar('acepta 800 caracteres completos', copia.textContent.length === 800);
+  tecla(39); tecla(13);
+  var sexto = intentos[intentos.length - 1];
+  comprobar('Repetir abre una sesión independiente', sexto !== quinto);
+  var corte = ejemplo.indexOf('Ojalá');
+  sexto.onresult({results: [[{transcript: ejemplo.slice(0, corte - 1)}], [{transcript: ejemplo.slice(corte)}]]});
+  comprobar('se combinan los segmentos finales antes de confirmar', copia.textContent === ejemplo);
+  tecla(13);
+  var enviadas = servidor.llamadas.slice(antes).filter(function (l) { return l.url.indexOf('assistant/search') >= 0; });
+  comprobar('solo Buscar envía una consulta con la frase completa', enviadas.length === 1 && enviadas[0].cuerpo.prompt === ejemplo);
+  tecla(10009); avanzar(100);
+  // Aislar las peticiones de este caso de las verificaciones históricas de escenas.
+  servidor.llamadas.splice(antes);
+  campo.value = borrador;
+  window.location.search = ''; delete window.SpeechRecognition;
+}());
 app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37);
 comprobar('al agotar el borde izquierdo aparece el acceso GPT',
           app.state.homeZone === 'assistant' && doc.getElementById('gpt-launcher').hidden === false);

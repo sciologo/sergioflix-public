@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
 <link rel="icon" href="marca.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=orbita-ia2">
+<link rel="stylesheet" href="style.css?v=voz1">
 </head>
 <body>
 
@@ -119,6 +119,9 @@
   <span>IA</span>
 </div>
 
+<button id="voice-launcher" type="button" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>Voz
+</button>
 <div id="assistant-overlay" class="assistant-overlay" role="dialog" aria-modal="true" aria-labelledby="assistant-title" hidden>
   <div id="assistant-modal" class="assistant-modal">
     <img class="ia-brand" src="marca.svg" alt="">
@@ -131,6 +134,11 @@
       </div>
       <div class="assistant-eyebrow">SergioFlix</div>
       <h1 id="assistant-title">¿Qué tienes en mente?</h1>
+    </div>
+    <div id="voice-panel" hidden>
+      <div aria-live="polite"><h2 id="voice-title"></h2><p id="voice-copy"></p></div>
+      <div id="voice-actions"></div>
+      <p class="voice-help">Volver para cancelar</p>
     </div>
     <div class="assistant-search">
       <div id="assistant-box" class="assistant-box">
@@ -251,5 +259,6 @@
 <script src="orbita.js"></script>
 <script src="constelacion.js"></script>
 <script src="ia.js"></script>
-<script src="app.js?v=orbita-ia2"></script>
+<script src="voz.js?v=1"></script>
+<script src="app.js?v=voz1"></script>
 </body></html>

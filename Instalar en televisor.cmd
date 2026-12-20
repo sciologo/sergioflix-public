@@ -53,7 +53,9 @@ if "%PERFIL%"=="" (
 rem -------------------------------------------------- direccion de la videoteca
 echo.
 echo   Ajustando la direccion de la videoteca...
-".venv\Scripts\python.exe" -X utf8 -m tizen.direccion
+set "VOZ="
+if /i "%~3"=="--voz" set "VOZ=--voz"
+".venv\Scripts\python.exe" -X utf8 -m tizen.direccion %VOZ%
 if errorlevel 1 goto :error
 
 rem ------------------------------------------------------------------ conectar

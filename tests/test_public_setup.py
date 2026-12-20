@@ -63,6 +63,14 @@ def test_tizen_preparation_keeps_templates_generic_and_output_private(tmp_path, 
     (build / "stale.wgt").write_bytes(b"stale generated package")
     direccion.prepare(settings)
     assert not build.exists()
+    direccion.prepare(settings, voz=True)
+    config = (destination / "config.xml").read_text(encoding="utf-8")
+    assert "privilege/mediacapture" in config and "privilege/microphone" in config
+    assert "/tv/?voz=1" in (destination / "arranque.js").read_text(encoding="utf-8")
+    assert all((templates / name).read_bytes() == data for name, data in before.items())
+    direccion.prepare(settings)
+    assert "mediacapture" not in (destination / "config.xml").read_text(encoding="utf-8")
+    assert "?voz" not in (destination / "arranque.js").read_text(encoding="utf-8")
 
 
 def test_ffmpeg_can_be_installed_on_path(tmp_path, monkeypatch):
