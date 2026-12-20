@@ -400,10 +400,42 @@ img { border: 0; }
 .assistant-overlay:not(.choices) .assistant-answer,
 .assistant-overlay:not(.choices) .assistant-results-view,
 .assistant-overlay:not(.choices) .assistant-help,
-.choices .assistant-mark, .choices .assistant-heading h1 { display: none; }
-.choices .assistant-eyebrow { margin: 55px 0 26px; }
-.choices .assistant-status { font-size: 22px; }
-.choices .assistant-results-view, .choices .assistant-answer { text-align: left; }
+.searching .assistant-search, .searching #assistant-title,
+.choices .assistant-heading h1, .choices:not(.refining) .assistant-search { display: none; }
+/* El texto nativo permanece disponible para voz, movimiento reducido y TV sin Canvas. */
+.searching:not(.writing) .assistant-mark { margin-top: 104px; }
+.searching .assistant-status { font-size: 52px; line-height: 72px; color: #eafaff; margin-top: 20px; }
+#ia-phrase { position: relative; display: block; width: 1440px; height: 360px;
+             margin: -252px auto 0; pointer-events: none; }
+#ia-phrase:not([hidden]) + .assistant-status { position: absolute; opacity: 0; pointer-events: none; }
+#ia-edit { display: none; position: absolute; top: 44px; right: 172px; cursor: pointer;
+           border: 1px solid #416080; border-radius: 32px; padding: 14px 28px;
+           font: inherit; font-size: 23px; color: #dbf7ff; background: #0c1a2e; }
+#ia-edit:focus, #ia-edit:hover { border-color: #85ddff; box-shadow: 0 0 0 3px #85ddff; }
+.choices:not(.refining) #ia-edit { display: block; }
+.choices .assistant-mark { width: 500px; height: 234px; margin: 38px auto 0; }
+.presenting .assistant-mark { animation: orbita-propuestas 280ms cubic-bezier(.23,1,.32,1) both; }
+.presenting .assistant-eyebrow, .presenting .assistant-status,
+.presenting .assistant-answer, .presenting .assistant-results-view {
+  animation: mostrar-propuestas 180ms 100ms cubic-bezier(.23,1,.32,1) both;
+}
+@keyframes mostrar-propuestas { from { opacity: 0; } to { opacity: 1; } }
+@keyframes orbita-propuestas {
+  /* Conservar centro y diámetro de la esfera de búsqueda en el primer cuadro. */
+  from { transform: translateY(210px) scale(2.22); }
+  to { transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .presenting .assistant-mark, .presenting .assistant-eyebrow,
+  .presenting .assistant-status, .presenting .assistant-answer,
+  .presenting .assistant-results-view { animation: none; }
+}
+.choices .assistant-eyebrow { margin: 0 auto; }
+.choices .assistant-status { margin-top: 6px; font-size: 24px; color: #c3eaff; }
+.choices .assistant-answer { text-align: center; max-height: 90px; }
+.choices .assistant-results-view { text-align: left; }
+.choices.refining .assistant-mark { width: 300px; height: 140px; margin-top: 10px; }
+.choices.refining .assistant-eyebrow { margin-bottom: 14px; }
 .assistant-answer { margin: 14px 4px 0; color: #f1f0f4; font-size: 22px; line-height: 30px;
                     max-height: 60px; overflow: hidden; }
 .assistant-results-view { margin-top: 20px; height: 510px; overflow: hidden; }

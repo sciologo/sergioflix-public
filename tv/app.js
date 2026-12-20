@@ -1612,13 +1612,16 @@
     modal.style.left = ((ancho - 1920 * escala) / 2 + (vista && vista.offsetLeft || 0)) + 'px';
     modal.style.top = (vista && vista.offsetTop || 0) + 'px';
     el('assistant-overlay').className = 'assistant-overlay' +
+      (state.assistantBusy ? ' searching' : '') + (resultados && enBoton ? ' refining' : '') +
       (resultados ? ' choices' : compacto ? ' writing' : '');
   }
 
   function mostrarEsfera() {
     ajustarAsistente();
-    if (!esferaIA && window.OrbitaIA)
-      esferaIA = window.OrbitaIA(el('assistant-sphere'), state.assistantBusy ? 'buscando' : 'escritura');
+    var modo = state.assistantBusy ? 'buscando' :
+      state.assistantZone === 'results' ? 'propuestas' : 'escritura';
+    if (!esferaIA && window.OrbitaIA) esferaIA = window.OrbitaIA(el('assistant-sphere'), modo);
+    if (esferaIA) esferaIA.modo(modo);
   }
 
   function ajustarConsulta() {
@@ -1638,7 +1641,7 @@
     state.assistantOpen = false; state.assistantEditing = false; state.assistantBusy = false;
     el('assistant-overlay').hidden = true;
     detenerEsfera();
-    try { el('assistant-input').blur(); el('assistant-submit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
+    try { el('assistant-input').blur(); el('assistant-submit').blur(); el('ia-edit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     if (reanudar && state.assistantResume && state.screen === 'player' && state.playing)
       try { el('video').play(); } catch (error) { /* algunos Tizen exigen el mando */ }
     state.assistantResume = false;
@@ -1687,7 +1690,11 @@
       enlazarAsistente(box, i); host.appendChild(box);
     }
     el('assistant-results-view').hidden = !state.assistantResults.length;
-    if (state.assistantResults.length) focusAsistente();
+    if (state.assistantResults.length) {
+      focusAsistente();
+      // Solo al recibir propuestas nuevas, nunca al volver de una ficha.
+      el('assistant-overlay').className += ' presenting';
+    }
   }
 
   function enlazarAsistente(box, index) {
@@ -1700,8 +1707,9 @@
 
   function focusAsistente() {
     state.assistantZone = 'results';
+    el('ia-edit').blur();
     el('assistant-submit').blur();
-    detenerEsfera(); ajustarAsistente();
+    mostrarEsfera();
     el('assistant-position').textContent = (state.assistantIndex + 1) + ' / ' + state.assistantResults.length;
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
@@ -1735,10 +1743,9 @@
     if (!state.assistantOpen || state.assistantBusy) return;
     state.assistantEditing = false; state.assistantZone = 'submit';
     if (state.assistantResults.length) {
-      detenerEsfera();
       el('assistant-status').textContent = resumenAsistente();
     }
-    ajustarAsistente();
+    mostrarEsfera();
     el('assistant-box').className = 'assistant-box';
     var boton = el('assistant-submit');
     boton.className = 'assistant-submit focus';
@@ -1755,16 +1762,22 @@
     state.assistantEditing = false; state.assistantBusy = true;
     // Solo enviar otra consulta reemplaza los resultados de la búsqueda anterior.
     state.assistantResults = []; state.assistantIndex = 0; state.assistantStartMs = null;
-    detenerEsfera(); mostrarEsfera();
     try { input.blur(); el('assistant-submit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
-    el('assistant-status').textContent = 'Buscando títulos y preparando el porqué de cada elección…';
+    // El servidor responde una sola vez. Los mensajes acompañan la espera sin
+    // adelantar resultados ni modificar el tiempo de la consulta.
+    var estado = el('assistant-status');
+    var frases = ['Estoy buscando lo que me pediste…', 'Estoy comparando alternativas…',
+      'Estoy revisando los detalles…', 'Sigo buscando la mejor coincidencia…'];
+    estado.textContent = frases[0];
+    mostrarEsfera();
+    if (esferaIA) esferaIA.mensajes(el('ia-phrase'), estado, frases);
     el('assistant-answer').hidden = true; el('assistant-results-view').hidden = true;
     var generation = ++state.assistantGeneration;
     api('assistant/search', 'POST', { prompt: prompt }, function (data) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
-      state.assistantBusy = false; detenerEsfera();
+      state.assistantBusy = false;
       state.assistantStartMs = data.start_seconds === null || data.start_seconds === undefined
         ? null : Math.max(0, data.start_seconds * 1000);
       state.assistantApproximate = !!data.approximate;
@@ -1786,7 +1799,7 @@
       if (!results.length) editarAsistente();
     }, function (message) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
-      state.assistantBusy = false; detenerEsfera();
+      state.assistantBusy = false;
       // Compatibilidad con la denominación de versiones anteriores de la API.
       el('assistant-status').textContent = String(message || 'No se pudo buscar.').replace(/\bLuna\b/g, 'SergioFlix');
       editarAsistente();
@@ -1830,7 +1843,16 @@
       else return;
       event.preventDefault(); return;
     }
-    if (code === KEY_UP) { seleccionarBuscarAsistente(); event.preventDefault(); return; }
+    if (state.assistantZone === 'change') {
+      if (code === KEY_OK || code === KEY_UP || code === KEY_LEFT) editarAsistente();
+      else if (code === KEY_DOWN) focusAsistente();
+      else return;
+      event.preventDefault(); return;
+    }
+    if (code === KEY_UP) {
+      state.assistantZone = 'change';
+      el('ia-edit').focus(); event.preventDefault(); return;
+    }
     if (code === KEY_RIGHT && state.assistantIndex < state.assistantResults.length - 1)
       state.assistantIndex++;
     else if (code === KEY_LEFT && state.assistantIndex > 0) state.assistantIndex--;
@@ -4823,6 +4845,7 @@
     el('assistant-submit').onfocus = function () {
       if (state.assistantZone !== 'submit') seleccionarBuscarAsistente();
     };
+    el('ia-edit').onclick = editarAsistente;
     el('ia-close').onclick = function () { cerrarAsistente(true); };
     el('assistant-input').onfocus = function () {
       if (!state.assistantOpen || state.assistantBusy) return;

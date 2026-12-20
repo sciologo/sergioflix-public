@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
 <link rel="icon" href="marca.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=orbita-ia2">
+<link rel="stylesheet" href="style.css?v=ia-particulas">
 </head>
 <body>
 
@@ -119,12 +119,13 @@
   <span>IA</span>
 </div>
 
-<div id="assistant-overlay" class="assistant-overlay" role="dialog" aria-modal="true" aria-labelledby="assistant-title" hidden>
+<div id="assistant-overlay" class="assistant-overlay" role="dialog" aria-modal="true" aria-label="Búsqueda inteligente de SergioFlix" hidden>
   <div id="assistant-modal" class="assistant-modal">
     <img class="ia-brand" src="marca.svg" alt="">
     <button id="ia-close" type="button" aria-label="Cerrar búsqueda" tabindex="-1">
       <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
     </button>
+    <button id="ia-edit" type="button" tabindex="-1">Cambiar búsqueda</button>
     <div class="assistant-heading">
       <div class="assistant-mark" aria-hidden="true">
         <canvas id="assistant-sphere" width="640" height="300" hidden></canvas>
@@ -143,6 +144,7 @@
         </button>
       </div>
     </div>
+    <canvas id="ia-phrase" width="1440" height="360" aria-hidden="true" hidden></canvas>
     <p id="assistant-status" class="assistant-status" role="status" aria-live="polite">Escribe o usa el micrófono del teclado</p>
     <p id="assistant-answer" class="assistant-answer" hidden></p>
     <div id="assistant-results-view" class="assistant-results-view" hidden>
@@ -250,6 +252,6 @@
 
 <script src="orbita.js"></script>
 <script src="constelacion.js"></script>
-<script src="ia.js"></script>
-<script src="app.js?v=orbita-ia2"></script>
+<script src="ia.js?v=ia-particulas"></script>
+<script src="app.js?v=ia-particulas"></script>
 </body></html>

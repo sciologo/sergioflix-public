@@ -232,6 +232,17 @@ marcaTV.width = 544; marcaTV.height = esferaTV.width = esferaTV.height = 272;
 marcaTV.getContext = esferaTV.getContext = pincelPrueba;
 require('../tv/orbita.js');
 require('../tv/constelacion.js');
+var letrasTV = doc.getElementById('ia-phrase'), mascarasIA = 0;
+letrasTV.hidden = true; letrasTV.width = 1440; letrasTV.height = 360;
+letrasTV.getContext = function () {
+  var c = pincelPrueba();
+  c.fillText = function () {};
+  c.getImageData = function () {
+    mascarasIA++;
+    return { data: { 3: 255 } }; // Un punto basta para probar el reloj sin rasterizar fuentes.
+  };
+  return c;
+};
 var haloTV = doc.getElementById('ia-halo');
 haloTV.getContext = pincelPrueba;
 require('../tv/ia.js');
@@ -1399,7 +1410,7 @@ for (var gptIndex = 0; gptIndex < 20; gptIndex++) {
   eleccionesGPT.push(eleccionGPT);
 }
 servidor.responder = function (url) {
-  if (url.indexOf('assistant/search') >= 0) return { status: 200, body: {
+  if (url.indexOf('assistant/search') >= 0) return { status: 200, delay: 6200, body: {
     message: 'Te propongo estas películas.', items: eleccionesGPT, start_seconds: null, approximate: false
   } };
   if (url.indexOf('content/movie/tt-eleccion-19') >= 0)
@@ -1410,13 +1421,38 @@ tecla(10225); avanzar(100);
 // Al reabrir se enfoca la búsqueda anterior; subir dos veces permite editarla.
 tecla(38); tecla(38);
 doc.getElementById('assistant-input').value = 'Muéstrame películas de Robert De Niro';
+var estadoIA = doc.getElementById('assistant-status'), panelIA = doc.getElementById('assistant-overlay');
+tecla(65376); avanzar(300); tecla(10009);
+comprobar('Volver cancela el dibujo de la frase y de la órbita', letrasTV.hidden && esferaTV.hidden);
+app.abrirAsistente(); avanzar(100);
+var responderListaIA = servidor.responder;
+servidor.responder = function (url) {
+  return url.indexOf('assistant/search') < 0 ? responderListaIA(url) :
+    { status: 503, body: { message: 'Vuelve a intentarlo.' } };
+};
+tecla(65376); avanzar(100);
+comprobar('un error restaura el campo, la consulta y el aviso sin partículas de búsqueda',
+  letrasTV.hidden && doc.activeElement === campoGPT && campoGPT.value === 'Muéstrame películas de Robert De Niro' &&
+  estadoIA.textContent === 'Vuelve a intentarlo.' && panelIA.className.indexOf('writing') >= 0);
+servidor.responder = responderListaIA;
 var enviosAntesDeHecho = consultasIA();
 tecla(65376); tecla(65376);
 comprobar('Hecho en el teclado de Tizen envía una sola búsqueda aunque se repita',
           consultasIA() === enviosAntesDeHecho + 1);
 comprobar('la esfera acompaña la petición del asistente', app.state.assistantBusy && !esferaTV.hidden);
-avanzar(800);
-comprobar('al responder el asistente se retira la esfera', esferaTV.hidden);
+var avisoInicialIA = estadoIA.textContent, mascarasIniciales = mascarasIA;
+comprobar('la consulta ya enviada activa el mensaje de partículas en lugar del editor',
+  !letrasTV.hidden && panelIA.className.indexOf('searching') >= 0 && !app.state.assistantEditing);
+avanzar(3000);
+comprobar('la frase permanece legible sin recrear su máscara en cada cuadro',
+  mascarasIA === mascarasIniciales && estadoIA.textContent === avisoInicialIA);
+avanzar(2800);
+comprobar('cambia la frase sin repetir la consulta y se ignora la respuesta cancelada',
+  mascarasIA === mascarasIniciales + 1 && estadoIA.textContent !== avisoInicialIA &&
+  consultasIA() === enviosAntesDeHecho + 1 && app.state.assistantBusy);
+avanzar(500);
+comprobar('las propuestas conservan la esfera y retiran las partículas de la frase',
+  !esferaTV.hidden && letrasTV.hidden && panelIA.className.indexOf('searching') < 0);
 comprobar('los resultados recuperan la pantalla completa',
           doc.getElementById('assistant-overlay').className.indexOf('choices') >= 0);
 comprobar('GPT muestra las veinte elecciones en el orden recibido',
@@ -1427,9 +1463,13 @@ comprobar('GPT muestra las veinte elecciones en el orden recibido',
           doc.getElementById('assistant-status').textContent === '20 resultados');
 for (gptIndex = 0; gptIndex < 19; gptIndex++) tecla(39);
 comprobar('el mando permite llegar a la vigésima elección de la IA', app.state.assistantIndex === 19);
-tecla(38); tecla(40);
-comprobar('al bajar a resultados se libera el foco nativo de Buscar',
-          app.state.assistantZone === 'results' && doc.activeElement !== botonEnviarIA);
+tecla(38);
+comprobar('subir enfoca Cambiar búsqueda sin perder la selección',
+          doc.activeElement === doc.getElementById('ia-edit') && !esferaTV.hidden);
+tecla(40);
+comprobar('bajar devuelve el foco a la tarjeta sin repetir la consulta',
+          app.state.assistantZone === 'results' && doc.activeElement !== doc.getElementById('ia-edit') &&
+          consultasIA() === enviosAntesDeHecho + 1);
 comprobar('cada tarjeta muestra el motivo propio sin mezclar títulos',
           doc.getElementById('assistant-reason0').textContent === eleccionesGPT[0].assistant_reason &&
           doc.getElementById('assistant-reason19').textContent === eleccionesGPT[19].assistant_reason);
