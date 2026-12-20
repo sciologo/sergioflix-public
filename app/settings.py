@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     # Piloto por actor autenticado. Vacío conserva el comportamiento anterior.
     live_devices: str = ""
     live_adaptation: str = ""
+    live_tvn_video: str = ""
+
+    def prefer_tvn_video(self, actor: str) -> bool:
+        # Solo equipos con incompatibilidad comprobada. No otorga permisos de adaptación.
+        return any(value.strip() in ('*', actor) for value in self.live_tvn_video.split(',') if value.strip())
 
     def live_enabled(self, actor: str, *, adaptation=False) -> bool:
         devices = self.live_adaptation if adaptation else self.live_devices

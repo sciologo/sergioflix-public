@@ -2,36 +2,41 @@
 (function () {
   'use strict';
 
-  var clave = 'sergioflix.orbita.v1';
-  // Medianas iniciales redondeadas de búsqueda, inicio y preparación. La última
-  // etapa se mide hasta la primera imagen, incluida la espera del televisor.
-  var inicial = [4600, 800, 22000], muestras = [[], [], []];
+  // La latencia de un directo no sirve para estimar la preparación de una película.
+  var cine = perfil('sergioflix.orbita.v1', [4600, 800, 22000]);
+  var directo = perfil('sergioflix.orbita.tv.v1', [1800, 4400, 2600]);
+  var tiempos = cine, base, meta, tramos = [0, 20, 55, 100];
   var paso = -1, inicio, referencia, titulo, logro, timer, anterior, visible;
   var lienzo, ctx, puntos = [], luces = [], movimiento, origen, forma, formaInicial, cambio;
   var pi = Math.PI, sin = Math.sin, cos = Math.cos;
   function el(id) { return document.getElementById(id); }
 
   function valida(ms) { return typeof ms === 'number' && ms > 0 && ms <= 600000; }
-  try {
-    var datos = JSON.parse(localStorage.getItem(clave) || '[]');
-    for (var k = 0; k < 3; k++) {
-      if (Array.isArray(datos[k])) muestras[k] = datos[k].slice(-9).filter(valida);
-    }
-  } catch (error) { /* Sin almacenamiento se aprende durante esta sesión. */ }
+  function perfil(clave, inicial) {
+    var muestras = [[], [], []];
+    try {
+      var datos = JSON.parse(localStorage.getItem(clave) || '[]');
+      for (var k = 0; k < 3; k++) {
+        if (Array.isArray(datos[k])) muestras[k] = datos[k].slice(-9).filter(valida);
+      }
+    } catch (error) { /* Sin almacenamiento se aprende durante esta sesión. */ }
+    return { clave: clave, inicial: inicial, muestras: muestras };
+  }
 
   function mediana(i) {
-    var tiempos = muestras[i].slice();
-    if (tiempos.length < 3) tiempos.push(inicial[i]);
-    tiempos.sort(function (a, b) { return a - b; });
-    var mitad = Math.floor(tiempos.length / 2);
-    return (tiempos[mitad] + tiempos[Math.floor((tiempos.length - 1) / 2)]) / 2;
+    var lista = tiempos.muestras[i].slice();
+    if (lista.length < 3) lista.push(tiempos.inicial[i]);
+    lista.sort(function (a, b) { return a - b; });
+    var mitad = Math.floor(lista.length / 2);
+    return (lista[mitad] + lista[Math.floor((lista.length - 1) / 2)]) / 2;
   }
 
   function registrar(ms) {
     if (paso < 0 || !valida(ms)) return;
-    muestras[paso].push(ms);
-    if (muestras[paso].length > 9) muestras[paso].shift();
-    try { localStorage.setItem(clave, JSON.stringify(muestras)); } catch (error) { /* memoria */ }
+    var lista = tiempos.muestras[paso];
+    lista.push(ms);
+    if (lista.length > 9) lista.shift();
+    try { localStorage.setItem(tiempos.clave, JSON.stringify(tiempos.muestras)); } catch (error) { /* memoria */ }
   }
 
   // Se reutilizan tres pequeñas texturas. Nada de sombras o filtros por partícula.
@@ -128,7 +133,9 @@
     el('player-percent').textContent = valor + '\u2009%';
     el('orbita-progreso').setAttribute('aria-valuenow', String(valor));
     for (var j = 0; j < 3; j++) {
-      el('orbita-' + j).style.transform = 'scaleX(' + (j < i ? 1 : j > i ? 0 : valor / 100) + ')';
+      var parte = j < i ? 1 : j > i ? 0 : valor / 100;
+      if (tiempos === directo) parte = (valor - tramos[j]) / (tramos[j + 1] - tramos[j]);
+      el('orbita-' + j).style.transform = 'scaleX(' + Math.min(1, Math.max(0, parte)) + ')';
     }
   }
 
@@ -140,6 +147,7 @@
       // Al llegar a la mediana se ralentiza. Solo el evento real completa el tramo.
       var ratio = ms / referencia;
       var estimado = ratio < 1 ? 80 * ratio : 98 - 18 / ratio;
+      if (tiempos === directo) estimado = Math.max(anterior || 0, base + (meta - base) * estimado / 100);
       pintar(paso, titulo, Math.floor(estimado));
     }
     if (ctx && !document.hidden && (movimiento || forma !== paso)) {
@@ -151,14 +159,24 @@
     }
   }
 
-  function etapa(i, texto, hito) {
+  function etapa(i, texto, hito, enVivo) {
     var ahora = Date.now();
     if (paso < 0) {
+      tiempos = enVivo ? directo : cine;
+      anterior = null;
       try { preparar(); } catch (error) { ctx = null; }
       movimiento = ctx && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       origen = ahora;
       forma = i;
-    } else if (hito && i === paso + 1) registrar(ahora - inicio);
+    } else if (tiempos === directo && i === paso) {
+      // Un cambio de texto no reinicia la animación ni el porcentaje.
+      titulo = texto; actualizar(); return;
+    } else if ((hito || tiempos === directo) && i === paso + 1) registrar(ahora - inicio);
+    if (tiempos === directo) {
+      // Al volver a los anillos por un reintento solo se reparte lo que queda.
+      base = Math.max(tramos[i], anterior || 0);
+      meta = base < tramos[i + 1] ? tramos[i + 1] : base + (100 - base) / 3;
+    }
     formaInicial = forma;
     cambio = inicio = ahora;
     paso = i; titulo = texto; logro = hito;

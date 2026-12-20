@@ -443,7 +443,7 @@ sustituir una instalación. Conserva por separado sus secretos y archivos locale
 
 ### TV en vivo en Samsung
 
-El piloto se controla en el servidor con dos variables de entorno. El modo se
+El piloto se controla en el servidor con variables de entorno. El modo se
 decide por el proveedor de la fuente validada y el dispositivo autenticado. Una
 película HLS mantiene su reanudación, pistas, avance y recuperación habituales.
 
@@ -451,8 +451,9 @@ película HLS mantiene su reanudación, pistas, avance y recuperación habituale
 |---|---|
 | `VIDEO_LIVE_DEVICES` | Activa el flujo independiente de sintonía, reproducción, telemetría y recuperación |
 | `VIDEO_LIVE_ADAPTATION` | Permite además convertir el audio o la señal si falla la reproducción directa |
+| `VIDEO_LIVE_TVN_VIDEO` | Prioriza video progresivo H.264 con audio AAC desde el inicio de TVN en equipos con problemas de decodificación. Requiere ambas opciones anteriores |
 
-Ambas aceptan los identificadores de actor `device:<id>` separados por comas.
+Las tres aceptan los identificadores de actor `device:<id>` separados por comas.
 El identificador se obtiene en el emparejamiento. No introducir la clave del
 equipo. `*` incluye todos los clientes, también Android y el administrador.
 El valor vacío conserva la ruta anterior de reproducción. La segunda opción
@@ -461,7 +462,7 @@ y del retorno a la lista se incluyen en el cliente de TV para todos.
 
 Aplicar primero a un equipo de prueba, reiniciar el servicio en una ventana
 adecuada y volver a abrir el cliente de TV para actualizar el JavaScript. Si hay
-alguna regresión, retirar ese actor de ambas variables y reiniciar el servicio.
+alguna regresión, retirar ese actor de las tres variables y reiniciar el servicio.
 Para revertir los cambios compartidos del catálogo y del cliente, restaurar
 el código anterior del despliegue. Se conserva el esquema PostgreSQL.
 
@@ -469,8 +470,15 @@ el código anterior del despliegue. Se conserva el esquema PostgreSQL.
   permite renovar el canal actual si la ruta caduca. El cliente recibe modos
   permitidos e identificadores opacos. Las direcciones del emisor quedan en el PC.
 - El directo comienza al presente. No escribe progreso, ni busca subtítulos
-  externos. El receptor conserva las pistas nativas que admita. Reintenta hasta
-  tres veces en total con un plazo de 15 segundos por selección. Las señales
+  externos. El receptor conserva las pistas nativas que admita. El límite es
+  de tres intentos y 24 segundos por selección. La consulta del canal tiene
+  un límite de 15 s. La preparación de cada ruta dispone de 5 s en directo
+  o 9 s con adaptación. Desde que recibe la URL el televisor dispone de
+  8 o 10 s respectivamente, más 2 s una sola vez si avanzan el búfer o el
+  estado del reproductor. Siempre se respeta el límite total. Un reintento
+  requiere al menos 5 s disponibles en directo o 12 s con adaptación.
+  Chilevisión prueba sus rutas directas y, ante fallos de decodificación o
+  de arranque, puede adaptar video y audio si aún queda margen. Las señales
   que logren un minuto de reproducción estable en dos ocasiones pueden tener
   prioridad en ese televisor. Esta memoria local caduca en 30 minutos.
 - `POST /api/playback/cast` admite `live_mode` con `direct`, `audio` o `video`.
@@ -479,6 +487,14 @@ el código anterior del despliegue. Se conserva el esquema PostgreSQL.
   un codificador H.264 libx264. Un segundo televisor puede usar la vía directa.
   Una adaptación abandonada vence después de 90 segundos sin acceso, más el
   intervalo del supervisor. Una pausa prolongada puede requerir reconectar.
+- Órbita muestra el progreso estimado de la selección. Los cambios de ruta
+  conservan el porcentaje y solo el avance del video completa el último tramo.
+  Las medianas locales de TV se guardan en `sergioflix.orbita.tv.v1`, separadas
+  del historial de películas. Volver cancela la carga y recupera el canal.
+- La auditoría `tv_player` identifica el intento y registra el modo, el estado
+  de red y del reproductor, resolución, espera, pausa, error, búfer y avance.
+  `src_ms` solo aparece después de entregar la URL y mide la espera en el televisor.
+  El cliente envía la muestra junto al evento del diario, sin direcciones de emisión.
 - En el evento `first_frame`, `elapsed_ms` mide el intento actual y `duration_ms`
   incluye la espera desde la selección o desde el comienzo de la recuperación.
   La señal de avance del reloj es un indicador del reproductor. Comprobar la

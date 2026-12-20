@@ -112,6 +112,8 @@ def audit(event: str, actor: str = "system", **fields) -> None:
                 "scale", "offset_seconds", "quality", "max_residual_seconds", "samples", "reason",
                 "target_ms", "offset_ms", "available_ms", "conversion", "operation_id",
                 "video_id", "source_fingerprint", "subtitle_key",
-                "position_ms", "ready_state", "paused", "seeking", "waiting")
+                "position_ms", "ready_state", "paused", "seeking", "waiting",
+                "attempt_id", "mode", "src_ms", "network_state", "width", "height",
+                "buffer_ms", "media_error", "advanced")
                if key in fields}
     make_logger().info(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "event": event, "actor": actor, **allowed}, ensure_ascii=False))

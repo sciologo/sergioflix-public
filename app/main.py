@@ -143,7 +143,22 @@ class MetricRequest(BaseModel):
     bitrate_kbps: int | None = Field(default=None, ge=0, le=200000)
 
 
+class LivePlayerSample(BaseModel):
+    """Estado del elemento de video, sin dirección, título ni reloj absoluto HLS."""
+    mode: Literal['direct','audio','video']
+    src_ms: int | None = Field(default=None,ge=0,le=86_400_000)
+    ready_state: int = Field(ge=0,le=4)
+    network_state: int = Field(ge=0,le=3)
+    width: int = Field(ge=0,le=32768)
+    height: int = Field(ge=0,le=32768)
+    media_error: int = Field(ge=0,le=4)
+    paused: bool
+    waiting: bool
+    advanced: bool
+
+
 class PlaybackEventRequest(BaseModel):
+    live_sample: LivePlayerSample | None = None
     attempt_id: str = Field(pattern=r'^[A-Za-z0-9_-]{16,80}$')
     event_id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,80}$')
     event: Literal['first_frame','buffering','buffering_end','stable','error','source_switch',
@@ -514,6 +529,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             refresh=data.refresh and settings.live_enabled(actor))
         result['live']=settings.live_enabled(actor)
         result['can_adapt']=result['live'] and settings.live_enabled(actor,adaptation=True)
+        if result['can_adapt'] and data.channel_id=='TVN.cl' and settings.prefer_tvn_video(actor):
+            result['preferred_mode']='video'
         await run_in_threadpool(store.record,actor,'tv.tune')
         return result
 
@@ -789,9 +806,14 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
     async def playback_event(data:PlaybackEventRequest,actor=Depends(authorized)):
         journal=app.state.playback_events
         source=await run_in_threadpool(journal.context,actor,data.attempt_id)
-        fields=data.model_dump(exclude={'attempt_id','event_id','event','stage'},exclude_none=True)
+        fields=data.model_dump(exclude={'attempt_id','event_id','event','stage','live_sample'},exclude_none=True)
         accepted=await run_in_threadpool(journal.record,actor,data.attempt_id,'client-'+data.event_id,
             data.event,data.stage,**fields)
+        # Una muestra por resultado aceptado. El diario y las métricas de películas no cambian.
+        if accepted and source.get('provider')=='tv' and data.live_sample:
+            audit('tv_player',actor,attempt_id=data.attempt_id,operation=data.event,
+                  buffer_ms=data.buffer_ms,elapsed_ms=data.elapsed_ms,error_code=data.error_code,
+                  **data.live_sample.model_dump(exclude_none=True))
         # Los cambios automáticos tras un error del backend solo se registran: el
         # backend ya aprendió ese fallo. Los errores propios del reproductor cuentan
         # una vez gracias al ID idempotente del evento.

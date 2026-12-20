@@ -989,6 +989,48 @@ def test_live_pilot_is_per_device_and_adaptation_needs_its_own_opt_in():
     assert not settings.live_enabled('admin-local')
 
 
+def test_tvn_video_preference_requires_both_pilot_permissions_and_only_affects_tvn():
+    with client() as browser:
+        async def source(channel_id, *, refresh):
+            return {'items':[{'source_id':'a'*32}]}
+        browser.app.state.television.source=source
+        settings=browser.app.state.playback.settings
+        settings.live_tvn_video='device:a, admin-local'
+        def tune(channel='TVN.cl'):
+            return browser.post('/api/tv/tune',headers={'X-API-Key':KEY},json={'channel_id':channel}).json()
+        assert 'preferred_mode' not in tune()
+        settings.live_devices='admin-local'
+        assert 'preferred_mode' not in tune()
+        settings.live_adaptation='admin-local'
+        assert tune()['preferred_mode']=='video'
+        assert 'preferred_mode' not in tune('ChileVision.cl')
+        settings.live_tvn_video='device:b'
+        assert 'preferred_mode' not in tune()
+
+
+def test_tv_sample_is_sanitized_and_recorded_once_only_for_live_source(monkeypatch):
+    with client() as browser:
+        journal=browser.app.state.playback_events
+        attempt='sf-tv-attempt-0001'
+        journal.begin('admin-local',{'provider':'tv'},attempt,'p','tv')
+        rows=[]
+        monkeypatch.setattr('app.main.audit',lambda event,actor,**kw:rows.append(kw) if event=='tv_player' else None)
+        body={'attempt_id':attempt,'event_id':'1','event':'first_frame','buffer_ms':900,
+              'live_sample':{'mode':'video','ready_state':4,'network_state':2,'width':1920,'height':1080,
+                             'paused':False,'waiting':False,'advanced':True,'media_error':0,'src_ms':5200,
+                             'url':'https://private.invalid'}}
+        def send():
+            return browser.post('/api/playback/event',headers={'X-API-Key':KEY},json=body)
+        assert send().json()['accepted'] and not send().json()['accepted']
+        assert len(rows)==1 and rows[0]['src_ms']==5200 and rows[0]['buffer_ms']==900
+        assert 'url' not in rows[0] and 'live_sample' not in journal.events[(attempt,'client-1')][2]
+        body['attempt_id']='sf-movie-attempt-2'
+        journal.begin('admin-local',{'provider':'movie'},body['attempt_id'],'p','tv')
+        assert send().json()['accepted'] and len(rows)==1
+        body['live_sample']['ready_state']=5
+        assert send().status_code==422
+
+
 def test_tv_mode_cannot_force_video_adaptation_on_a_movie():
     with client() as browser:
         app=browser.app

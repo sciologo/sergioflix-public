@@ -380,7 +380,19 @@
                     stage: 'player', position_ms: Math.round((state.playing && state.playing.ultimaPosicion) || 0),
                     buffer_ms: Math.min(86400000, Math.max(0, bufferedMs)) };
     // El reloj HLS puede empezar en una marca absoluta ajena al progreso del usuario.
-    if (state.playing && state.playing.live) payload.position_ms = 0;
+    if (state.playing && state.playing.live) {
+      payload.position_ms = 0;
+      if (event === 'first_frame' || event === 'source_switch' || event === 'error' ||
+          event === 'recovery_started' || (event === 'cancelled' && !trace.first)) {
+        var play = state.playing;
+        payload.live_sample = {
+          mode: play.mode, ready_state: video.readyState || 0, network_state: video.networkState || 0,
+          width: video.videoWidth || 0, height: video.videoHeight || 0, paused: !!video.paused,
+          waiting: !!state.esperando, advanced: trace.first, media_error: video.error && video.error.code || 0
+        };
+        if (play.source) payload.live_sample.src_ms = Math.min(86400000, Math.max(0, Date.now() - play.arranqueEn));
+      }
+    }
     // Asociar cada resultado con su recuperación sin cambiar el contrato de la API.
     if (event === 'recovery_started') trace.recoveryId = 'r' + trace.sequence;
     if (trace.recoveryId && (event === 'recovery_started' || event === 'recovered' ||
@@ -2581,6 +2593,7 @@
       var timing = { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) };
       if (play.live) {
         window.clearTimeout(play.timer);
+        play.medirCarga = null;
         play.firstAt = Date.now();
         play.firstMs = timing.elapsed_ms;
         timing.duration_ms = Math.min(86400000, Date.now() - (play.recoveringAt || play.selectedAt));
@@ -2599,7 +2612,7 @@
     if (!state.salto) trabajando('');
   }
 
-  function esperarCarga(texto, paso, hito) {
+  function esperarCarga(texto, paso, hito, enVivo) {
     // Una versión anterior puede dejar los controles visibles sobre Órbita.
     if (!state.carga.activa && paso !== undefined) ocultarControles();
     state.carga.activa = true;
@@ -2608,7 +2621,7 @@
     el('player-success').hidden = true;
     el('player-loading').hidden = false;
     if (paso !== undefined && window.OrbitaTV) {
-      window.OrbitaTV.etapa(paso, texto, hito);
+      window.OrbitaTV.etapa(paso, texto, hito, enVivo);
     } else {
       el('player-loading-modal').className = 'loading-modal';
       el('player-loading-text').textContent = texto;
@@ -2793,6 +2806,36 @@
     return items.splice(best, 1)[0];
   }
 
+  var PLAZO_TV = 24000;
+
+  function cargaDirecto(paso, texto) {
+    trabajando('');
+    el('player-action').hidden = true;
+    esperarCarga(texto, paso, null, true);
+  }
+
+  // El plazo del televisor empieza con la URL, nunca durante la preparación del PC.
+  function esperarImagenTV(play) {
+    var video = el('video'), ultimoEstado = 0, ultimoFin = 0, progreso = 0;
+    function medir() {
+      var fin = 0;
+      try {
+        if (video.buffered.length) fin = video.buffered.end(video.buffered.length - 1);
+      } catch (error) { /* Algunos Tizen no exponen el búfer HLS. */ }
+      if (video.readyState > ultimoEstado || fin > ultimoFin) progreso = Date.now();
+      ultimoEstado = Math.max(ultimoEstado, video.readyState || 0);
+      ultimoFin = Math.max(ultimoFin, fin);
+    }
+    play.medirCarga = medir;
+    plazoDirecto(play, play.mode === 'direct' ? 8000 : 10000, function () {
+      medir();
+      // Una sola prórroga si Tizen acaba de recibir datos. Un estado fijo no cuenta.
+      if (progreso && Date.now() - progreso < 2000 && Date.now() < play.deadline) {
+        plazoDirecto(play, 2000, function () { falloDirecto(play, 'startup_timeout'); });
+      } else falloDirecto(play, 'startup_timeout');
+    });
+  }
+
   function abrirDirecto(play, item, mode) {
     var sourceId = item.source_id;
     play.route = item;
@@ -2800,7 +2843,10 @@
     function vigente() { return gen === state.generacion && state.playing === play && !state.dead; }
     play.mode = mode; play.tries++; play.liveClock = null;
     play.segmentSeconds = item.segment_seconds || 5;
-    plazoDirecto(play, mode === 'direct' ? 6000 : 8500, function () {
+    state.esperando = false;
+    cargaDirecto(1, (play.tries > 1 || play.recoveringAt ? 'Reconectando ' : 'Conectando con ') + play.title + '…');
+    // La preparación adaptada incluye hasta 7 s de FFmpeg más el inicio de sesión.
+    plazoDirecto(play, mode === 'direct' ? 5000 : 9000, function () {
       falloDirecto(play, 'startup_timeout');
     });
     play.trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
@@ -2812,6 +2858,7 @@
     play.request = api('playback/start', 'POST', { source_id: sourceId, attempt_id: play.trace.id,
       playback_id: play.playbackId, client: 'tv' }, function () {
       if (!vigente()) return;
+      if (mode !== 'direct') cargaDirecto(1, 'Optimizando la señal de ' + play.title + '…');
       play.request = api('playback/cast', 'POST', { source_id: sourceId, position_ms: 0, live_mode: mode },
         function (data) {
           if (!vigente()) return;
@@ -2821,10 +2868,12 @@
           play.arrancando = true; play.arranqueEn = state.avanceEn = Date.now();
           state.ultimoT = -1; state.zone = 'none';
           el('player-title').textContent = play.title;
+          cargaDirecto(2, 'Preparando la imagen de ' + play.title + '…');
           var video = el('video');
+          esperarImagenTV(play);
           video.src = data.stream_url; video.load();
           try { video.play(); } catch (error) { failed('', 500, 'player_error'); return; }
-          renderControles(); touchControls();
+          renderControles();
         }, failed);
     }, failed);
   }
@@ -2842,6 +2891,7 @@
     state.generacion++;
     window.clearTimeout(play.timer);
     if (play.request) play.request.cancelLive();
+    play.medirCarga = null;
     play.request = null; play.source = ''; play.pendingSource = ''; play.arrancando = false;
     vaciarVideo();
     if (sourceId) api('playback/stop', 'POST', { source_id: sourceId }, function () {}, function () {});
@@ -2874,13 +2924,16 @@
       play.routes = items;
       var route = refresh ? play.routes.shift() : elegirRutaTV(play.routes);
       var history = historialTV(route);
-      if (!mode && play.canAdapt && history && history.good >= 2) mode = history.mode;
+      if (!play.canAdapt) mode = 'direct';
+      if (!mode && data.preferred_mode === 'video') mode = 'video';
+      if (!mode && history && history.good >= 2) mode = history.mode;
+      if (play.tries && !margenTV(play, mode || 'direct')) { finDirecto(); return; }
       abrirDirecto(play, route, mode || 'direct');
     }, function (message, status) {
       if (gen !== state.generacion) return;
       if (!status && !play.tuneRetried && Date.now() + 900 < play.deadline) {
         play.tuneRetried = true;
-        note('Esperando conexión con la videoteca…');
+        cargaDirecto(play.live ? 1 : 0, 'Reconectando ' + play.title + '…');
         plazoDirecto(play, 900, function () { pedirCanal(play, refresh, mode); });
       } else finDirecto(message);
     });
@@ -2888,10 +2941,12 @@
 
   function tune(channel) {
     cerrarIntento(false);
-    show('player'); note('Sintonizando ' + channel.name + '…');
+    show('player');
     var play = state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
       video: '', channel: channel, origin: focoCanal(channel), selectedAt: Date.now(), playbackId: traceId(),
-      tries: 0, deadline: Date.now() + 15000 };
+      tries: 0, deadline: Date.now() + PLAZO_TV };
+    el('player-title').textContent = play.title;
+    cargaDirecto(0, 'Sintonizando ' + play.title + '…');
     state.items = []; state.sources = []; state.attempt = 0; state.dead = false;
     pedirCanal(play, false);
   }
@@ -2902,7 +2957,7 @@
       // Un corte de una señal ya visible recibe su propio margen de recuperación.
       // Varios destellos de imagen seguidos no deben renovar el límite indefinidamente.
       if (!play.recoveryWindow || Date.now() - play.firstAt >= 15000) {
-        play.deadline = Date.now() + 15000; play.tries = 0; play.renewed = false;
+        play.deadline = Date.now() + PLAZO_TV; play.tries = 0; play.renewed = false;
         play.recoveryWindow = true;
       }
       play.recoveringAt = Date.now();
@@ -2911,7 +2966,7 @@
     if (code === 'player_error' || code === 'playback_stalled' || code === 'decode_error') {
       play.checking = true;
       var gen = state.generacion;
-      trabajando('Reconectando la señal…');
+      cargaDirecto(1, 'Reconectando ' + play.title + '…');
       plazoDirecto(play, 1800, function () { cambiarDirecto(play, code); });
       play.request = api('playback/status', 'GET', null, function (data) {
         if (state.generacion !== gen) return;
@@ -2923,16 +2978,29 @@
     cambiarDirecto(play, code);
   }
 
+  function margenTV(play, mode) {
+    // No abrir un intento al que solo le quedarían unos segundos para preparar y mostrar imagen.
+    return play.deadline - Date.now() >= (mode === 'direct' ? 5000 : 12000);
+  }
+
   function cambiarDirecto(play, code) {
     play.checking = false;
     aprenderTV(play, false, code);
-    var exhausted = play.tries >= 3 || Date.now() >= play.deadline;
+    var mode = play.trace.first && code === 'playback_stalled' ? play.mode : 'direct';
+    // TVN necesita desentrelazar la imagen. En Chilevisión la señal ya trae AAC.
+    if (play.canAdapt && !play.routes.length && play.mode !== 'video' &&
+        (code === 'decode_error' || code === 'startup_timeout' || code === 'cast_conversion_failed' ||
+         (play.mode === 'audio' && code !== 'cast_busy'))) {
+      mode = play.channel.id === 'TVN.cl' || play.channel.id === 'ChileVision.cl' || play.mode === 'audio' ?
+        'video' : 'audio';
+    }
+    var exhausted = play.tries >= 3 || !margenTV(play, mode);
     registrarReproduccion(exhausted ? 'error' : 'source_switch', {
       error_code: code, switch_reason: exhausted ? null : 'automatic', elapsed_ms: Date.now() - play.trace.started });
     play.trace.closed = true;
     if (exhausted) { finDirecto(); return; }
     soltarDirecto(play);
-    note('Reconectando ' + play.title + '…');
+    cargaDirecto(1, 'Reconectando ' + play.title + '…');
     // Una ruta vencida requiere un enlace nuevo. Un error de formato no se corrige
     // pidiendo el mismo segundo de la misma emisión.
     var expired = code === 'upstream_missing' || code === 'upstream_rejected' || code === 'source_expired';
@@ -2944,11 +3012,6 @@
       return;
     }
     if (play.routes.length) { abrirDirecto(play, elegirRutaTV(play.routes), 'direct'); return; }
-    var mode = 'direct';
-    if (play.canAdapt && (code === 'decode_error' || code === 'startup_timeout' ||
-        code === 'cast_conversion_failed' || play.mode === 'audio')) {
-      mode = play.channel.id === 'TVN.cl' || play.mode === 'audio' ? 'video' : 'audio';
-    }
     pedirCanal(play, false, mode);
   }
 
@@ -4951,6 +5014,7 @@
     if (play.arrancando) {
       if (play.live) {
         // En Tizen, playing y una posición HLS no nula pueden preceder al primer avance.
+        if (play.medirCarga) play.medirCarga();
         var anterior = play.liveClock;
         play.liveClock = video.currentTime;
         if (!video.paused && anterior !== null && video.currentTime > anterior &&
@@ -5119,6 +5183,10 @@
       if (code === KEY_OK) { activarFin(state.finBoton); return; }
       if (code === KEY_RIGHT && state.finBoton < state.fin.length - 1) { state.finBoton++; pintarFin(); }
       else if (code === KEY_LEFT && state.finBoton > 0) { state.finBoton--; pintarFin(); }
+      return;
+    }
+    if (state.playing && state.playing.channel && state.carga.activa) {
+      if (inList(KEY_BACK, code)) stopPlayback(true);
       return;
     }
     if (state.menu >= 0) {                      // el menú manda mientras está abierto
@@ -5441,9 +5509,11 @@
     }, 50);
     // Buffering: decirlo enseguida y en pequeño, que es lo que hace cualquier servicio.
     video.addEventListener('waiting', function () {
+      if (state.playing && state.playing.channel && !state.playing.source) return;
       registrarAtasco();
       state.esperando = true;
-      if (!state.salto && state.playing && !state.playing.arrancando) trabajando('Cargando…');
+      if (!state.salto && state.playing && !state.playing.arrancando &&
+          !(state.playing.channel && state.carga.activa)) trabajando('Cargando…');
     }, false);
     video.addEventListener('playing', function () {
       if (state.playing && !state.playing.live && state.playing.arrancando) confirmarReproduccion();

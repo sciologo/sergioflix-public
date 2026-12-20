@@ -1428,8 +1428,93 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
   app.openItem(filas[0].items[1]); avanzar(1200); tv.posicion = 92;
   avanzar(1800);
   comprobar('una marca HLS inmóvil no confirma la primera imagen', !app.state.playing.trace.first);
-  avanzar(4000); tv.corriendo = true; avanzar(1600);
-  comprobar('un arranque congelado cambia a la ruta de respaldo', app.state.playing.source === 'CHV2');
+  avanzar(4700);
+  comprobar('no interrumpe la imagen antes de ocho segundos desde la URL', app.state.playing.source === 'CHV1');
+  var porcentajeAntes = porcentaje();
+  avanzar(700);
+  comprobar('al reconectar conserva el progreso y oculta los controles',
+    app.state.carga.etapa === 'Reconectando CHV…' && porcentaje() >= porcentajeAntes && doc.getElementById('controls').hidden);
+  tv.corriendo = true; avanzar(1600);
+  comprobar('un arranque congelado cambia a la ruta de respaldo',
+    app.state.playing.source === 'CHV2' && app.state.playing.trace.first && !app.state.carga.activa);
+  app.stopPlayback(true);
+
+  var historialCine = guardadoLocal['sergioflix.orbita.v1'];
+  var llamadasTV = servidor.llamadas.length;
+  var modosTV = [];
+  servidor.responder = function (url, datos) {
+    if (url.indexOf('tv/tune') >= 0) return { status:200, delay:200, body:{
+      live:true, can_adapt:true, preferred_mode:'video', items:[{source_id:'TVN-adaptado'}]} };
+    var resp = normal(url, datos);
+    if (url.indexOf('playback/start') >= 0) resp.delay = 400;
+    if (url.indexOf('playback/cast') >= 0) { modosTV.push(datos.live_mode); resp.delay = 2700; }
+    return resp;
+  };
+  tv.corriendo = false;
+  app.openItem(filas[0].items[0]);
+  comprobar('TVN abre Órbita desde la selección del canal', app.state.carga.etapa === 'Sintonizando TVN…' &&
+    !doc.getElementById('player-loading').hidden && doc.getElementById('player-brand').hidden && porcentaje() === 0);
+  avanzar(300);
+  comprobar('los anillos acompañan el inicio de la sesión', app.state.carga.etapa === 'Conectando con TVN…');
+  avanzar(600);
+  comprobar('el equipo configurado pide video desde el primer intento',
+    modosTV.join(',') === 'video' && app.state.carga.etapa === 'Optimizando la señal de TVN…');
+  avanzar(8000);
+  comprobar('TVN conserva el tiempo para decodificar después de la conversión',
+    app.state.carga.etapa === 'Preparando la imagen de TVN…' && porcentaje() < 100 &&
+    !app.state.playing.trace.first && modosTV.length === 1);
+  tv.corriendo = true; avanzar(1400);
+  var imagenTV = servidor.llamadas.slice(llamadasTV).filter(function (l) {
+    return l.cuerpo && l.cuerpo.event === 'first_frame' && l.cuerpo.live_sample;
+  });
+  comprobar('solo el avance cierra Órbita y separa la muestra del historial de películas',
+    porcentaje() === 100 && !app.state.carga.activa && app.state.playing.trace.first &&
+    guardadoLocal['sergioflix.orbita.v1'] === historialCine && !!guardadoLocal['sergioflix.orbita.tv.v1']);
+  comprobar('la medición de TV separa el tiempo real de Tizen del tiempo de preparación',
+    imagenTV.length === 1 && imagenTV[0].cuerpo.live_sample.src_ms >= 5500 &&
+    imagenTV[0].cuerpo.live_sample.advanced && imagenTV[0].cuerpo.live_sample.mode === 'video' &&
+    imagenTV[0].cuerpo.elapsed_ms - imagenTV[0].cuerpo.live_sample.src_ms === 3100);
+  app.stopPlayback(true);
+  app.openItem(filas[0].items[0]); avanzar(3900); tecla(13); tecla(10009); avanzar(13000);
+  comprobar('Volver cancela la animación y el reloj de imagen en una pulsación',
+    app.state.screen === 'home' && !app.state.carga.activa && !app.state.playing && modosTV.length === 2);
+
+  servidor.responder = normal;
+  video.readyState = 0; tv.corriendo = false;
+  app.openItem(filas[0].items[1]); avanzar(7600); video.readyState = 3; avanzar(1200);
+  comprobar('la llegada tardía de datos concede un margen de imagen', app.state.playing.source === 'CHV1');
+  tv.corriendo = true; avanzar(1100); video.readyState = 4;
+  comprobar('el avance durante el margen conserva la primera señal', app.state.playing.source === 'CHV1' && app.state.playing.trace.first);
+  app.stopPlayback(true);
+
+  modosTV = [];
+  servidor.responder = function (url,datos) {
+    var resp = normal(url, datos);
+    if (url.indexOf('tv/tune') >= 0) resp.body.can_adapt = true;
+    if (url.indexOf('playback/cast') >= 0) {
+      modosTV.push(datos.live_mode);
+      if (datos.live_mode === 'video') resp.delay = 6000;
+    }
+    return resp;
+  };
+  tv.corriendo = false;
+  app.openItem(filas[0].items[1]); avanzar(17500);
+  comprobar('Chilevisión no inicia una tercera conversión sin margen suficiente',
+    app.state.dead && modosTV.join(',') === 'direct,direct' && !app.state.carga.activa);
+  app.stopPlayback(true);
+  modosTV = [];
+  app.openItem(filas[0].items[1]); avanzar(500);
+  video.error = {code:3}; app.whenBroken(); avanzar(600); app.whenBroken(); avanzar(700); video.error = null;
+  comprobar('si fallan rápido las dos señales AAC se adapta video en lugar de recodificar solo audio',
+    modosTV.join(',') === 'direct,direct,video');
+  app.stopPlayback(true);
+  modosTV = [];
+  app.openItem(filas[0].items[1]); avanzar(500); video.error = {code:3}; app.whenBroken();
+  avanzar(23200);
+  comprobar('el tercer intento sigue sujeto al límite de la selección', !app.state.dead && modosTV.length === 3);
+  avanzar(600); video.error = null; tv.corriendo = true;
+  comprobar('una selección nunca excede los 24 segundos', app.state.dead && !app.state.carga.activa);
+  servidor.responder = normal;
   app.stopPlayback(true);
   var rutas = [];
   servidor.responder = function (url,datos) {
