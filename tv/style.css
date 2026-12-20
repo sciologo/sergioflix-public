@@ -414,20 +414,20 @@ img { border: 0; }
 .loading-spinner { width: 66px; height: 66px; margin-top: 0; border-width: 5px; }
 #player-loading-text { width: 230px; margin: 14px 0 0; color: #dedde2; font-size: 21px;
                        line-height: 1.25; text-align: center; }
-/* Proporciones de la maqueta 1280 × 720. El lienzo mantiene el mismo coste en Full HD. */
+/* Órbita al 65 % de la maqueta. El fondo conserva la pantalla completa y el lienzo su resolución. */
 #orbita, #orbita-progreso { display: none; }
 .loading-modal.orbita { position: absolute; top: 0; left: 0; width: 100%; height: 100%;
                         background: #07070a; }
 .orbita .loading-spinner { display: none; }
-.orbita #orbita { display: block; width: 37.78vh; height: 37.78vh; }
+.orbita #orbita { display: block; width: 24.56vh; height: 24.56vh; }
 .orbita.sin-lienzo #orbita { display: none; }
-.orbita.sin-lienzo .loading-spinner { display: block; }
-.orbita #player-loading-text { width: 90%; margin: 0; font-size: 4.44vh; font-weight: 600;
-                               line-height: 7vh; color: #f8f6f7; }
+.orbita.sin-lienzo .loading-spinner { display: block; width: 43px; height: 43px; border-width: 3px; }
+.orbita #player-loading-text { width: 90%; margin: 0; font-size: 2.886vh; font-weight: 600;
+                               line-height: 4.55vh; color: #f8f6f7; }
 .orbita #orbita-progreso { display: block; text-align: center; color: #ff676e;
-                           font-size: 5vh; font-weight: 600; line-height: 8.5vh; }
-.orbita-tramos { display: flex; margin-top: 2vh; }
-.orbita-tramos span { width: 12.7vh; height: .56vh; margin: 0 .55vh; border-radius: 1vh;
+                           font-size: 3.25vh; font-weight: 600; line-height: 5.525vh; }
+.orbita-tramos { display: flex; margin-top: 1.3vh; }
+.orbita-tramos span { width: 8.255vh; height: 0.364vh; margin: 0 0.3575vh; border-radius: 0.65vh;
                       background: #353239; overflow: hidden; }
 .orbita-tramos i { display: block; height: 100%; background: #ff676e; transform-origin: left; }
 .loading-success { position: absolute; top: 50%; left: 0; width: 100%; margin-top: -28px;
