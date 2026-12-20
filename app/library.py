@@ -99,6 +99,14 @@ class Library:
                 FROM playback_progress p JOIN content c ON c.id=p.content_id WHERE p.video_id=%s""",(video_id,)).fetchone()
         return 0 if not row or watched_fraction(row[3],row[0],row[1],row[2])>=1 else row[0]
 
+    def live_session(self, content_id, video_id, actor):
+        """Sesión válida para clientes anteriores, sin leer ni reservar progreso."""
+        session_id = 'live:' + secrets.token_urlsafe(24)
+        with self.store.connect() as conn:
+            conn.execute("""INSERT INTO playback_session(id,video_id,content_id,actor)
+                            VALUES (%s,%s,%s,%s)""", (session_id,video_id,content_id,actor))
+        return {'session_id':session_id, 'position_ms':0, 'preferences':{}}
+
     def session(self,content_id,video_id,actor):
         session_id=secrets.token_urlsafe(24)
         with self.store.connect() as conn:
@@ -116,6 +124,12 @@ class Library:
         return {"session_id":session_id,"position_ms":position,"preferences":row[4] if row else {}}
 
     def progress(self,session_id,sequence,position,duration,completed,actor,watched_ms=None,preferences=None):
+        if session_id.startswith('live:'):
+            # Acusar recibo solo al titular, sin actualizar la videoteca.
+            with self.store.connect() as conn:
+                valid = conn.execute("""SELECT 1 FROM playback_session WHERE id=%s AND actor=%s
+                                        AND expires_at>now()""", (session_id,actor)).fetchone()
+            return {'accepted':bool(valid)}
         if duration and position>duration+10000:
             raise ProviderError("invalid_progress","La posición excede la duración.",422)
         completed=bool(completed or (duration and position/duration>=COMPLETED_FRACTION))

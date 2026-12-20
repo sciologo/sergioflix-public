@@ -179,7 +179,10 @@ class Playback:
 
     def begin(self,source_id,actor):
         source=self.source(source_id)
-        session=Library(self.store).session(source['content_id'],source['video_id'],actor)
+        library=Library(self.store)
+        live=source.get('provider')=='tv' and self.settings.live_enabled(actor)
+        open_session=library.live_session if live else library.session
+        session=open_session(source['content_id'],source['video_id'],actor)
         stream=source['stream']
         from app.media_tools import native_hls
         filename=str((stream.get('behaviorHints') or {}).get('filename',''))

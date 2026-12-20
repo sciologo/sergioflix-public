@@ -2681,31 +2681,84 @@
     return !!play && local * 1000 < (play.limite || 0);
   }
 
+  // El directo conserva su identidad y nunca entra en la ruta de reanudación.
+  function focoCanal(channel) {
+    var row = state.rows[state.row];
+    return { row: row && row.title, column: state.column, id: channel.id };
+  }
+
+  function restaurarCanal(focus) {
+    if (!focus) return;
+    for (var r = 0; r < state.rows.length; r++) {
+      var row = state.rows[r];
+      if (row.title !== focus.row || !row.items.length) continue;
+      state.row = r; state.column = Math.min(focus.column, row.items.length - 1);
+      for (var c = 0; c < row.items.length; c++) {
+        if (row.items[c].id === focus.id) { state.column = c; break; }
+      }
+      return;
+    }
+  }
+
+  function abrirDirecto(play, sourceId, mode) {
+    var gen = state.generacion;
+    function vigente() { return gen === state.generacion && state.playing === play && !state.dead; }
+    play.mode = mode;
+    play.trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
+      buffering: 0, stableMs: 0, stableSent: false, closed: false };
+    play.pendingSource = sourceId;
+    function failed(message, status, code, data) {
+      if (vigente()) falloDirecto(play, status ? ((data && data.cause) || code || 'player_error') : 'network_error');
+    }
+    play.request = api('playback/start', 'POST', { source_id: sourceId, attempt_id: play.trace.id,
+      playback_id: play.playbackId, client: 'tv' }, function () {
+      if (!vigente()) return;
+      play.request = api('playback/cast', 'POST', { source_id: sourceId, position_ms: 0, live_mode: mode },
+        function (data) {
+          if (!vigente()) return;
+          play.source = sourceId; play.pendingSource = ''; play.request = null;
+          play.arrancando = true; play.arranqueEn = state.avanceEn = Date.now();
+          state.ultimoT = -1; state.zone = 'none';
+          el('player-title').textContent = play.title;
+          var video = el('video');
+          video.src = data.stream_url; video.load();
+          try { video.play(); } catch (error) { failed('', 500, 'player_error'); return; }
+          renderControles(); touchControls();
+        }, failed);
+    }, failed);
+  }
+
   function tune(channel) {
     cerrarIntento(false);
     var gen = state.generacion;
     show('player'); note('Sintonizando ' + channel.name + '…');
-    state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
-                      video: '', channel: channel };
-    state.sources = []; state.attempt = 0; state.dead = false;
-    api('tv/tune', 'POST', { channel_id: channel.id }, function (data) {
+    var play = state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
+      video: '', channel: channel, origin: focoCanal(channel), selectedAt: Date.now(), playbackId: traceId() };
+    state.items = []; state.sources = []; state.attempt = 0; state.dead = false;
+    play.request = api('tv/tune', 'POST', { channel_id: channel.id }, function (data) {
       if (gen !== state.generacion) return;
+      play.request = null;
       var items = data.items || [];
-      // Son respaldos automáticos de la misma señal, no «versiones» para elegir.
-      state.items = []; state.sources = [];
       for (var i = 0; i < items.length; i++) state.sources.push(items[i].source_id);
-      if (!state.sources.length) {
-        finalizar('No hay una señal disponible para este canal.',
-                  [{ id: 'home', label: 'Volver a canales', icon: ICON.back, principal: true }]);
-        return;
-      }
-      begin(state.sources[0], channel.name, '');
-    }, function (message) {
-      if (gen === state.generacion) finalizar(message || 'No se pudo sintonizar este canal.',
-        [{ id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
-         { id: 'home', label: 'Volver a canales', icon: ICON.back }]);
-    });
+      if (!state.sources.length) { finDirecto(); return; }
+      if (!data.live) { begin(state.sources[0], channel.name, ''); return; }
+      play.live = true; play.canAdapt = data.can_adapt;
+      abrirDirecto(play, state.sources[0], 'direct');
+    }, function (message) { if (gen === state.generacion) finDirecto(message); });
   }
+
+  function finDirecto(message) {
+    finalizar(message || 'No se pudo sintonizar este canal.',
+      [{ id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
+       { id: 'home', label: 'Volver a canales', icon: ICON.back }]);
+  }
+
+  function falloDirecto(play, code) {
+    if (play !== state.playing || state.dead) return;
+    registrarReproduccion('error', { error_code: code });
+    finDirecto();
+  }
+
 
   function playVideo(type, videoId, title, desdeInicio, requestedStartMs) {
     // Cualquier resto local o respuesta pendiente pierde autoridad antes de pedir el
@@ -3031,6 +3084,7 @@
     }
     var sourceId = play && (play.source || play.pendingSource);
     state.generacion++;
+    if (play && play.channel && play.request && play.request.abort) play.request.abort();
     state.pidiendo = 0;
     detenerCarga();
     saveProgress(false, play && (state.salto || play.posicionSinConfirmar) ? play.ultimaPosicion : undefined);
@@ -3046,8 +3100,10 @@
   }
 
   function stopPlayback(goHome) {
+    var origin = state.playing && state.playing.origin;
     flushSubtitleMeasurement();
     cerrarIntento(true);
+    if (origin) { restaurarCanal(origin); state.homeZone = 'rows'; volverAlOrigen(); return; }
     if (goHome) volverAlOrigen();
     else { show('detail'); renderDetail(); }
   }
@@ -3139,7 +3195,7 @@
 
   function saveProgress(completed, positionOverride) {
     var play = state.playing, video = el('video');
-    if (!play || play.finalizado) return;
+    if (!play || play.live || play.finalizado) return;
     // Durante el arranque se pueden cambiar preferencias. El reloj nuevo
     // todavía no es fiable, así que solo acompaña el último punto conocido.
     if (play.arrancando) {
@@ -3186,6 +3242,7 @@
 
   /** Salto a un punto absoluto de la película. */
   function saltarA(target) {
+    if (state.playing && state.playing.channel) return;
     detenerAvance();
     if (state.playing && state.playing.trace) { state.playing.trace.stableMs = 0; state.playing.trace.stableSent = false; }
     var play = state.playing;
@@ -3444,6 +3501,9 @@
   /* ------------------------------------------------- controles y navegación */
 
   function botonesReproductor() {
+    if (state.playing && state.playing.live) return [
+      { id: 'retune', label: 'Reconectar', icon: ICON.restart },
+      { id: 'channels', label: 'Volver a canales', icon: ICON.back }];
     var local = state.playing && state.playing.localKaraoke;
     var lista = [{ id: 'restart', label: 'Reiniciar', icon: ICON.restart }];
     if (!local) {
@@ -3468,6 +3528,8 @@
     state.zone = 'buttons'; state.button = indice;
     var boton = state.botones[indice];
     if (!boton) return;
+    if (boton.id === 'retune') { tune(state.playing.channel); return; }
+    if (boton.id === 'channels') { stopPlayback(true); return; }
     if (boton.id === 'restart') { state.zone = 'none'; renderControles(); saltarA(0); return; }
     if (boton.id === 'audio') { openMenu('audio'); return; }
     if (boton.id === 'subs') { openMenu('subs'); return; }
@@ -3645,7 +3707,7 @@
 
   function pintarBarra() {
     if (!state.playing) return;
-    var total = duracion();
+    var total = state.playing.live ? 0 : duracion();
     // El foco por sí solo no congela el reloj: el destino se fija al moverlo.
     var preview = !state.salto && state.zone === 'bar' && state.scrubMoved;
     var shown = state.salto ? state.salto.target : (preview ? state.scrub : posicion());
@@ -4530,6 +4592,7 @@
   function whenFinished() {
     if (state.salto || (state.playing && state.playing.posicionSinConfirmar)) return;
     var play = state.playing, total = duracion(), actual = posicion();
+    if (play && play.live) { if (play.source) falloDirecto(play, 'playback_stalled'); return; }
     // Samsung puede anunciar `ended` si una entrega se corta. Con una duración conocida,
     // solo es un final real dentro del último 5 %, con un máximo de dos minutos.
     if (total > 0 && isFinite(total) && actual < total - Math.min(120000, total * 0.05)) {
@@ -4587,6 +4650,10 @@
   function whenBroken() {
     var play = state.playing;
     if (!play || state.dead) return;
+    if (play.live) {
+      if (play.source) falloDirecto(play, el('video').error && el('video').error.code === 3 ? 'decode_error' : 'player_error');
+      return;
+    }
     if (play.localKaraoke) {
       state.salto = null; trabajando('');
       note('No se pudo reproducir este archivo. Comprueba que sea MP4 con video H.264 y audio AAC.');
@@ -4675,6 +4742,7 @@
   function vigilar() {
     var play = state.playing, video = el('video'), ahora = Date.now();
     if (!play || state.dead) return;
+    if (play.channel && !play.source) return;
     // Todavía preparando: el cartel de marca ya explica la espera.
     if (play.arrancando) {
       if (video.currentTime > 0.2 && !video.paused) {
@@ -4684,6 +4752,7 @@
       // Una petición pendiente solo aplaza el rescate; nunca el cierre del modal
       // cuando el televisor ya confirma que está reproduciendo.
       if (state.pidiendo) { play.arranqueEn = ahora; return; }
+      if (play.live) return;
       if (ahora - play.arranqueEn > ARRANQUE_MAX) {
         registrarReproduccion('error', { error_code: 'startup_timeout' });
         play.arrancando = false;
@@ -4734,6 +4803,7 @@
     }
     if (video.paused) { state.avanceEn = ahora; return; }
     var quieto = ahora - state.avanceEn;
+    if (play.live && quieto > ATASCO_RESCATE) { falloDirecto(play, 'playback_stalled'); return; }
     if (quieto > ATASCO_RESCATE) {
       if (play.localKaraoke) {
         state.avanceEn = ahora;
@@ -4871,6 +4941,16 @@
     }
     // Las teclas multimedia, ya registradas en Tizen, también abren el recorrido.
     // Las flechas conservan su navegación normal en botones y listas de episodios.
+    if (state.playing && state.playing.channel && !state.playing.source) return;
+    if (state.playing && state.playing.live) {
+      if (code === KEY_OK) {
+        if (state.zone === 'buttons') activarBoton(state.button); else alternar();
+      } else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_UP || code === KEY_DOWN) {
+        state.button = state.zone === 'buttons' && code === KEY_RIGHT ? 1 : 0;
+        state.zone = 'buttons'; renderControles(); touchControls();
+      }
+      return;
+    }
     var forward = code === 417, rewind = code === 412;
     if (forward || rewind || ((state.zone === 'none' || state.zone === 'bar') &&
         (code === KEY_RIGHT || code === KEY_LEFT))) {

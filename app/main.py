@@ -505,9 +505,11 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @app.post('/api/tv/tune',name='tv_tune')
     async def tv_tune(data:TuneRequest,actor=Depends(authorized)):
-        """Devuelve una fuente igual que una película: el reproductor no cambia."""
+        """El servidor decide el modo del directo según el dispositivo autorizado."""
         from app.television import Television
         result=await Television(store,app.state.http).source(data.channel_id)
+        result['live']=settings.live_enabled(actor)
+        result['can_adapt']=result['live'] and settings.live_enabled(actor,adaptation=True)
         await run_in_threadpool(store.record,actor,'tv.tune')
         return result
 
@@ -715,18 +717,22 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         if state.get('attempt_id')!=attempt_id:
             state.pop('_failure_recorded',None);state.pop('_journal_error_recorded',None)
             state.pop('upstream_failure',None)
-        state.update(attempt_id=attempt_id,playback_id=playback_id)
+        live=provider=='tv' and settings.live_enabled(actor)
+        state.update(attempt_id=attempt_id,playback_id=playback_id,live=live)
         try:
             async with app.state.control.operation(data.source_id) as state:
                 async with asyncio.timeout(75):
                     # Los subtítulos se buscan mientras la fuente arranca. Pedirlos después
                     # sumaba su espera a la del video y, con el proveedor lento, dejaba la
                     # película entera sin texto porque cinco segundos no daban para nada.
-                    app.state.subtitles.start_prepare(data.source_id)
+                    if not live:app.state.subtitles.start_prepare(data.source_id)
                     ready=await app.state.playback.ready(data.source_id)
                     result=await run_in_threadpool(app.state.playback.begin,data.source_id,actor)
                     # El trabajo compartido continúa si vence el presupuesto del arranque.
-                    result.update(await app.state.subtitles.prepared(data.source_id,0.1))
+                    if live:
+                        result.update(live=True, subtitles=[], subtitles_pending=False)
+                    else:
+                        result.update(await app.state.subtitles.prepared(data.source_id,0.1))
                     state['stage']='ready'
         except asyncio.CancelledError:
             await note_playback(state,'cancelled','prepare')
@@ -814,6 +820,9 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         state=app.state.control.require(data.source_id)
         if state['actor']!=actor:raise ProviderError('unauthorized','Esta fuente pertenece a otro teléfono.',403)
         provider,started=state.get('provider','mediafusion'),time.monotonic()
+        if state.get('live'):
+            # Nunca heredar un salto o una pista de película, incluso en clientes viejos.
+            data=data.model_copy(update={'position_ms':0,'force_adapted':False,'audio_stream_index':None})
         previous_stage=state['stage']
         continuing=previous_stage in ('ready','streaming','adapting')
         tools=app.state.media_tools
@@ -825,7 +834,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
                 async with asyncio.timeout(115):
                     result=await tools.cast_path(data.source_id,data.position_ms,
                         state.get('expected_duration_ms',0),data.force_adapted,data.audio_stream_index)
-                result.update(await app.state.subtitles.prepared(data.source_id,0.15))
+                if not state.get('live'):
+                    result.update(await app.state.subtitles.prepared(data.source_id,0.15))
                 state['stage']='ready'
                 audit('playback_seek_prepared',actor,target_ms=data.position_ms,
                       offset_ms=result.get('offset_ms',0),operation_id=data.operation_id,
@@ -886,6 +896,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         """Consulta rápida del mismo trabajo; no renueva su plazo ni lo reinicia."""
         state=app.state.control.require(source_id)
         if state['actor']!=actor:raise ProviderError('unauthorized','Esta reproducción pertenece a otro teléfono.',403)
+        if state.get('live'):return {'items':[], 'pending':False, 'alternatives':[]}
         prepared=await app.state.subtitles.prepared(source_id,0.05)
         return {'items':prepared['subtitles'],'pending':prepared['subtitles_pending'],
                 'alternatives':prepared.get('subtitle_alternatives', []),
@@ -897,6 +908,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         """Volver a buscar es explícito; clics concurrentes comparten el trabajo."""
         state=app.state.control.require(source_id)
         if state['actor']!=actor:raise ProviderError('unauthorized','Esta reproducción pertenece a otro teléfono.',403)
+        if state.get('live'):return {'items':[], 'pending':False, 'alternatives':[]}
         app.state.subtitles.start_prepare(source_id,refresh=True)
         prepared=await app.state.subtitles.prepared(source_id,0.05)
         await run_in_threadpool(store.record,actor,'playback.subtitle_search_retry')
@@ -944,6 +956,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         state=app.state.control.require(source_id)
         if state['actor']!=actor:
             raise ProviderError('unauthorized','Esta fuente pertenece a otro teléfono.',403)
+        if state.get('live'):return {'audio_tracks':[], 'audio_stream_index':None}
         try:
             async with asyncio.timeout(40):
                 result=await app.state.media_tools.audio_tracks(source_id)

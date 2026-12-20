@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     karaoke_root: Path = Path.home() / "Videos" / "SergioFlix" / "Karaoke"
     # La instalación debe declarar su propia IPv4 LAN; loopback sirve para pruebas locales.
     lan_ip: str = "127.0.0.1"
+    # Piloto por actor autenticado. Vacío conserva el comportamiento anterior.
+    live_devices: str = ""
+    live_adaptation: str = ""
+
+    def live_enabled(self, actor: str, *, adaptation=False) -> bool:
+        devices = self.live_adaptation if adaptation else self.live_devices
+        return any(value.strip() in ('*', actor) for value in devices.split(',') if value.strip())
+
     media_port: int = 8765
     https_port: int = 8443
 

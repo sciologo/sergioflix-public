@@ -1328,7 +1328,8 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
     cast.length === 1 && !cast[0].cuerpo.position_ms && !cast[0].cuerpo.force_adapted &&
     app.state.playing.live && app.state.playing.channel.id === 'ChileVision.cl');
   comprobar('un directo no consulta pistas externas ni envía progreso',
-    !llamadas.some(function (l) { return /playback\/(audio|subtitles|progress)/.test(l.url); }));
+    !llamadas.some(function (l) { return /playback\/(audio|subtitles)/.test(l.url) ||
+      (l.url.indexOf('playback/progress') >= 0 && l.cuerpo.session_id === 'canal'); }));
   tecla(10009);
   if (app.state.screen === 'player') tecla(10009);
   comprobar('Volver recupera el canal y nunca la película anterior',

@@ -954,3 +954,26 @@ def test_tv_compact_lists_are_opt_in_and_authenticated(monkeypatch):
                     row = row["items"][0]
                 assert ("episodes" in row) == (not query)
                 assert row["poster"] == "poster"
+
+
+def test_live_device_never_probes_or_seeks_for_an_old_client():
+    with client() as browser:
+        app=browser.app
+        _fake_playback(app,'a'*32)
+        player=app.state.playback
+        app.state.media_tools.lookup=player.source
+        player.settings.live_devices='admin-local'
+        source=player.source('a'*32)
+        source.update(provider='tv',video_id='tv:TVN.cl',content_id='tv:TVN.cl',
+                      stream={'url':'https://cdn.example/live.m3u8'})
+        def unexpected(*args,**kwargs):
+            raise AssertionError('tarea de película en TV en directo')
+        app.state.subtitles.start_prepare=app.state.subtitles.prepared=unexpected
+        app.state.media_tools.inspect=unexpected
+        headers={'X-API-Key':KEY}
+        body={'source_id':'a'*32,'position_ms':149056,'force_adapted':True,'audio_stream_index':2}
+        assert browser.post('/api/playback/start',json=body,headers=headers).json()['live']
+        result=browser.post('/api/playback/cast',json=body,headers=headers).json()
+        assert result['adapted'] is False and result['offset_ms']==0
+        for op in ('subtitles','audio'):
+            assert browser.get('/api/playback/'+op+'/'+'a'*32,headers=headers).status_code==200
