@@ -894,6 +894,34 @@
     }
   }
 
+  // En TV una sola fila puede tener 800 logos. Crear otro tramo al acercar el foco.
+  function agregarTarjetas(inner, row, r, from, end) {
+    for (var c = from; c < end; c++) {
+      var item = row.items[c];
+      var box = document.createElement('div');
+      box.className = 'card' + (row.wide ? ' wide' : '');
+      box.id = 'card' + r + '_' + c;
+      var frame = document.createElement('div'); frame.className = 'art';
+      var art = document.createElement('img');
+      // Inicio, Series y Animación asignan los afiches por ventana al enfocar la fila.
+      if (!conPortada()) imagenTarjeta(art, item, false);
+      if (item.saga) box.className += ' saga';
+      art.alt = '';
+      frame.appendChild(art);
+      if (item.seen > 0) {
+        var seen = document.createElement('i'); seen.className = 'seen';
+        var fill = document.createElement('b');
+        fill.style.width = Math.max(3, Math.min(100, item.seen * 100)) + '%';
+        seen.appendChild(fill); frame.appendChild(seen);
+      }
+      var name = document.createElement('span'); name.textContent = item.title;
+      var meta = document.createElement('small'); meta.textContent = filaInicio(row) ? resumenProgreso(item) : item.meta;
+      box.appendChild(frame); box.appendChild(name); box.appendChild(meta);
+      conPuntero(box, r, c);
+      inner.appendChild(box);
+    }
+  }
+
   function renderHome() {
     mostrarCatalogo();
     var host = el('rows'); host.innerHTML = '';
@@ -907,30 +935,11 @@
       }
       var strip = document.createElement('div'); strip.className = 'strip';
       var inner = document.createElement('div'); inner.className = 'strip-inner'; inner.id = 'strip' + r;
-      for (var c = 0; c < row.items.length; c++) {
-        var item = row.items[c];
-        var box = document.createElement('div');
-        box.className = 'card' + (row.wide ? ' wide' : '');
-        box.id = 'card' + r + '_' + c;
-        var frame = document.createElement('div'); frame.className = 'art';
-        var art = document.createElement('img');
-        // Inicio, Series y Animación asignan los afiches por ventana al enfocar la fila.
-        if (!conPortada()) imagenTarjeta(art, item, false);
-        if (item.saga) box.className += ' saga';
-        art.alt = '';
-        frame.appendChild(art);
-        if (item.seen > 0) {
-          var seen = document.createElement('i'); seen.className = 'seen';
-          var fill = document.createElement('b');
-          fill.style.width = Math.max(3, Math.min(100, item.seen * 100)) + '%';
-          seen.appendChild(fill); frame.appendChild(seen);
-        }
-        var name = document.createElement('span'); name.textContent = item.title;
-        var meta = document.createElement('small'); meta.textContent = filaInicio(row) ? resumenProgreso(item) : item.meta;
-        box.appendChild(frame); box.appendChild(name); box.appendChild(meta);
-        conPuntero(box, r, c);
-        inner.appendChild(box);
+      var end = row.items.length;
+      if (state.section === 'tv') {
+        row.rendered = end = Math.min(end, (r === state.row ? state.column : 0) + 16);
       }
+      agregarTarjetas(inner, row, r, 0, end);
       if (row.more) {
         var more = document.createElement('div');
         more.className = 'card more-card';
@@ -1082,6 +1091,13 @@
       mostrarPortada(); return;
     }
     if (portada.auto) pausarPortada();
+    var actual = state.rows[state.row];
+    if (state.section === 'tv' && actual && actual.rendered < actual.items.length &&
+        state.column + 8 >= actual.rendered) {
+      var hasta = Math.min(actual.items.length, state.column + 16);
+      agregarTarjetas(el('strip' + state.row), actual, state.row, actual.rendered, hasta);
+      actual.rendered = hasta;
+    }
     var box = el('card' + state.row + '_' + state.column);
     if (!box || !state.rows[state.row]) return;
     var fila = state.rows[state.row];
@@ -1416,15 +1432,29 @@
     state.section = 'tv';
     state.homeZone = 'rows';
     var generation = brandLoading('Cargando televisión en directo…', volverA);
-    var rows = [], favorites = [], pending = 3;
-    function ready() {
-      if (generation !== state.detailGeneration || --pending > 0) return;
+    var rows = [], favorites = [], pending = 3, shown = false, renderTimer;
+    state.pendingTvRows = null;
+    function render() {
+      if (generation !== state.detailGeneration || state.section !== 'tv') return;
       favorites.sort(function (a, b) { return (a.raw.favorite_rank || 0) - (b.raw.favorite_rank || 0); });
-      var kept = favorites.length ? [{ title: 'Favoritos', items: favorites, wide: true, more: null }] : [];
+      var kept = favorites.length ? [{ title: 'Favoritos', items: favorites.slice(), wide: true, more: null }] : [];
       for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].items.length) kept.push(rows[i]);
-      if (!kept.length) { brandFailure('No se encontraron canales disponibles.'); return; }
+      if (!kept.length) { if (!pending) brandFailure('No se encontraron canales disponibles.'); return; }
+      // Una fila tardía no debe sacar al usuario del reproductor ni mover su selección.
+      if (state.screen === 'player') { state.pendingTvRows = kept; return; }
+      if (state.screen !== 'brand' && state.screen !== 'home') return;
+      var current = shown && state.rows[state.row], selected = current && current.items[state.column];
+      var focus = selected && focoCanal(selected);
       state.rows = kept; state.row = 0; state.column = 0;
-      renderHome(); show('home');
+      restaurarCanal(focus);
+      renderHome(); show('home'); shown = true;
+    }
+    function ready() {
+      if (generation !== state.detailGeneration || state.section !== 'tv') return;
+      pending--;
+      window.clearTimeout(renderTimer);
+      // Agrupar las respuestas cercanas. Dar prioridad breve a los canales nacionales.
+      renderTimer = window.setTimeout(render, !shown && !rows[1] && pending ? 150 : 16);
     }
     function channels(index, title, section) {
       api('tv/channels?section=' + section, 'GET', null, function (data) {
@@ -1439,8 +1469,8 @@
     }
     // Deportes va justo después de Favoritos: TNT Sports, ESPN y DSports la encabezan
     // cuando el PC tiene una señal verificada de ellos.
-    channels(0, 'Deportes', 'deportes');
     channels(1, 'TV nacional', 'nacional');
+    channels(0, 'Deportes', 'deportes');
     channels(2, 'TV por cable', 'cable');
   }
 
@@ -3203,7 +3233,13 @@
     var origin = state.playing && state.playing.origin;
     flushSubtitleMeasurement();
     cerrarIntento(true);
-    if (origin) { restaurarCanal(origin); state.homeZone = 'rows'; volverAlOrigen(); return; }
+    if (origin) {
+      var pending = state.section === 'tv' && state.pendingTvRows;
+      if (pending) { state.rows = pending; state.pendingTvRows = null; }
+      restaurarCanal(origin); state.homeZone = 'rows';
+      if (pending) renderHome();
+      volverAlOrigen(); return;
+    }
     if (goHome) volverAlOrigen();
     else { show('detail'); renderDetail(); }
   }

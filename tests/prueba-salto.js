@@ -1307,6 +1307,33 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
           app.state.rows[1].items[0].id === 'TyCSports.ar',
           app.state.rows[1].title);
 
+// Cable y Deportes pueden tardar más que TV nacional. Simular la espera real de 5,4 s.
+(function () {
+  var before = servidor.responder;
+  servidor.responder = function (url,datos) {
+    var resp = before(url,datos);
+    if (url.indexOf('section=cable') >= 0) {
+      resp.delay = 5400;
+      for (var n = 2; n < 800; n++) resp.body.items.push({
+        id: 'canal'+n, name: 'Canal '+n, logo: '', categories: ['general'] });
+    }
+    if (url.indexOf('section=deportes') >= 0) resp.delay = 1300;
+    return resp;
+  };
+  app.activarNav(6); avanzar(450);
+  comprobar('Favoritos ya es navegable mientras se esperan Cable y Deportes',
+    app.state.screen === 'home' && app.state.rows.length === 2 && app.state.rows[0].items[0].id === 'TVN.cl');
+  app.state.row = 1; app.state.column = 2; app.focusCard(); avanzar(5600);
+  comprobar('la inserción de Deportes conserva el canal nacional seleccionado',
+    app.state.row === 2 && app.state.rows[2].items[app.state.column].id === 'Canal13.cl');
+  var cable = app.state.rows[3];
+  comprobar('800 canales requieren solo las primeras 16 tarjetas al entrar',cable.items.length === 800 && cable.rendered === 16);
+  app.state.row = 3; app.state.column = 15; app.focusCard();
+  comprobar('el mando prepara el siguiente tramo de Cable',cable.rendered > 16 && cable.rendered < 40);
+  app.state.row = 0; app.state.column = 0; app.focusCard();
+  servidor.responder = before;
+})();
+
 // Un canal nunca hereda la ficha ni el minuto de reanudación de la videoteca.
 (function () {
   var anterior = servidor.responder, inicio = servidor.llamadas.length;
