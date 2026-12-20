@@ -434,6 +434,7 @@
     // Si el video avanza, el colchón está cumpliendo su función: la pérdida de red
     // permanece silenciosa hasta que afecte realmente a la reproducción.
     var leve = !grave && !imagenViva() && state.connectionFails >= FALLOS_AVISO;
+    if (grave && state.assistantZone === 'voz') cerrarAsistente(false);
     state.connectionLost = grave;
     state.connectionMini = leve;
     el('connection-lost').hidden = !grave;
@@ -1567,7 +1568,10 @@
     if (current) current.className = current.className.replace(' focus', '');
   }
 
-  function abrirAsistente() {
+  // El botón siempre inicia una consulta. Volver de una ficha conserva la selección.
+  function nuevaConsultaIA() { abrirAsistente(true); }
+
+  function abrirAsistente(nueva) {
     if (state.screen === 'pair' || state.assistantOpen) return;
     pausarPortada();
     state.assistantOriginZone = state.homeZone;
@@ -1579,6 +1583,19 @@
     // Al abrir sobre una película se pausa el sonido para que el dictado se entienda.
     state.assistantResume = state.screen === 'player' && state.playing && !el('video').paused;
     if (state.assistantResume) try { el('video').pause(); } catch (error) { /* continúa */ }
+    // El dictado es explícito. El teclado y las búsquedas anteriores quedan intactos al cancelar.
+    if (nueva && window.VozTV) {
+      state.assistantEditing = false; state.assistantZone = 'voz';
+      mostrarEsfera();
+      window.VozTV.abrir(function (accion, frase) {
+        if (!state.assistantOpen || state.assistantZone !== 'voz') return;
+        state.assistantZone = 'input';
+        if (frase) el('assistant-input').value = frase;
+        if (accion === 'buscar') enviarAsistente();
+        else { ayudaConsulta(); editarAsistente(); }
+      }, ajustarAsistente);
+      return;
+    }
     // La consulta y su respuesta siguen en el DOM durante esta sesión. Volver desde
     // una ficha o una fuente fallida no vuelve a consultar la IA ni mueve la selección.
     state.assistantEditing = !state.assistantResults.length;
@@ -1604,7 +1621,8 @@
     var ancho = (vista && vista.width) || window.innerWidth || 1920;
     var alto = (vista && vista.height) || window.innerHeight || 1080;
     var enBoton = state.assistantZone === 'submit' && !state.assistantBusy;
-    var compacto = state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
+    var compacto = (state.assistantZone === 'voz' && window.VozTV.escribiendo()) ||
+      state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
     var resultados = state.assistantResults.length && !state.assistantEditing;
     var escala = Math.min(ancho / 1920, alto / (compacto ? 506 : 1080));
     var modal = el('assistant-modal');
@@ -1613,7 +1631,7 @@
     modal.style.top = (vista && vista.offsetTop || 0) + 'px';
     el('assistant-overlay').className = 'assistant-overlay' +
       (state.assistantBusy ? ' searching' : '') + (resultados && enBoton ? ' refining' : '') +
-      (resultados ? ' choices' : compacto ? ' writing' : '');
+      (state.assistantZone === 'voz' ? ' dictating' : resultados ? ' choices' : compacto ? ' writing' : '');
   }
 
   function mostrarEsfera() {
@@ -1637,6 +1655,10 @@
   }
 
   function cerrarAsistente(reanudar) {
+    if (state.assistantZone === 'voz') {
+      window.VozTV.cerrar();
+      state.assistantZone = 'input';
+    }
     state.assistantGeneration++;
     state.assistantOpen = false; state.assistantEditing = false; state.assistantBusy = false;
     el('assistant-overlay').hidden = true;
@@ -1815,6 +1837,20 @@
   }
 
   function tecladoAsistente(code, event) {
+    if (state.assistantZone === 'voz') {
+      if (window.VozTV.escribiendo()) {
+        // El teclado conserva el borrado, las flechas y la composición. Hecho solo revisa.
+        if (event.isComposing || code === 8 || code === 229) return;
+        if (code === 65376 || code === 65385 || code === KEY_OK) {
+          if (!event.repeat) window.VozTV.revisar();
+        } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
+        else return;
+      } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
+      else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_OK) {
+        if (!event.repeat) window.VozTV.tecla(code);
+      } else return; // La tecla de micrófono pertenece a Samsung.
+      event.preventDefault(); return;
+    }
     // Tizen distingue Hecho y Cancelar del teclado de las teclas del mando.
     // Cerrar el teclado deja Buscar al alcance sin enviar el texto.
     if (code === 65385 && state.assistantEditing) {
@@ -4721,7 +4757,7 @@
     }
     if (state.assistantOpen) { tecladoAsistente(code, event); return; }
     if (inList(KEY_VOICE, code) && state.screen !== 'pair') {
-      abrirAsistente(); event.preventDefault(); return;
+      abrirAsistente(!state.assistantResults.length); event.preventDefault(); return;
     }
     if (state.screen === 'pair') {
       if (code >= 48 && code <= 57) { digit(code - 48); return; }
@@ -4769,7 +4805,7 @@
         renderNav(); event.preventDefault(); return;
       }
       if (state.homeZone === 'assistant') {
-        if (code === KEY_OK) abrirAsistente();
+        if (code === KEY_OK) nuevaConsultaIA();
         else if (code === KEY_RIGHT || inList(KEY_BACK, code)) {
           ocultarGPT(); focusCard();
         } else return;
@@ -4807,6 +4843,7 @@
     document.addEventListener('keydown', onKey, false);
     document.addEventListener('keyup', onKeyUp, false);
     function suspender() {
+      if (state.assistantZone === 'voz') cerrarAsistente(false);
       detenerAvance(); detenerRelojPortada();
       if (state.screen === 'player') saveProgress();
     }
@@ -4837,7 +4874,10 @@
       el('search-submit').className = 'search-submit focus';
     };
     el('search-submit').onclick = buscar;
-    el('gpt-launcher').onclick = abrirAsistente;
+    el('gpt-launcher').onclick = nuevaConsultaIA;
+    el('voice-field').oninput = function () {
+      if (esferaIA) esferaIA.pulso();
+    };
     el('assistant-submit').onclick = enviarAsistente;
     // El puntero solo resalta el botón por CSS. Cambiar de modo al pasar
     // encima movía el botón antes del clic y cerraba el teclado nativo.

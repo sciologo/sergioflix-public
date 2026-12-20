@@ -267,12 +267,13 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
   Izquierda permite editar, Arriba desde los resultados vuelve al botón y Backspace
   borra texto conservando la edición.
 - Desde el primer título de una fila, pulsa Izquierda y luego OK en el botón
-  circular **IA** para buscar con SergioFlix. Al escribir o dictar, Órbita
-  reacciona al texto del teclado nativo. Solo se envía la consulta al confirmar.
-  El formulario usa la zona superior de la pantalla y se ajusta cuando el sistema
-  reduce la ventana. La respuesta devuelve el espacio a las tarjetas.
-  Conviene comprobar en cada Samsung el dictado, el foco y la tecla Volver.
-  Las elecciones incluyen motivos; volver de una ficha recupera los resultados.
+  circular **IA**. Escribe en el teclado del televisor o mantén pulsado el
+  micrófono del mando si admite dictado. **Hecho** permite revisar la consulta.
+  **Continuar** añade otra frase hasta completar 800 caracteres. **Repetir última
+  parte** reemplaza solo el último fragmento. También puedes editar o cancelar
+  con **Volver**. Confirma con **Buscar** para enviar la consulta.
+  Órbita acompaña la escritura y la búsqueda. Al volver de una ficha se recuperan
+  las propuestas y la tarjeta seleccionada.
 - El reproductor permite reanudar, buscar otra fuente, cambiar audio y subtítulos
   y avanzar o retroceder. Algunas fuentes requieren preparación y otras fallan;
   la app utiliza los mecanismos de reintento disponibles.

@@ -246,6 +246,7 @@ letrasTV.getContext = function () {
 var haloTV = doc.getElementById('ia-halo');
 haloTV.getContext = pincelPrueba;
 require('../tv/ia.js');
+require('../tv/voz.js');
 eval(codigo);
 function porcentaje() { return parseInt(doc.getElementById('player-percent').textContent, 10); }
 function muestrasOrbita() { return JSON.parse(guardadoLocal['sergioflix.orbita.v1'] || '[[],[],[]]'); }
@@ -1308,12 +1309,87 @@ servidor.responder = function (url, datos) {
   } };
   return { status: 200, body: {} };
 };
+// IA usa un solo campo nativo tanto con el arranque básico como con el que lleva voz.
+(function () {
+  var campo = doc.getElementById('assistant-input'), copia = doc.getElementById('voice-copy');
+  var antes = servidor.llamadas.length, borrador = campo.value;
+  var ejemplo = 'Busca Películas que me gusten, que sean de ciencia ficción, que hablen sobre androides y que sean futuristas. Ojalá inspiradas en Isaac Asimov';
+  function abrirIA() {
+    app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37); tecla(13);
+  }
+  var entrada = doc.getElementById('voice-field'), consultasAntes = consultasIA();
+  var htmlIA = fs.readFileSync(path.join(__dirname, '..', 'tv', 'index.html'), 'utf8');
+  comprobar('el menú lateral muestra solo IA', htmlIA.indexOf('id="gpt-launcher"') >= 0 &&
+    !/id="voice-(long|launcher)"/.test(htmlIA));
+  doc.getElementById('gpt-launcher').onclick();
+  comprobar('clic en IA abre el teclado incluso sin reconocimiento web',
+    doc.activeElement === entrada && !entrada.hidden && !entrada.value && !esferaTV.hidden &&
+    doc.getElementById('voice-title').textContent === 'Cuéntame qué te gustaría ver');
+  entrada.value = 'Up'; tecla(65376);
+  comprobar('una consulta breve se revisa antes de buscar', copia.textContent === 'Up' &&
+    doc.activeElement.textContent === 'Buscar' && consultasIA() === consultasAntes);
+  tecla(10009);
+  tecla(10225);
+  comprobar('la tecla de voz abre el mismo campo sin selecciones previas', doc.activeElement === entrada);
+  tecla(10009);
+  window.location.search = '?voz=1';
+  abrirIA();
+  comprobar('izquierda y centro abren directamente el dictado sin elegir longitud',
+    doc.activeElement === entrada && !entrada.hidden && !entrada.value && app.state.assistantZone === 'voz');
+  entrada.value = ejemplo;
+  tecla(8); tecla(37); tecla(39); avanzar(26000);
+  comprobar('el dictado largo permite editar y no tiene el plazo de Web Speech', doc.activeElement === entrada &&
+    window.VozTV.escribiendo() && consultasIA() === consultasAntes);
+  tecla(65376);
+  comprobar('Hecho muestra la frase completa sin buscar', entrada.hidden && !entrada.value &&
+    copia.textContent === ejemplo && doc.activeElement.textContent === 'Buscar' && consultasIA() === consultasAntes);
+  tecla(39); tecla(13);
+  comprobar('Continuar usa el mismo teclado con un campo nuevo', doc.activeElement === entrada && !entrada.value);
+  entrada.value = 'Sin terror.'; tecla(65385);
+  comprobar('cerrar el teclado permite revisar ambas partes sin enviar', copia.textContent === ejemplo + ' Sin terror.' &&
+    consultasIA() === consultasAntes);
+  tecla(39); tecla(39); tecla(13);
+  entrada.value = 'Sin violencia.'; tecla(13);
+  comprobar('Repetir última parte reemplaza solo el final', copia.textContent === ejemplo + ' Sin violencia.' &&
+    doc.activeElement.textContent === 'Buscar');
+  tecla(39); tecla(13);
+  entrada.value = 'x'.repeat(800); tecla(65376);
+  comprobar('un exceso no borra ni trunca la consulta anterior', copia.textContent === ejemplo + ' Sin violencia.');
+  tecla(39); tecla(13); entrada.value = 'borrador'; tecla(10009);
+  comprobar('Volver descarta el dictado sin tocar la consulta original', !app.state.assistantOpen &&
+    entrada.hidden && !entrada.value && !copia.textContent && campo.value === borrador &&
+    consultasIA() === consultasAntes);
+  abrirIA();
+  entrada.value = ejemplo; tecla(65376); tecla(13);
+  var solicitudes = servidor.llamadas.slice(antes).filter(function (l) { return l.url.indexOf('assistant/search') >= 0; });
+  comprobar('Buscar envía íntegro el dictado largo una sola vez', solicitudes.length === 1 &&
+    solicitudes[0].cuerpo.prompt === ejemplo);
+  tecla(10009); avanzar(100);
+  servidor.llamadas.splice(antes);
+  campo.value = borrador;
+  abrirIA();
+  entrada.value = 'x'.repeat(800); tecla(65376);
+  comprobar('se revisan hasta 800 caracteres sin truncar', copia.textContent.length === 800);
+  tecla(10009);
+  abrirIA(); entrada.value = 'Sin terror'; tecla(65376); tecla(39); tecla(13);
+  entrada.value = 'Para toda la familia'; tecla(65376);
+  tecla(39); tecla(39); tecla(13); tecla(65376);
+  comprobar('una repetición vacía conserva la consulta completa',
+    copia.textContent === 'Sin terror Para toda la familia');
+  tecla(39); tecla(39); tecla(39); tecla(13);
+  comprobar('Editar devuelve el texto completo al campo habitual', doc.activeElement === campo &&
+    campo.value === 'Sin terror Para toda la familia');
+  tecla(10009); campo.value = borrador;
+  window.location.search = '';
+}());
 app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37);
-comprobar('al agotar el borde izquierdo aparece el acceso GPT',
+var soporteIA = window.VozTV; window.VozTV = null;
+comprobar('al agotar el borde izquierdo aparece el acceso IA',
           app.state.homeZone === 'assistant' && doc.getElementById('gpt-launcher').hidden === false);
 tecla(13); avanzar(100);
 comprobar('el halo se detiene y aparece la esfera antes de enviar', haloTV.hidden && !esferaTV.hidden);
-comprobar('IA abre el campo de dictado del televisor',
+window.VozTV = soporteIA;
+comprobar('si falta el módulo de dictado, IA conserva el editor habitual',
           app.state.assistantOpen && doc.activeElement === doc.getElementById('assistant-input'));
 
 // El DOM mínimo no edita texto: comprobamos que la app deje el borrado nativo libre

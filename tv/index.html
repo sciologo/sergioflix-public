@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
 <link rel="icon" href="marca.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=ia-particulas">
+<link rel="stylesheet" href="style.css?v=ia-unica">
 </head>
 <body>
 
@@ -131,7 +131,14 @@
         <canvas id="assistant-sphere" width="640" height="300" hidden></canvas>
       </div>
       <div class="assistant-eyebrow">SergioFlix</div>
-      <h1 id="assistant-title">¿Qué tienes en mente?</h1>
+      <h1 id="assistant-title">Cuéntame qué te gustaría ver</h1>
+    </div>
+    <div id="voice-panel" hidden>
+      <div aria-live="polite"><h2 id="voice-title"></h2><p id="voice-copy"></p></div>
+      <textarea id="voice-field" rows="3" maxlength="800" autocomplete="off" enterkeyhint="done"
+        aria-label="Consulta a SergioFlix" placeholder="Escribe o dicta tu consulta…" hidden></textarea>
+      <div id="voice-actions"></div>
+      <p class="voice-help">Volver para cancelar</p>
     </div>
     <div class="assistant-search">
       <div id="assistant-box" class="assistant-box">
@@ -253,5 +260,6 @@
 <script src="orbita.js"></script>
 <script src="constelacion.js"></script>
 <script src="ia.js?v=ia-particulas"></script>
-<script src="app.js?v=ia-particulas"></script>
+<script src="voz.js?v=ia-unica"></script>
+<script src="app.js?v=ia-unica"></script>
 </body></html>
