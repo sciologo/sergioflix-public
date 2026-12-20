@@ -26,6 +26,7 @@
     { id: 'search', section: 'search' },
     { id: 'series', section: 'series' },
     { id: 'movie', section: 'movie' },
+    { id: 'animation', section: 'animation' },
     { id: 'list', section: 'list' },
     { id: 'karaoke', section: 'karaoke' },
     { id: 'tv', section: 'tv' },
@@ -196,6 +197,9 @@
 
   function renderNav() {
     if (state.homeZone === 'nav' && portada.auto) pausarPortada();
+    if (state.section === 'animation' && state.homeZone !== 'universos' && el('universos').children[acceso]) {
+      el('universos').children[acceso].className = '';
+    }
     el('nav-home').className = 'nav-item' + (state.section === 'home' ? ' active' : '') +
       (state.homeZone === 'nav' && state.nav === -1 ? ' focus' : '');
     for (var i = 0; i < NAV.length; i++) {
@@ -235,6 +239,7 @@
     state.nav = indice;
     if (item.id === 'search') { abrirBusqueda(); return; }
     if (item.id === 'series' || item.id === 'movie') { cargarSeccion(item.id); return; }
+    if (item.id === 'animation') { cargarAnimacion(); return; }
     if (item.id === 'list') { cargarMiLista(); return; }
     if (item.id === 'karaoke') { cargarKaraoke(); return; }
     if (item.id === 'tv') { cargarTelevision(); return; }
@@ -681,9 +686,10 @@
   function tecladoPortada(code) {
     if (code === KEY_LEFT || code === KEY_RIGHT) cambiarPortada(portada.index + (code === KEY_RIGHT ? 1 : -1));
     else if (code === KEY_OK) abrirPortada();
+    else if (code === KEY_DOWN && state.section === 'animation') enfocarUniverso(acceso);
     else if (code === KEY_DOWN) enfocarFila(0);
     else if (code === KEY_UP || inList(KEY_BACK, code)) {
-      state.homeZone = 'nav'; state.nav = -1; renderNav();
+      state.homeZone = 'nav'; state.nav = state.section === 'animation' ? 3 : -1; renderNav();
     } else if (code === 415) {
       if (!portada.auto) alternarPortada();
     } else if (code === 19) pausarPortada();
@@ -697,7 +703,7 @@
     var fila = state.rows[indice];
     if (!fila) return;
     state.homeZone = 'rows'; state.row = indice;
-    state.column = state.section === 'home' ? Math.min(fila.columna || 0, columnas(fila) - 1) : 0;
+    state.column = conPortada() ? Math.min(fila.columna || 0, columnas(fila) - 1) : 0;
     focusCard();
   }
 
@@ -711,7 +717,7 @@
   }
 
   function filaInicio(row) {
-    return state.section === 'home' && row.title === 'Continuar viendo';
+    return conPortada() && row.title === 'Continuar viendo';
   }
 
   function claseFila(row, active) {
@@ -813,11 +819,12 @@
   // La respuesta puede llegar después de cambiar de sección o de abrir otro título.
   function refrescarContinuar() {
     bibliotecaPendiente = true;
-    if (state.screen !== 'home' || state.section !== 'home' || state.assistantOpen || document.hidden) return;
+    if (state.screen !== 'home' || !conPortada() || state.assistantOpen || document.hidden ||
+        (state.section === 'animation' && origenDragon)) return;
     var revision = ++revisionInicio, rows = state.rows, titulo = 'Continuar viendo';
     function vigente() {
       return revision === revisionInicio && state.rows === rows && state.screen === 'home' &&
-        state.section === 'home' && !state.assistantOpen && !document.hidden;
+        conPortada() && !state.assistantOpen && !document.hidden;
     }
     // La fila excluye los títulos terminados. El mapa también actualiza
     // sus barras en las demás filas. Si falla, usar los datos disponibles.
@@ -831,6 +838,7 @@
     }
     function actualizarFila(data) {
       if (!vigente() || !Array.isArray(data.items)) return;
+      if (state.section === 'animation') data = { items: data.items.filter(esAnimado) };
       bibliotecaPendiente = false;
       var actual = rows[state.row], foco = actual && actual.items[state.column];
       var anterior = rows[0] && rows[0].title === titulo ? rows[0] : null;
@@ -848,6 +856,7 @@
       for (var r = anterior ? 1 : 0; r < rows.length; r++) {
         for (var j = 0; j < rows[r].items.length; j++) {
           var item = rows[r].items[j], visto = state.progress[item.id] || 0;
+          if (item.saga) continue;
           if (item.seen !== visto) { item.seen = visto; cambios = true; }
         }
       }
@@ -879,7 +888,7 @@
       var row = state.rows[r];
       var block = document.createElement('div'); block.className = claseFila(row, r === state.row);
       var heading = document.createElement('h2'); heading.textContent = row.title; block.appendChild(heading);
-      if (state.section === 'home') {
+      if (conPortada()) {
         var counter = document.createElement('div'); counter.id = 'contador' + r;
         counter.className = 'contador'; block.appendChild(counter);
       }
@@ -893,7 +902,8 @@
         var frame = document.createElement('div'); frame.className = 'art';
         var art = document.createElement('img');
         // Los fondos panorámicos son pesados para Tizen. Empezar por los visibles.
-        if (!filaInicio(row) || c < 6) imagenTarjeta(art, item, filaInicio(row));
+        if (state.section !== 'animation' && (!filaInicio(row) || c < 6)) imagenTarjeta(art, item, filaInicio(row));
+        if (item.saga) box.className += ' saga';
         art.alt = '';
         frame.appendChild(art);
         if (item.seen > 0) {
@@ -913,7 +923,8 @@
         more.className = 'card more-card';
         more.id = 'card' + r + '_' + row.items.length;
         more.innerHTML = '<div class="art"><div class="more-plus">+</div>' +
-          '<div class="more-copy">30 más</div></div><span>Ver más</span><small>' +
+          '<div class="more-copy">' + (row.key ? Math.min(MORE_BATCH, row.more.buffered.length) : MORE_BATCH) +
+          ' más</div></div><span>Ver más</span><small>' +
           escape(row.title) + '</small>';
         conPuntero(more, r, row.items.length);
         inner.appendChild(more);
@@ -943,6 +954,7 @@
     var row = state.rows[state.row];
     if (!row) return;
     if (state.column === row.items.length && row.more) { cargarMas(row); return; }
+    if (row.items[state.column] && row.items[state.column].saga) { abrirDragon(); return; }
     if (row.items[state.column]) openItem(row.items[state.column]);
   }
 
@@ -981,21 +993,29 @@
 
   function updateHero() {
     if (state.section === 'list' && !state.rows.length) return;
-    var inicio = state.section === 'home', grande = inicio && portada.visible;
+    var inicio = conPortada(), grande = inicio && portada.visible;
     var row = state.rows[state.row];
     var item = grande ? portada.items[portada.index] : row && row.items[state.column];
     var label = el('hero-label'), title = el('hero-title');
     label.textContent = ''; title.className = '';
     if (!item) {
       title.textContent = 'Más de ' + (row ? row.title : 'esta categoría');
-      el('hero-meta').innerHTML = '<span class="tag">30 sugerencias</span>';
+      var cantidad = row && row.key && row.more ? Math.min(MORE_BATCH, row.more.buffered.length) : MORE_BATCH;
+      el('hero-meta').innerHTML = '<span class="tag">' + cantidad +
+        (row && row.key ? (cantidad === 1 ? ' título' : ' títulos') : ' sugerencias') + '</span>';
       el('hero-desc').textContent = 'Pulsa OK para añadir más títulos a esta misma fila.';
       cambiarImagen(''); return;
     }
     var raw = item.raw;
+    if (item.saga) {
+      label.textContent = 'Colección'; title.textContent = item.title;
+      el('hero-meta').textContent = 'Series · Películas · Especiales';
+      el('hero-desc').textContent = 'Pulsa OK para explorar la saga por formato o en orden de estreno.';
+      cambiarImagen(raw.background, raw.poster); return;
+    }
     title.textContent = raw.name || item.title || '';
     if (inicio) {
-      label.textContent = grande ? 'Selección de hoy' : filaInicio(row) ? resumenProgreso(item, true) :
+      label.textContent = grande ? (state.section === 'animation' ? 'Animación · Selección de hoy' : 'Selección de hoy') : filaInicio(row) ? resumenProgreso(item, true) :
         row.wide ? 'TV en directo' : raw.type === 'series' ? 'Serie' : 'Película';
       var longitud = title.textContent.length;
       title.className = longitud > 18 ? 'largo' : longitud > 10 ? 'medio' : '';
@@ -1007,10 +1027,17 @@
 
   function focusCard() {
     if (state.heroTimer) window.clearTimeout(state.heroTimer);
-    var inicio = state.section === 'home', antes = portada.visible;
+    var inicio = conPortada(), antes = portada.visible, animada = state.section === 'animation';
+    var atajos = el('universos'), enAtajos = state.homeZone === 'universos';
     portada.visible = inicio && portada.items.length > 0 &&
-      (state.homeZone === 'hero' || (antes && state.homeZone === 'nav'));
-    el('home').className = 'screen' + (inicio ? ' inicio-tv' : '') + (portada.visible ? ' destacada' : '');
+      (state.homeZone === 'hero' || enAtajos || (antes && state.homeZone === 'nav'));
+    atajos.hidden = !animada || !portada.visible;
+    if (!atajos.hidden) {
+      for (var u = 0; u < atajos.children.length; u++) {
+        atajos.children[u].className = enAtajos && u === acceso ? 'focus' : '';
+      }
+    }
+    el('home').className = 'screen' + (inicio ? ' inicio-tv' : '') + (animada ? ' animacion' : '') + (portada.visible ? ' destacada' : '');
     el('hero-controls').hidden = !portada.visible;
     renderNav();
     var previous = document.querySelector('.card.focus');
@@ -1019,6 +1046,7 @@
       el('rows').style.transform = 'translateY(0px)';
       var primera = el('strip0');
       if (primera) primera.style.transform = 'translateX(0px)';
+      if (animada) cargarAfiches(0, 0);
       mostrarPortada(); return;
     }
     if (portada.auto) pausarPortada();
@@ -1047,12 +1075,8 @@
         // Dejar una tarjeta de contexto a la izquierda, sin vaciar el final de la fila.
         var visibles = filaInicio(fila) ? 5 : 8;
         var primeraVisible = Math.max(0, Math.min(state.column - 1, columnas(fila) - visibles));
-        if (filaInicio(fila)) {
-          for (var j = primeraVisible; j < fila.items.length && j < primeraVisible + 6; j++) {
-            var imagen = strip.children[j].children[0].children[0];
-            if (!imagen.src) imagenTarjeta(imagen, fila.items[j], true);
-          }
-        }
+        if (animada || filaInicio(fila)) cargarAfiches(state.row, primeraVisible);
+        if (animada) cargarAfiches(state.row + 1, 0);
         var paso = filaInicio(fila) ? 18.46 : 11.53;
         strip.style.transform = 'translateX(' + (-primeraVisible * paso) + 'vw)';
       } else {
@@ -1065,6 +1089,148 @@
     el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
     if (antes && inicio) updateHero();
     else state.heroTimer = window.setTimeout(updateHero, HERO_DELAY);
+  }
+
+  /* Animación. El índice editorial viaja una sola vez al entrar. Las fichas,
+     episodios y avances personales siguen pasando por la API habitual. */
+  var animacion = null, acceso = 0, origenDragon = null;
+  var universos = [
+    { key: 'anime', nombre: 'Anime', fondo: 'tt2560140' },
+    { key: 'dragon', nombre: 'Dragon Ball', fondo: 'tt7961060' },
+    { key: 'ghibli', nombre: 'Studio Ghibli', fondo: 'tt0245429' },
+    { key: 'pixar', nombre: 'Pixar', fondo: 'tt2380307' },
+    { key: 'disney', nombre: 'Disney', fondo: 'tt0110357' },
+    { key: 'dream', nombre: 'DreamWorks', fondo: 'tt0892769' }
+  ];
+
+  function conPortada() { return state.section === 'home' || state.section === 'animation'; }
+
+  function esAnimado(raw) {
+    return animacion.titles[raw.id] || (raw.genres || []).indexOf('Animation') >= 0;
+  }
+
+  function cargarAnimacion() {
+    var generation = brandLoading('Preparando animación…', state.section === 'search' ? 'search' : 'home', 'movie');
+    function vigente() { return generation === state.detailGeneration && state.screen === 'brand'; }
+    function entrar() {
+      if (!vigente()) return;
+      catalogDay = diaCatalogo(); revisionInicio++;
+      state.section = 'animation'; acceso = 0; origenDragon = null;
+      var filas = [
+        ['mine', 'Mis animes'], ['anime', 'Lo mejor del anime'], ['dragon', 'Universo Dragon Ball'],
+        ['rank', 'Películas animadas mejor valoradas · IMDb'], ['ghibli', 'Studio Ghibli'],
+        ['pixar', 'Pixar'], ['disney', 'Disney'], ['nineties', 'Clásicos de los 90'],
+        ['adult', 'Animación para adultos'], ['dream', 'DreamWorks'], ['movies', 'Películas de anime'],
+        ['world', 'Animación internacional'], ['heroes', 'Superhéroes animados'],
+        ['gems', 'Joyas escondidas'], ['stop', 'Animación en stop motion']
+      ];
+      state.rows = filas.map(filaAnimada); state.row = state.column = 0;
+      var destacados = animacion.covers.map(function (grupo) {
+        return tarjetaAnimada(grupo[catalogDay % grupo.length]);
+      });
+      var paso = Math.floor(catalogDay / destacados.length) % destacados.length;
+      prepararPortada({ items: destacados.slice(paso).concat(destacados.slice(0, paso)) }, null);
+      prepararUniversos();
+      show('home'); renderHome(); refrescarContinuar();
+    }
+    if (animacion) { entrar(); return; }
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', '/tv/animacion.json', true);
+    xhr.timeout = 10000;
+    function error() { if (vigente()) brandFailure('No se pudo abrir Animación. Vuelve a intentarlo.'); }
+    xhr.onerror = xhr.ontimeout = error;
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4 || !vigente()) return;
+      if (xhr.status !== 200) { error(); return; }
+      var data;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { error(); return; }
+      if (!data || !data.groups || !data.titles || !data.covers) { error(); return; }
+      animacion = data; entrar();
+    };
+    xhr.send(null);
+  }
+
+  function tarjetaAnimada(id) {
+    var raw = animacion.titles[id];
+    if (!raw.id) {
+      var base = raw.liveArt ? 'https://live.metahub.space/' : 'https://images.metahub.space/';
+      raw.id = id; raw.type = raw.type || 'movie';
+      raw.poster = base + 'poster/small/' + id + '/img';
+      raw.background = base + 'background/medium/' + id + '/img';
+      raw.genres = raw.country ? [raw.country] : [];
+    }
+    return card(raw, false);
+  }
+
+  function filaAnimada(par) {
+    var key = par[0], ids = animacion.groups[key];
+    var enlace = key === 'mine' || (key === 'dragon' && !origenDragon);
+    var limite = DAILY_BATCH - (enlace ? 1 : 0);
+    var items = ids.slice(0, limite).map(tarjetaAnimada);
+    if (enlace) {
+      var coleccion = tarjetaAnimada('tt7961060');
+      coleccion.id = 'saga';
+      coleccion.title = 'Universo Dragon Ball'; coleccion.saga = true; coleccion.seen = 0;
+      items.splice(key === 'mine' ? 6 : 0, 0, coleccion);
+    }
+    var resto = ids.slice(limite);
+    return { key: key, title: par[1], items: items,
+      more: resto.length ? { skip: null, buffered: resto.map(tarjetaAnimada) } : null };
+  }
+
+  function abrirDragon() {
+    origenDragon = { rows: state.rows, row: state.row, column: state.column, zone: state.homeZone };
+    state.rows = [['dbseries', 'Dragon Ball · Series'], ['dbfilms', 'Dragon Ball · Películas'],
+      ['dbspecial', 'Dragon Ball · Especiales'], ['dragon', 'Todo en orden de estreno']].map(filaAnimada);
+    state.row = state.column = 0; state.homeZone = 'rows';
+    renderHome();
+  }
+
+  function volverDeDragon() {
+    state.rows = origenDragon.rows; state.row = origenDragon.row; state.column = origenDragon.column;
+    state.homeZone = origenDragon.zone; origenDragon = null;
+    renderHome(); refrescarContinuar();
+  }
+
+  function prepararUniversos() {
+    var host = el('universos');
+    if (host.children.length) return;
+    universos.forEach(function (universo, i) {
+      var boton = document.createElement('div');
+      boton.setAttribute('role', 'button');
+      var etiqueta = document.createElement('span');
+      etiqueta.textContent = universo.nombre; boton.appendChild(etiqueta); host.appendChild(boton);
+      boton.style.backgroundImage = 'url("' + tarjetaAnimada(universo.fondo).raw.background + '")';
+      boton.onmousemove = function () {
+        if (state.homeZone !== 'universos' || acceso !== i) enfocarUniverso(i);
+      };
+      boton.onclick = function () { enfocarUniverso(i); abrirUniverso(); };
+    });
+  }
+
+  function enfocarUniverso(i) {
+    acceso = i; state.homeZone = 'universos'; pausarPortada(); focusCard();
+  }
+
+  function abrirUniverso() {
+    var key = universos[acceso].key;
+    if (key === 'dragon') { abrirDragon(); return; }
+    for (var r = 0; r < state.rows.length; r++) {
+      if (state.rows[r].key === key) { enfocarFila(r); return; }
+    }
+  }
+
+  // Solo se asignan URL a la ventana visible y a la fila que asoma debajo.
+  function cargarAfiches(r, inicio) {
+    var row = state.rows[r], strip = el('strip' + r);
+    if (!row || !strip) return;
+    // En portada los afiches son más estrechos que al explorar la fila.
+    var visibles = filaInicio(row) ? 6 : portada.visible ? 11 : 9;
+    var fin = Math.min(row.items.length, inicio + visibles);
+    for (var j = inicio; j < fin; j++) {
+      var imagen = strip.children[j].children[0].children[0];
+      if (!imagen.src) imagenTarjeta(imagen, row.items[j], filaInicio(row));
+    }
   }
 
   function cargarSeccion(type) {
@@ -1238,6 +1404,7 @@
     el('hero').hidden = true;
     el('rows-view').hidden = true;
     el('search-panel').hidden = false;
+    el('universos').hidden = true;
     renderNav();
     el('search-box').className = 'search-box focus';
     window.setTimeout(function () {
@@ -4298,6 +4465,7 @@
     if (state.screen === 'home' && !state.playing && !state.assistantOpen &&
         catalogDay !== '' && catalogDay !== diaCatalogo()) {
       if (state.section === 'home') loadHome();
+      else if (state.section === 'animation' && state.homeZone === 'hero') cargarAnimacion();
       else if (state.section === 'movie' || state.section === 'series') cargarSeccion(state.section);
     }
   }
@@ -4482,7 +4650,17 @@
       if (state.section === 'search' && state.homeZone !== 'nav') {
         tecladoBusqueda(code, event); return;
       }
-      if (state.homeZone === 'hero' && state.section === 'home') {
+      if (state.section === 'animation' && origenDragon && inList(KEY_BACK, code) &&
+          state.homeZone !== 'assistant') { volverDeDragon(); event.preventDefault(); return; }
+      if (state.homeZone === 'universos') {
+        if (code === KEY_LEFT && acceso > 0) enfocarUniverso(acceso - 1);
+        else if (code === KEY_RIGHT && acceso < universos.length - 1) enfocarUniverso(acceso + 1);
+        else if (code === KEY_DOWN) enfocarFila(0);
+        else if (code === KEY_UP || inList(KEY_BACK, code)) { state.homeZone = 'hero'; focusCard(); }
+        else if (code === KEY_OK) abrirUniverso();
+        event.preventDefault(); return;
+      }
+      if (state.homeZone === 'hero' && conPortada()) {
         if (tecladoPortada(code)) event.preventDefault();
         return;
       }
@@ -4511,11 +4689,16 @@
       else if (code === KEY_LEFT && state.column === 0) { mostrarGPT(); event.preventDefault(); return; }
       else if (code === KEY_DOWN && state.row < state.rows.length - 1) { enfocarFila(state.row + 1); event.preventDefault(); return; }
       else if (code === KEY_UP && state.row > 0) { enfocarFila(state.row - 1); event.preventDefault(); return; }
+      else if (code === KEY_UP && state.section === 'animation') {
+        if (origenDragon) volverDeDragon(); else enfocarUniverso(acceso);
+        event.preventDefault(); return;
+      }
       else if (code === KEY_UP && state.section === 'home' && portada.items.length) state.homeZone = 'hero';
       else if (code === KEY_UP && state.row === 0) { state.homeZone = 'nav'; renderNav(); event.preventDefault(); return; }
       else if (code === KEY_OK && row) { activarTarjeta(); return; }
       else if (inList(KEY_BACK, code)) {
-        if (state.section !== 'home') loadHome();
+        if (state.section === 'animation') enfocarUniverso(acceso);
+        else if (state.section !== 'home') loadHome();
         else { state.homeZone = 'nav'; renderNav(); }
         return;
       }

@@ -1215,7 +1215,7 @@ comprobar('el botón Buscar también conserva su funcionamiento con clic',
   app.state.searchResults.length === 2 && app.state.searchResults[0].id.indexOf('tt-clic-') === 0);
 servidor.responder = responderAntesDeBusqueda;
 
-app.activarNav(4); avanzar(800);
+app.activarNav(5); avanzar(800);
 comprobar('Karaoke reutiliza las estanterías y carátulas de SergioFlix',
           app.state.section === 'karaoke' && app.state.rows.length === 2 &&
           app.state.rows[0].title === 'Favoritos' && !app.state.rows[0].wide,
@@ -1239,7 +1239,7 @@ app.stopPlayback(false);
 comprobar('Volver conserva la ficha del artista y su lista de canciones',
           app.state.screen === 'detail' && app.state.item.episodes.length === 10);
 
-app.activarNav(5); avanzar(800);
+app.activarNav(6); avanzar(800);
 comprobar('TV deja los cinco canales pedidos como favoritos y conserva las secciones',
           app.state.section === 'tv' && app.state.rows.length === 4 &&
           app.state.rows[0].title === 'Favoritos' && app.state.rows[0].items.length === 5 &&
@@ -1675,7 +1675,7 @@ var salidas = 0;
 global.tizen = { application: { getCurrentApplication: function () {
   return { exit: function () { salidas++; } };
 } } };
-app.activarNav(6);
+app.activarNav(7);
 comprobar('Salir cierra la aplicación Tizen', salidas === 1, salidas + ' llamadas');
 
 console.log('\nMi lista y recomendaciones diarias\n');
@@ -1691,7 +1691,7 @@ servidor.responder = function (url, datos) {
   if (url.indexOf('content/') >= 0) return { status: 200, body: favoritosPrueba[0] };
   return responderNormal(url, datos);
 };
-app.activarNav(3); avanzar(800);
+app.activarNav(4); avanzar(800);
 comprobar('Mi lista permite acceder a todos los guardados, incluidas películas y series',
           app.state.section === 'list' && app.state.rows[0].items.length === 35 &&
           app.state.rows[0].items[1].raw.type === 'series' && !app.state.rows[0].more);
@@ -1702,7 +1702,7 @@ for (var al = 0; al < app.state.dacciones.length; al++) if (app.state.dacciones[
 app.activarDetalle(accionLista); avanzar(500); tecla(10009); avanzar(800);
 comprobar('quitar un título actualiza Mi lista al volver desde la ficha',
           app.state.screen === 'home' && app.state.rows[0].items.length === 34 && !app.state.favorites['tt-fav-0']);
-favoritosPrueba = []; app.activarNav(3); avanzar(800);
+favoritosPrueba = []; app.activarNav(4); avanzar(800);
 comprobar('Mi lista vacía explica cómo guardar y deja el mando en el menú',
           app.state.screen === 'home' && !app.state.rows.length && app.state.homeZone === 'nav' &&
           doc.getElementById('hero-title').textContent === 'Tu lista está vacía');
@@ -3192,6 +3192,100 @@ comprobar('un título sin fondo conserva su afiche y oculta los controles de rot
 pelisInicio = []; historialInicio = [reanudar]; abrirInicioTV(); avanzar(500);
 comprobar('si solo queda la biblioteca sigue existiendo una fila navegable',
   app.state.homeZone === 'rows' && textoPortada() === reanudar.name && doc.getElementById('hero-controls').hidden);
+
+// Animación comparte el reproductor, pero su catálogo solo se lee al entrar.
+var anim = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tv', 'animacion.json'), 'utf8'));
+var lecturasAnim = 0, gAnim = anim.groups;
+comprobar('Inicio no descarga el índice de animación', !servidor.llamadas.some(function (p) {
+  return p.url === '/tv/animacion.json';
+}));
+comprobar('las colecciones tienen fichas únicas y los destacados incluyen una sinopsis',
+  Object.keys(gAnim).every(function (grupo) {
+    return gAnim[grupo].every(function (id, i, ids) {
+      return /^tt[0-9]+$/.test(id) && anim.titles[id] && ids.indexOf(id) === i;
+    });
+  }) && anim.covers.length === 5 && anim.covers.every(function (grupo) {
+    return grupo.every(function (id) { return anim.titles[id].description; });
+  }));
+comprobar('los rankings conservan el orden de IMDb y los estudios conservan sus películas',
+  ['rank', 'anime'].every(function (key) {
+    return gAnim[key].every(function (id, i, ids) {
+      var nota = +anim.titles[id].imdbRating;
+      return nota >= (key === 'rank' ? 7.5 : 8) && (!i || +anim.titles[ids[i - 1]].imdbRating >= nota);
+    });
+  }) && gAnim.pixar.length >= 31 && gAnim.disney.length >= 65 && gAnim.ghibli.length >= 25);
+var animeEnCurso = titulo('tt0280249','series');
+animeEnCurso.video_id = 'tt0280249:1:2'; animeEnCurso.progress = .25;
+historialInicio = [reanudar, animeEnCurso];
+servidor.responder = function (url) {
+  if (url === '/tv/animacion.json') return { status: 200, delay: ++lecturasAnim === 1 ? 600 : 0, body: anim };
+  if (url.indexOf('/api/content/') === 0) return {status:200,body:titulo(url.split('/').pop(),url.split('/')[3])};
+  return responderInicio(url);
+};
+app.activarNav(3); tecla(10009); avanzar(900);
+comprobar('cancelar Animación ignora el índice tardío', app.state.section === 'home' && app.state.screen === 'home');
+var botonesAnim = doc.getElementById('universos');
+doc.getElementById('nav-animation').onclick(); avanzar(600);
+comprobar('Animación reúne 16 filas, cinco destacados y seis accesos rápidos',
+  app.state.section === 'animation' && app.state.homeZone === 'hero' && pasosTV.children.length === 5 &&
+  !botonesAnim.hidden && botonesAnim.children.length === 6 && app.state.rows.length === 16);
+comprobar('solo continúa animación y no descarga de entrada los afiches lejanos',
+  app.state.rows[0].items.length === 1 && app.state.rows[0].items[0].id === animeEnCurso.id &&
+  !doc.getElementById('card7_0').children[0].children[0].src);
+var primerAnim = textoPortada(); avanzar(8100);
+comprobar('la portada de Animación rota', textoPortada() !== primerAnim);
+tecla(40); tecla(39); tecla(13);
+comprobar('el acceso Dragon Ball abre sus cuatro recorridos',
+  app.state.rows.length === 4 && app.state.rows[0].key === 'dbseries' && app.state.rows[1].key === 'dbfilms' &&
+  app.state.rows[2].key === 'dbspecial' && app.state.rows[3].key === 'dragon' && botonesAnim.hidden);
+tecla(13); avanzar(400);
+comprobar('la ficha de Dragon Ball usa la edición con episodios',
+  app.state.screen === 'detail' && app.state.item.id === 'tt0280249' && app.state.item.type === 'series');
+tecla(10009); tecla(40); tecla(13); avanzar(400);
+comprobar('las películas de la saga se abren como películas', app.state.item.type === 'movie' &&
+  app.state.item.id === gAnim.dbfilms[0]);
+tecla(10009); tecla(40); tecla(40);
+for (var fa = 0; fa < 12; fa++) tecla(39);
+tecla(13);
+comprobar('el orden de estreno reúne series, películas y especiales sin relleno',
+  app.state.rows[3].items.length === gAnim.dbseries.length + gAnim.dbfilms.length + gAnim.dbspecial.length &&
+  app.state.rows[3].items.every(function (it, i, lista) {
+    return !it.saga && (!i || lista[i - 1].raw.releaseInfo <= it.raw.releaseInfo);
+  }));
+tecla(10009); avanzar(500);
+comprobar('Volver recupera el acceso seleccionado', app.state.homeZone === 'universos' &&
+  botonesAnim.children[1].className === 'focus');
+tecla(40); tecla(40);
+for (fa = 0; fa < 6; fa++) tecla(39);
+tecla(13); tecla(10009); avanzar(500);
+comprobar('Mis animes conserva la tarjeta de la saga al volver', app.state.rows[app.state.row].key === 'mine' &&
+  app.state.column === 6 && app.state.rows[app.state.row].items[6].saga);
+tecla(10009);
+['anime', 'dragon', 'ghibli', 'pixar', 'disney', 'dream'].forEach(function (key, i) {
+  botonesAnim.children[i].onclick();
+  comprobar('acceso directo a ' + key, app.state.rows[app.state.row].key === (i === 1 ? 'dbseries' : key) &&
+    !!doc.getElementById('card' + app.state.row + '_0').children[0].children[0].src);
+  tecla(10009);
+});
+botonesAnim.children[4].onclick();
+var disneyTV = app.state.rows[app.state.row];
+for (fa = 0; disneyTV.more && fa < gAnim.disney.length; fa++) {
+  app.state.column = disneyTV.items.length;
+  tecla(13);
+  if (disneyTV.more && !disneyTV.more.buffered.length) break;
+}
+comprobar('Ver más solo agrega películas de Disney sin repetirlas', disneyTV.items.map(function (x) {
+  return x.id;
+}).join() === gAnim.disney.join());
+historialInicio = [reanudar];
+app.activarNav(3); avanzar(500);
+comprobar('al volver se reutiliza el índice y se omite una fila vacía',
+  lecturasAnim === 2 && app.state.rows.length === 15 && app.state.rows[0].key === 'mine');
+comprobar('la vista panorámica incluye los últimos afiches visibles de Mis animes',
+  !!doc.getElementById('card0_10').children[0].children[0].src);
+tecla(38); tecla(39); tecla(13); avanzar(500);
+comprobar('Mi lista sigue a la derecha de Animación y se ocultan los accesos',
+  app.state.section === 'list' && botonesAnim.hidden);
 
 // Verificación aislada con historial conocido, una muestra atípica y almacenamiento bloqueado.
 var relojOrbita, horaOrbita = 0, escriturasOrbita = 0;
