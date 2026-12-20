@@ -1307,6 +1307,36 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
           app.state.rows[1].items[0].id === 'TyCSports.ar',
           app.state.rows[1].title);
 
+// Un canal nunca hereda la ficha ni el minuto de reanudación de la videoteca.
+(function () {
+  var anterior = servidor.responder, inicio = servidor.llamadas.length;
+  var filas = app.state.rows;
+  app.state.item = { type: 'movie', name: 'A Separation', episodes: [] };
+  app.state.column = 1;
+  servidor.responder = function (url, datos) {
+    if (url.indexOf('tv/tune') >= 0) return { status: 200, body: { live: true, items: [
+      { source_id: 'CHV1' }, { source_id: 'CHV2' }] } };
+    if (url.indexOf('playback/start') >= 0) return { status: 200, body: {
+      session_id: 'canal', position_ms: 149056, subtitles_pending: true } };
+    if (url.indexOf('playback/cast') >= 0) return { status: 200, body: { stream_url: 'http://equipo/media/' + datos.source_id } };
+    return responderNormal(url, datos);
+  };
+  app.openItem(filas[0].items[1]); tv.corriendo = true; avanzar(7000);
+  var llamadas = servidor.llamadas.slice(inicio);
+  var cast = llamadas.filter(function (l) { return l.url.indexOf('playback/cast') >= 0; });
+  comprobar('Chilevisión abre al presente aunque el servidor devuelva 149056 ms',
+    cast.length === 1 && !cast[0].cuerpo.position_ms && !cast[0].cuerpo.force_adapted &&
+    app.state.playing.live && app.state.playing.channel.id === 'ChileVision.cl');
+  comprobar('un directo no consulta pistas externas ni envía progreso',
+    !llamadas.some(function (l) { return /playback\/(audio|subtitles|progress)/.test(l.url); }));
+  tecla(10009);
+  if (app.state.screen === 'player') tecla(10009);
+  comprobar('Volver recupera el canal y nunca la película anterior',
+    app.state.screen === 'home' && app.state.rows[app.state.row].items[app.state.column].id === 'ChileVision.cl');
+  servidor.responder = anterior;
+  app.show('home');
+})();
+
 // Una ficha que desapareció de la biblioteca nunca puede secuestrar el mando.
 servidor.responder = function (url) {
   if (url.indexOf('content/movie/tt-desaparecida') >= 0)

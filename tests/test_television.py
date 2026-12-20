@@ -241,3 +241,18 @@ def test_tuning_prefers_the_verified_sports_routes_over_cable():
             return channel
 
     assert asyncio.run(CachedTelevision(None, None).source('TyCSports.ar'))['urls'] == ['https://verificada.example/index.m3u8']
+
+
+def test_national_channel_does_not_require_sports_rebuild():
+    class National(Television):
+        def cached(self, section='nacional'):
+            if section == 'nacional':
+                return ({'items': [{'id': 'TVN.cl'}]}, True)
+
+        async def _rebuild(self, section):
+            pytest.fail('una sintonía nacional no debe reconstruir ' + section)
+
+        def _save(self, channel):
+            return channel
+
+    assert asyncio.run(National(None, None).source('TVN.cl'))['id'] == 'TVN.cl'

@@ -775,3 +775,24 @@ def test_compact_lists_preserve_art_progress_and_episode_details(store, monkeypa
         assert original["episodes"] == series["episodes"]
         assert compact == {k: v for k, v in original.items() if k != "episodes"}
     assert lib.continuing(True)[0]["progress"] == 0.25
+
+
+@pytest.mark.parametrize('channel,old', [('ChileVision.cl',149056), ('TVChile.cl',4566),
+                                         ('ADNTV.cl',14316), ('Mega.cl',36074)])
+def test_live_session_ignores_legacy_progress_without_erasing_it(store, channel, old):
+    from app.television import Television
+    source = Television(store, None)._save({'id':channel,'name':'TV','logo':'','categories':[],
+                                           'url':'https://example.org/master.m3u8'})['items'][0]['source_id']
+    video_id = 'tv:' + channel
+    with store.connect() as conn:
+        conn.execute("""INSERT INTO playback_progress(video_id,content_id,position_ms,duration_ms,session_id,sequence)
+                        VALUES (%s,%s,%s,0,'previous',1)""",(video_id,video_id,old))
+    player = Playback(store, Settings(live_devices='*'), None)
+    started = player.begin(source, 'screen')
+    assert started['position_ms'] == 0 and started['preferences'] == {}
+    lib = Library(store)
+    assert lib.progress(started['session_id'], 2, 5000, 0, False, 'screen')['accepted']
+    assert not lib.progress(started['session_id'], 3, 5000, 0, False, 'other')['accepted']
+    with store.connect() as conn:
+        assert conn.execute('SELECT position_ms,session_id FROM playback_progress WHERE video_id=%s',
+                            (video_id,)).fetchone() == (old,'previous')
