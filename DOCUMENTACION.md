@@ -262,7 +262,8 @@ requiere firmar con el mismo autor que la aplicación anterior.
 Desde la primera carátula pulsa izquierda para mostrar IA, baja a **Voz** y
 confirma con el botón central. Mantén pulsado el micrófono, espera «Habla ahora»,
 di la consulta y suelta. Con **Continuar** puedes añadir otra frase hasta llegar a 800 caracteres.
-Puedes buscar, repetir desde cero, editar o cancelar con Volver.
+Después de continuar, **Repetir última parte** sustituye solo la última toma.
+Si falla la repetición se conserva la consulta. Puedes editar o cancelar con Volver.
 El navegador puede procesar la voz en un servicio externo. El servidor recibe
 la consulta solo al confirmar Buscar. El modo directo usa Web Speech en español
 de México. No cambia el idioma ni el reconocimiento general del televisor.

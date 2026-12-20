@@ -1341,6 +1341,15 @@ servidor.responder = function (url, datos) {
   tecla(39); tecla(13);
   dictar(intentos[intentos.length - 1], 'Sin terror.');
   comprobar('Continuar añade otra frase sin perder el dictado', copia.textContent === ejemplo + ' Sin terror.');
+  tecla(39); tecla(39);
+  comprobar('Repetir última parte identifica qué se sustituirá', doc.activeElement.textContent === 'Repetir última parte');
+  tecla(13); intentos[intentos.length - 1].onerror({error:'no-speech'});
+  comprobar('una repetición sin audio conserva ambas partes', copia.textContent === ejemplo + ' Sin terror.');
+  tecla(39); tecla(39); tecla(13);
+  dictar(intentos[intentos.length - 1], 'Sin violencia.');
+  comprobar('corrige solo el final sin duplicar el fragmento anterior', copia.textContent === ejemplo + ' Sin violencia.');
+  tecla(39); tecla(39); tecla(13);
+  dictar(intentos[intentos.length - 1], 'Sin terror.');
   tecla(39); tecla(39); tecla(39); tecla(13);
   comprobar('Editar conserva las dos partes y devuelve el foco al teclado', app.state.assistantEditing &&
     doc.activeElement === campo && campo.value === ejemplo + ' Sin terror.');

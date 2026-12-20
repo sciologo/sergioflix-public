@@ -2,7 +2,7 @@
    No se registra el contenido ni se usa un resultado parcial como consulta. */
 (function () {
   'use strict';
-  var sesion = null, timer, aceptar, botones = [], indice = 0, frase = '', prefijo = '';
+  var sesion = null, timer, aceptar, botones = [], indice = 0, frase = '', prefijo = '', base = '';
   function el(id) { return document.getElementById(id); }
   function disponible() {
     return /[?&]voz=1(?:&|$)/.test(window.location.search || '') &&
@@ -20,7 +20,7 @@
   }
   function cerrar() {
     detener();
-    aceptar = null; botones = []; frase = ''; prefijo = '';
+    aceptar = null; botones = []; frase = ''; prefijo = ''; base = '';
     el('voice-copy').textContent = '';
     el('voice-actions').innerHTML = '';
     el('voice-panel').hidden = true;
@@ -51,14 +51,14 @@
   }
   function terminar(texto, error) {
     detener();
-    frase = texto.replace(/^\s+|\s+$/g, '');
+    // Confirmar el reemplazo solo si cabe y se recibió una frase final.
+    var nueva = texto.replace(/^\s+|\s+$/g, '');
     var limite = el('assistant-input').maxLength || 800;
-    if (frase && prefijo) frase = prefijo + ' ' + frase;
-    if (frase.length > limite) { frase = ''; error = 'largo'; }
-    if (frase.length < 2) frase = '';
-    var conservar = !frase && !!prefijo;
-    if (conservar) frase = prefijo;
-    registrar(frase ? 'resultado' : 'sin_resultado');
+    if (nueva && base) nueva = base + ' ' + nueva;
+    if (nueva.length > limite) { nueva = ''; error = 'largo'; }
+    var conservar = nueva.length < 2;
+    if (!conservar) { prefijo = base; frase = nueva; }
+    registrar(conservar ? 'sin_resultado' : 'resultado');
     if (frase) {
       var avisoCorto = error === 'largo' ? 'No cabe la parte nueva. Conservé el texto.' : 'No se añadió texto. Inténtalo de nuevo.';
       mensaje(conservar ? avisoCorto : '¿Buscamos esto?', frase);
@@ -72,18 +72,19 @@
         aviso = 'Este televisor no permite el dictado directo. Puedes usar el teclado.';
       mensaje('No se completó el dictado', aviso);
     }
-    opcion('Repetir', 'repetir');
+    opcion(prefijo ? 'Repetir última parte' : 'Repetir', 'repetir');
     opcion(frase ? 'Editar' : 'Teclado', 'editar');
     enfocar(0);
   }
   function iniciar(continuar) {
-    // Conservar la consulta si una pausa obliga a dictarla en dos partes.
-    prefijo = continuar ? frase : '';
+    // Continuar añade al final. Repetir sustituye solo la última toma.
+    base = continuar ? frase : prefijo;
     detener();
-    botones = []; indice = 0; frase = '';
+    botones = []; indice = 0;
     el('voice-panel').hidden = false;
     el('voice-actions').innerHTML = '';
-    mensaje('Mantén pulsado el micrófono', 'Espera a que aparezca «Habla ahora».');
+    var pista = continuar ? 'Añade otra frase' : prefijo ? 'Repite solo la última parte' : '';
+    mensaje('Mantén pulsado el micrófono', (pista ? pista + '. ' : '') + 'Espera a que aparezca «Habla ahora».');
     registrar('inicio');
     try {
       var Motor = window.SpeechRecognition || window.webkitSpeechRecognition;
