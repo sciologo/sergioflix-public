@@ -309,6 +309,12 @@
     request.onreadystatechange = function () { if (request.readyState === 4) finish(false); };
     request.onerror = function () { finish(true); };
     request.onabort = function () { finish(true); };
+    // Cancelar una solicitud de un canal abandonado no es una pérdida de red.
+    request.cancelLive = function () {
+      if (finished) return;
+      finished = true; window.clearTimeout(slowCheck);
+      if (request.abort) request.abort();
+    };
     request.ontimeout = function () { finish(true); };
     // Una operación puede ser lenta sin que el PC esté caído: preparar una edición
     // tarda de verdad. Su salud se comprueba aparte y sin prisa, y esa comprobación
@@ -2537,9 +2543,19 @@
     var play = state.playing;
     if (state.screen !== 'player' || !play || state.dead || el('video').paused ||
         (!play.source && !play.localKaraoke) || state.carga.iniciarVideo) return;
+    if (play.live && (play.checking || !play.arrancando || play.trace.closed)) return;
     if (play.trace && !play.trace.first) {
       play.trace.first = true;
-      registrarReproduccion('first_frame', { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) });
+      var timing = { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) };
+      if (play.live) {
+        window.clearTimeout(play.timer);
+        timing.duration_ms = Math.min(86400000, Date.now() - (play.recoveringAt || play.selectedAt));
+        if (play.recoveringAt) {
+          registrarReproduccion('recovered', { elapsed_ms: timing.duration_ms });
+          play.recoveringAt = 0;
+        }
+      }
+      registrarReproduccion('first_frame', timing);
     }
     play.arrancando = false;
     if (state.carga.activa && !play.localKaraoke && state.zone === 'none') touchControls();
@@ -2703,7 +2719,10 @@
   function abrirDirecto(play, sourceId, mode) {
     var gen = state.generacion;
     function vigente() { return gen === state.generacion && state.playing === play && !state.dead; }
-    play.mode = mode;
+    play.mode = mode; play.tries++;
+    plazoDirecto(play, mode === 'direct' ? 6000 : 8500, function () {
+      falloDirecto(play, 'startup_timeout');
+    });
     play.trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
       buffering: 0, stableMs: 0, stableSent: false, closed: false };
     play.pendingSource = sourceId;
@@ -2728,36 +2747,114 @@
     }, failed);
   }
 
-  function tune(channel) {
-    cerrarIntento(false);
-    var gen = state.generacion;
-    show('player'); note('Sintonizando ' + channel.name + '…');
-    var play = state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
-      video: '', channel: channel, origin: focoCanal(channel), selectedAt: Date.now(), playbackId: traceId() };
-    state.items = []; state.sources = []; state.attempt = 0; state.dead = false;
-    play.request = api('tv/tune', 'POST', { channel_id: channel.id }, function (data) {
-      if (gen !== state.generacion) return;
-      play.request = null;
-      var items = data.items || [];
-      for (var i = 0; i < items.length; i++) state.sources.push(items[i].source_id);
-      if (!state.sources.length) { finDirecto(); return; }
-      if (!data.live) { begin(state.sources[0], channel.name, ''); return; }
-      play.live = true; play.canAdapt = data.can_adapt;
-      abrirDirecto(play, state.sources[0], 'direct');
-    }, function (message) { if (gen === state.generacion) finDirecto(message); });
+  // Cada selección tiene un plazo total, incluso si una petición no responde.
+  function plazoDirecto(play, ms, action) {
+    window.clearTimeout(play.timer);
+    play.timer = window.setTimeout(function () {
+      if (state.playing === play && !state.dead) action();
+    }, Math.max(1, Math.min(ms, play.deadline - Date.now())));
+  }
+
+  function soltarDirecto(play) {
+    var sourceId = play.source || play.pendingSource;
+    state.generacion++;
+    window.clearTimeout(play.timer);
+    if (play.request) play.request.cancelLive();
+    play.request = null; play.source = ''; play.pendingSource = ''; play.arrancando = false;
+    vaciarVideo();
+    if (sourceId) api('playback/stop', 'POST', { source_id: sourceId }, function () {}, function () {});
   }
 
   function finDirecto(message) {
+    var play = state.playing;
+    soltarDirecto(play);
+    if (!play.trace) api('events', 'POST', { event: 'tv_tune_failed',
+      elapsed_ms: Math.max(0, Date.now() - play.selectedAt) }, function () {}, function () {});
     finalizar(message || 'No se pudo sintonizar este canal.',
       [{ id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
        { id: 'home', label: 'Volver a canales', icon: ICON.back }]);
   }
 
-  function falloDirecto(play, code) {
-    if (play !== state.playing || state.dead) return;
-    registrarReproduccion('error', { error_code: code });
-    finDirecto();
+  function pedirCanal(play, refresh, mode) {
+    var gen = state.generacion;
+    plazoDirecto(play, 15000, function () { finDirecto('La señal tardó demasiado.'); });
+    play.request = api('tv/tune', 'POST', { channel_id: play.channel.id, refresh: refresh }, function (data) {
+      if (gen !== state.generacion) return;
+      window.clearTimeout(play.timer);
+      play.request = null;
+      var items = data.items || [];
+      if (!items.length) { finDirecto(); return; }
+      if (!data.live) {
+        for (var i = 0; i < items.length; i++) state.sources.push(items[i].source_id);
+        begin(state.sources[0], play.title, ''); return;
+      }
+      play.live = true; play.canAdapt = data.can_adapt;
+      play.routes = items;
+      abrirDirecto(play, play.routes.shift().source_id, mode || 'direct');
+    }, function (message) { if (gen === state.generacion) finDirecto(message); });
   }
+
+  function tune(channel) {
+    cerrarIntento(false);
+    show('player'); note('Sintonizando ' + channel.name + '…');
+    var play = state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
+      video: '', channel: channel, origin: focoCanal(channel), selectedAt: Date.now(), playbackId: traceId(),
+      tries: 0, deadline: Date.now() + 15000 };
+    state.items = []; state.sources = []; state.attempt = 0; state.dead = false;
+    pedirCanal(play, false);
+  }
+
+  function falloDirecto(play, code) {
+    if (play !== state.playing || state.dead || play.checking || !play.trace || play.trace.closed) return;
+    if (play.trace.first) {
+      // Un corte de una señal ya visible recibe su propio margen de recuperación.
+      play.deadline = Date.now() + 15000; play.tries = 0; play.renewed = false;
+      play.recoveringAt = Date.now();
+      registrarReproduccion('recovery_started', { error_code: code });
+    }
+    if (code === 'player_error' || code === 'playback_stalled' || code === 'decode_error') {
+      play.checking = true;
+      var gen = state.generacion;
+      trabajando('Reconectando la señal…');
+      plazoDirecto(play, 1800, function () { cambiarDirecto(play, code); });
+      play.request = api('playback/status', 'GET', null, function (data) {
+        if (state.generacion !== gen) return;
+        var same = data.source_id === play.source;
+        cambiarDirecto(play, same && data.source_error ? data.source_error : code);
+      }, function () { if (state.generacion === gen) cambiarDirecto(play, 'network_error'); });
+      return;
+    }
+    cambiarDirecto(play, code);
+  }
+
+  function cambiarDirecto(play, code) {
+    play.checking = false;
+    var exhausted = play.tries >= 3 || Date.now() >= play.deadline;
+    registrarReproduccion(exhausted ? 'error' : 'source_switch', {
+      error_code: code, switch_reason: exhausted ? null : 'automatic', elapsed_ms: Date.now() - play.trace.started });
+    play.trace.closed = true;
+    if (exhausted) { finDirecto(); return; }
+    soltarDirecto(play);
+    note('Reconectando ' + play.title + '…');
+    // Una ruta vencida requiere un enlace nuevo. Un error de formato no se corrige
+    // pidiendo el mismo segundo de la misma emisión.
+    var expired = code === 'upstream_missing' || code === 'upstream_rejected' || code === 'source_expired';
+    if (expired && !play.renewed) { play.renewed = true; pedirCanal(play, true); return; }
+    if (code === 'network_error') {
+      plazoDirecto(play, 900, function () {
+        if (Date.now() >= play.deadline) finDirecto(); else pedirCanal(play, false);
+      });
+      return;
+    }
+    if (play.routes.length) { abrirDirecto(play, play.routes.shift().source_id, 'direct'); return; }
+    var mode = 'direct';
+    if (play.canAdapt && (code === 'decode_error' || code === 'startup_timeout' ||
+        code === 'cast_conversion_failed' || play.mode === 'audio')) {
+      mode = play.channel.id === 'TVN.cl' || play.mode === 'audio' ? 'video' : 'audio';
+    }
+    pedirCanal(play, false, mode);
+  }
+
 
 
   function playVideo(type, videoId, title, desdeInicio, requestedStartMs) {
@@ -3084,7 +3181,10 @@
     }
     var sourceId = play && (play.source || play.pendingSource);
     state.generacion++;
-    if (play && play.channel && play.request && play.request.abort) play.request.abort();
+    if (play && play.channel) {
+      window.clearTimeout(play.timer);
+      if (play.request) play.request.cancelLive();
+    }
     state.pidiendo = 0;
     detenerCarga();
     saveProgress(false, play && (state.salto || play.posicionSinConfirmar) ? play.ultimaPosicion : undefined);
@@ -4803,7 +4903,8 @@
     }
     if (video.paused) { state.avanceEn = ahora; return; }
     var quieto = ahora - state.avanceEn;
-    if (play.live && quieto > ATASCO_RESCATE) { falloDirecto(play, 'playback_stalled'); return; }
+    // La pausa voluntaria ya salió arriba. Dar margen a dos segmentos de la señal.
+    if (play.live && quieto > Math.max(6000, Math.min(ATASCO_RESCATE, (play.channel.segment_seconds || 5) * 2000))) { falloDirecto(play, 'playback_stalled'); return; }
     if (quieto > ATASCO_RESCATE) {
       if (play.localKaraoke) {
         state.avanceEn = ahora;

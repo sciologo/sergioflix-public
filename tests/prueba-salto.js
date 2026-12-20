@@ -1334,6 +1334,59 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
   if (app.state.screen === 'player') tecla(10009);
   comprobar('Volver recupera el canal y nunca la película anterior',
     app.state.screen === 'home' && app.state.rows[app.state.row].items[app.state.column].id === 'ChileVision.cl');
+  var normal = servidor.responder, casts = [], tuneCount = 0;
+  servidor.responder = function (url, datos) {
+    if (url.indexOf('tv/tune') >= 0) {
+      tuneCount++;
+      return { status: 200, body: { live: true, can_adapt: true, items: [{source_id:'TVN' + tuneCount}] } };
+    }
+    if (url.indexOf('playback/cast') >= 0) casts.push(datos.live_mode);
+    return normal(url, datos);
+  };
+  app.openItem(filas[0].items[0]); avanzar(500);
+  video.error = {code:3}; app.whenBroken(); avanzar(500); video.error = null;
+  comprobar('TVN recupera un error de decodificación sin pedir un salto',
+    casts.join(',') === 'direct,video' && app.state.playing.source === 'TVN2' && !app.state.salto);
+  tecla(417); tecla(412);
+  comprobar('las teclas de avance no cambian el minuto de un directo', !app.state.salto && casts.length === 2);
+  app.stopPlayback(true);
+  var intentos = 0;
+  servidor.responder = function (url, datos) {
+    if (url.indexOf('playback/cast') >= 0) {
+      intentos++;
+      return { status: 422, body: { code:'video_invalid' } };
+    }
+    return normal(url, datos);
+  };
+  app.openItem(filas[0].items[1]); avanzar(16000);
+  comprobar('tres intentos como máximo y una salida cuando todo falla', intentos === 3 && app.state.dead);
+  tecla(10009);
+  var nuevo = false;
+  servidor.responder = function (url, datos) {
+    if (url.indexOf('tv/tune') >= 0) {
+      nuevo = datos.refresh;
+      return { status: 200, body: { live:true,items:[{source_id:nuevo ? 'nueva':'vencida'}] } };
+    }
+    if (url.indexOf('playback/cast') >= 0 && !nuevo)
+      return {status:410,body:{code:'upstream_missing'}};
+    return normal(url,datos);
+  };
+  app.openItem(filas[0].items[1]); avanzar(900);
+  comprobar('una ruta retirada se renueva una vez al presente',nuevo && app.state.playing.source === 'nueva');
+  app.stopPlayback(true);
+  servidor.responder = function (url,datos) {
+    var resp = normal(url,datos);
+    if (url.indexOf('tv/tune') >= 0) resp.delay = datos.channel_id === 'TVN.cl' ? 19000 : 10;
+    return resp;
+  };
+  app.openItem(filas[0].items[0]); avanzar(15200);
+  comprobar('el límite global incluye la espera inicial sin fuente',app.state.dead);
+  tecla(10009);
+  app.openItem(filas[0].items[0]); avanzar(10); tecla(10009);
+  app.openItem(filas[0].items[1]); avanzar(19500);
+  comprobar('Volver y cambiar rápido descartan respuestas de sintonías abandonadas',
+    app.state.playing && app.state.playing.title === 'CHV' && !app.state.dead);
+  app.stopPlayback(true);
   servidor.responder = anterior;
   app.show('home');
 })();

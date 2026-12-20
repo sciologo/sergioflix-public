@@ -54,7 +54,7 @@ class Probe(BaseModel):
 
 class FrontEvent(BaseModel):
     event: Literal["login", "logout", "configuration_opened", "connection_checked", "stream_check_requested",
-                   "playback_seek_completed", "playback_seek_failed"]
+                   "playback_seek_completed", "playback_seek_failed", "tv_tune_failed"]
     operation_id: int | None = Field(default=None,ge=0)
     target_ms: int | None = Field(default=None,ge=0,le=86_400_000)
     # Estado numérico del reproductor al cerrar un salto; sin URLs ni texto libre.
@@ -132,6 +132,7 @@ class ProgressRequest(BaseModel):
 
 
 class TuneRequest(BaseModel):
+    refresh: bool = False
     channel_id: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._-]+$")
 
 
@@ -208,6 +209,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         # de la cola va aparte y es corto, para no confundir esperar con no contestar.
         async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5, pool=5), transport=transport, trust_env=False,
                                      limits=httpx.Limits(max_connections=16, max_keepalive_connections=8)) as client:
+            from app.television import Television
+            app.state.television=Television(store,client)
             app.state.http = client
             app.state.torrents = TorrentEngine(settings)
             app.state.playback = Playback(store,settings,app.state.torrents)
@@ -231,6 +234,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
                 reaper.cancel();await asyncio.gather(reaper,return_exceptions=True)
                 for task in app.state.warming: task.cancel()
                 await asyncio.gather(*app.state.warming,return_exceptions=True)
+                await app.state.television.close()
                 await app.state.subtitles.close()
                 await app.state.control.close()
                 await app.state.media_tools.close()
@@ -410,7 +414,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
     @app.post("/api/events", name="frontend_event", status_code=204)
     async def frontend_event(event: FrontEvent, actor=Depends(authorized)):
         await run_in_threadpool(store.record, actor, "frontend." + event.event)
-        if event.event.startswith('playback_seek_'):
+        if event.event.startswith('playback_seek_') or event.event=='tv_tune_failed':
             audit(event.event,actor,**event.model_dump(exclude={'event'},exclude_none=True))
 
     @app.post('/api/devices/pairing/tv',name='pairing_tv')
@@ -501,14 +505,13 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @app.get('/api/tv/channels',name='tv_channels')
     async def tv_channels(section:Literal['nacional','cable','deportes']=Query('nacional'),actor=Depends(authorized)):
-        from app.television import Television
-        return {'section':section,'items':await Television(store,app.state.http).channels(section)}
+        return {'section':section,'items':await app.state.television.channels(section)}
 
     @app.post('/api/tv/tune',name='tv_tune')
     async def tv_tune(data:TuneRequest,actor=Depends(authorized)):
         """El servidor decide el modo del directo según el dispositivo autorizado."""
-        from app.television import Television
-        result=await Television(store,app.state.http).source(data.channel_id)
+        result=await app.state.television.source(data.channel_id,
+            refresh=data.refresh and settings.live_enabled(actor))
         result['live']=settings.live_enabled(actor)
         result['can_adapt']=result['live'] and settings.live_enabled(actor,adaptation=True)
         await run_in_threadpool(store.record,actor,'tv.tune')

@@ -260,38 +260,83 @@ class Television:
         except Exception:
             raise ProviderError('tv_unavailable','No se pudo leer el índice de canales.') from None
 
+    def _refresh(self,section):
+        key=(id(self.store),section)
+        if key not in _REFRESHING:
+            task=asyncio.create_task(self._rebuild(section))
+            _REFRESHING[key]=task
+            task.add_done_callback(_refreshed(key))
+        return _REFRESHING[key]
+
+    async def close(self):
+        tasks=[task for (owner,_),task in _REFRESHING.items() if owner==id(self.store)]
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+
     async def channels(self,section='nacional'):
         """Los enlaces no salen de aquí: el teléfono recibe nombre, logo, país y categoría."""
         from starlette.concurrency import run_in_threadpool
         cached=await run_in_threadpool(self.cached,section)
-        if cached and cached[1]:
+        if cached:
             rows=cached[0]['items']
-        elif cached and section=='deportes':
-            # Verificar cada señal tarda segundos: se sirve la copia anterior y se renueva aparte.
-            rows=cached[0]['items']
-            if section not in _REFRESHING:
-                # Guardar la tarea la protege del recolector hasta que termine.
-                _REFRESHING[section]=asyncio.create_task(self._rebuild(section))
-                _REFRESHING[section].add_done_callback(_refreshed(section))
+            if not cached[1]:self._refresh(section)
         else:
-            try:rows=await self._rebuild(section)
-            except ProviderError:
-                if not cached:raise
-                rows=cached[0]['items']
+            rows=await asyncio.shield(self._refresh(section))
         return [{key:row.get(key,'') for key in
                  ('id','name','logo','country','categories','favorite','favorite_rank')} for row in rows]
 
-    async def source(self,channel_id):
-        """Convierte un canal en una fuente reproducible, igual que una película."""
+    async def source(self,channel_id,*,refresh=False):
+        """Preferir Deportes ya verificado sin reconstruirlo al abrir TV nacional."""
         from starlette.concurrency import run_in_threadpool
-        # Deportes va primero: sus rutas están verificadas, mientras que el mismo canal en
-        # Cable o TV nacional conserva las del índice tal cual (TyC Sports abría en un 403).
-        for section in ('deportes',)+tuple(section for section in SECTIONS if section!='deportes'):
+        missing=[]
+        for section in ('deportes','nacional','cable'):
+            if channel_id in CURATED_CHANNELS and CURATED_CHANNELS[channel_id]['section']!=section:
+                continue
             cached=await run_in_threadpool(self.cached,section)
-            rows=cached[0]['items'] if cached else await self._rebuild(section)
+            if not cached:
+                missing.append(section)
+                continue
+            channel=next((row for row in cached[0]['items'] if row['id']==channel_id),None)
+            if channel:
+                if refresh:
+                    channel=await self._renew(channel)
+                return await run_in_threadpool(self._save,channel)
+        # Solo un arranque sin catálogo necesita reconstruir. Probar primero el país.
+        for section in ('nacional','cable','deportes'):
+            if section not in missing:continue
+            rows=await asyncio.shield(self._refresh(section))
             channel=next((row for row in rows if row['id']==channel_id),None)
             if channel:return await run_in_threadpool(self._save,channel)
         raise ProviderError('channel_not_found','Ese canal ya no está disponible.',404)
+
+    async def _renew(self,channel):
+        """Renovar solo este canal. No extender la vigencia del resto del catálogo."""
+        key=channel['id']
+        old=channel.get('urls') or [channel['url']]
+        spec=CURATED_CHANNELS.get(key,{})
+        candidates=[]
+        try:
+            async with asyncio.timeout(3):
+                if key in RUDO_PAGES:
+                    candidates.append(await self._official_url(key))
+                    candidates.extend(spec['urls'])
+                elif spec.get('pluto') or key in PLUTO_SPORTS:
+                    entry=spec or PLUTO_SPORTS[key]
+                    route=pluto_route(await self._pluto(),entry['pluto'],entry.get('pluto_name',entry['name']))
+                    if route:candidates.append(route['url'])
+                else:
+                    # Solo las rutas publicadas para el identificador ya autorizado.
+                    candidates.extend(row.get('url') for row in await self._fetch(STREAMS_URL)
+                                      if isinstance(row,dict) and row.get('channel')==key)
+                candidates=list(dict.fromkeys(u for u in candidates if _usable(u) and u not in old))[:3]
+                checks=await asyncio.gather(*(self._playlist_works(u) for u in candidates))
+                working=[u for u,ok in zip(candidates,checks) if ok]
+                if working:return {**channel,'urls':working+old,'url':working[0]}
+        except (TimeoutError,ProviderError):
+            pass
+        # Un fallo de renovación no elimina la segunda ruta ya verificada.
+        rotated=old[1:]+old[:1]
+        return {**channel,'urls':rotated,'url':rotated[0]}
 
     async def _rebuild(self,section):
         from starlette.concurrency import run_in_threadpool
@@ -303,6 +348,8 @@ class Television:
             rows=sort_sports(await self._verified(pluto_sports(rows,pluto)))
         else:
             rows=await self._favorites(rows,section,pluto)
+        if not rows:
+            raise ProviderError('tv_unavailable','No se recibieron señales disponibles.')
         await run_in_threadpool(self.remember,rows,section)
         return rows
 
