@@ -91,7 +91,7 @@ class BeginPlayback(BaseModel):
     # La TV lo activa cuando ignoró currentTime: el equipo debe entregar una lista
     # que empiece físicamente en ese punto, aunque el archivo sea MP4 o HLS directo.
     force_adapted: bool = False
-    live_mode: Literal['direct','audio','video'] = 'direct'
+    live_mode: Literal['direct','audio','video','video720'] = 'direct'
     # Índice real informado por FFprobe. Al elegirlo se adapta también una fuente que
     # normalmente sería directa, porque Chromecast no expone de forma fiable sus pistas.
     audio_stream_index: int | None = Field(default=None, ge=0, le=255)
@@ -145,7 +145,7 @@ class MetricRequest(BaseModel):
 
 class LivePlayerSample(BaseModel):
     """Estado del elemento de video, sin dirección, título ni reloj absoluto HLS."""
-    mode: Literal['direct','audio','video']
+    mode: Literal['direct','audio','video','video720']
     src_ms: int | None = Field(default=None,ge=0,le=86_400_000)
     ready_state: int = Field(ge=0,le=4)
     network_state: int = Field(ge=0,le=3)

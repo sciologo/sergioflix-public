@@ -1439,6 +1439,30 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
     app.state.playing.source === 'CHV2' && app.state.playing.trace.first && !app.state.carga.activa);
   app.stopPlayback(true);
 
+  // Los tres servidores de Mega pueden transportar el mismo video.
+  var mega = {id:'Mega.cl', name:'Mega', logo:'', categories:['general']};
+  var intentosMega = [], redMega = false;
+  servidor.responder = function (url, datos) {
+    if (url.indexOf('tv/tune') >= 0) return { status:200, body:{live:true,can_adapt:true,
+      items:[{source_id:'uno'}, {source_id:'dos'}, {source_id:'tres'}]} };
+    if (url.indexOf('playback/cast') >= 0) {
+      intentosMega.push(datos.source_id + '/' + datos.live_mode);
+      if (redMega && datos.source_id === 'uno') return { status:0 };
+    }
+    return normal(url,datos);
+  };
+  tv.corriendo = false;
+  app.openItem({raw:mega}); avanzar(500); video.error = {code:3}; app.whenBroken(); avanzar(650);
+  app.whenBroken(); avanzar(650); video.error = null;
+  comprobar('Mega evita copias del mismo video y reserva 720p para incompatibilidad',
+    intentosMega.join(',') === 'uno/direct,uno/video,uno/video720');
+  video.error = {code:3}; app.whenBroken(); avanzar(600); video.error = null;
+  comprobar('no vuelve al mismo video tras agotar la compatibilidad',app.state.dead && intentosMega.length === 3);
+  app.stopPlayback(true); redMega = true; intentosMega = [];
+  app.openItem({raw:mega}); avanzar(1500);
+  comprobar('Mega cambia de servidor ante un error de transporte',
+    intentosMega.join(',') === 'uno/direct,dos/direct');
+  app.stopPlayback(true); tv.corriendo = true;
   var historialCine = guardadoLocal['sergioflix.orbita.v1'];
   var llamadasTV = servidor.llamadas.length;
   var modosTV = [];

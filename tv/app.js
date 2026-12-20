@@ -2801,6 +2801,8 @@
       var history = historialTV(items[i]);
       var ms = history && history.bad >= 2 ? 30000 :
         history && history.good >= 2 ? history.ms : 15000;
+      // A igual historial preferir HD sin desplazar una ruta ya estable.
+      if (history && history.good >= 2) ms -= Math.min(1080, items[i].height || 0) / 4;
       if (ms < cost) { best = i; cost = ms; }
     }
     return items.splice(best, 1)[0];
@@ -2845,8 +2847,8 @@
     play.segmentSeconds = item.segment_seconds || 5;
     state.esperando = false;
     cargaDirecto(1, (play.tries > 1 || play.recoveringAt ? 'Reconectando ' : 'Conectando con ') + play.title + '…');
-    // La preparación adaptada incluye hasta 7 s de FFmpeg más el inicio de sesión.
-    plazoDirecto(play, mode === 'direct' ? 5000 : 9000, function () {
+    // La preparación adaptada incluye hasta 11 s de FFmpeg más el inicio de sesión.
+    plazoDirecto(play, mode === 'direct' ? 5000 : 13000, function () {
       falloDirecto(play, 'startup_timeout');
     });
     play.trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
@@ -2925,7 +2927,8 @@
       var route = refresh ? play.routes.shift() : elegirRutaTV(play.routes);
       var history = historialTV(route);
       if (!play.canAdapt) mode = 'direct';
-      if (!mode && data.preferred_mode === 'video') mode = 'video';
+      if (!mode && data.preferred_mode === 'video')
+        mode = history && history.good >= 2 && history.mode === 'video720' ? 'video720' : 'video';
       if (!mode && history && history.good >= 2) mode = history.mode;
       if (play.tries && !margenTV(play, mode || 'direct')) { finDirecto(); return; }
       abrirDirecto(play, route, mode || 'direct');
@@ -2987,14 +2990,20 @@
     play.checking = false;
     aprenderTV(play, false, code);
     var mode = play.trace.first && code === 'playback_stalled' ? play.mode : 'direct';
-    // TVN necesita desentrelazar la imagen. En Chilevisión la señal ya trae AAC.
-    if (play.canAdapt && !play.routes.length && play.mode !== 'video' &&
-        (code === 'decode_error' || code === 'startup_timeout' || code === 'cast_conversion_failed' ||
-         (play.mode === 'audio' && code !== 'cast_busy'))) {
-      mode = play.channel.id === 'TVN.cl' || play.channel.id === 'ChileVision.cl' || play.mode === 'audio' ?
-        'video' : 'audio';
+    // Mega usa la misma codificación en varios servidores. Cambiar de espejo
+    // ayuda ante una caída de red, pero repetir ese video no corrige el códec.
+    var format = code === 'decode_error' || code === 'startup_timeout' ||
+      code === 'cast_conversion_failed' || code === 'cast_prepare_timeout';
+    var full = play.channel.id === 'Mega.cl' || play.channel.id === 'TVN.cl';
+    var adapted = play.mode === 'video' || play.mode === 'video720';
+    var convert = play.canAdapt && (format || (play.mode === 'audio' && code !== 'cast_busy')) &&
+      (full || adapted || !play.routes.length);
+    if (convert) {
+      if (adapted) mode = 'video720';
+      else mode = full || play.channel.id === 'ChileVision.cl' || play.mode === 'audio' ? 'video' : 'audio';
     }
-    var exhausted = play.tries >= 3 || !margenTV(play, mode);
+    var exhausted = play.tries >= 3 || !margenTV(play, mode) ||
+      (convert && play.mode === 'video720') || (code === 'cast_busy' && full && adapted);
     registrarReproduccion(exhausted ? 'error' : 'source_switch', {
       error_code: code, switch_reason: exhausted ? null : 'automatic', elapsed_ms: Date.now() - play.trace.started });
     play.trace.closed = true;
@@ -3004,14 +3013,15 @@
     // Una ruta vencida requiere un enlace nuevo. Un error de formato no se corrige
     // pidiendo el mismo segundo de la misma emisión.
     var expired = code === 'upstream_missing' || code === 'upstream_rejected' || code === 'source_expired';
+    if (convert) { pedirCanal(play, false, mode); return; }
     if (expired && !play.renewed) { play.renewed = true; pedirCanal(play, true); return; }
+    if (play.routes.length) { abrirDirecto(play, elegirRutaTV(play.routes), mode); return; }
     if (code === 'network_error') {
       plazoDirecto(play, 900, function () {
         if (Date.now() >= play.deadline) finDirecto(); else pedirCanal(play, false);
       });
       return;
     }
-    if (play.routes.length) { abrirDirecto(play, elegirRutaTV(play.routes), 'direct'); return; }
     pedirCanal(play, false, mode);
   }
 

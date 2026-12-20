@@ -12,7 +12,8 @@ import re
 import secrets
 from urllib.parse import urljoin, urlsplit
 
-from app.providers.stremio import ProviderError, public_dns
+from app.providers.stremio import ProviderError
+from app import tv_chile
 
 CHANNELS_URL='https://iptv-org.github.io/api/channels.json'
 STREAMS_URL='https://iptv-org.github.io/api/streams.json'
@@ -240,6 +241,7 @@ class Television:
     def __init__(self,store,client):
         self.store,self.client=store,client
         self._durations={}
+        self.destinations={}
 
     def cached(self,section='nacional'):
         with self.store.connect() as conn:
@@ -329,7 +331,10 @@ class Television:
             async with asyncio.timeout(3):
                 if key in RUDO_PAGES:
                     candidates.append(await self._official_url(key))
+                    candidates.extend(channel.get('aliases',[]))
                     candidates.extend(spec['urls'])
+                    # Los espejos adicionales validados siguen en old y se rotan
+                    # aunque la página oficial no responda.
                 elif spec.get('pluto') or key in PLUTO_SPORTS:
                     entry=spec or PLUTO_SPORTS[key]
                     route=pluto_route(await self._pluto(),entry['pluto'],entry.get('pluto_name',entry['name']))
@@ -361,7 +366,22 @@ class Television:
         if not rows:
             raise ProviderError('tv_unavailable','No se recibieron señales disponibles.')
         await run_in_threadpool(self.remember,rows,section)
+        # Ni la primera apertura sin caché ni las sintonías esperan a FFmpeg.
+        key=(id(self.store),'extra-cl')
+        if section=='nacional' and key not in _REFRESHING:
+            task=asyncio.create_task(self._extra_chile(rows))
+            _REFRESHING[key]=task
+            task.add_done_callback(_refreshed(key))
         return rows
+
+    async def _extra_chile(self,rows):
+        from copy import deepcopy
+        from starlette.concurrency import run_in_threadpool
+        updated=await tv_chile.enrich(self,deepcopy(rows))
+        order={name.lower():index for index,name in enumerate(FEATURED+['NTV'])}
+        updated.sort(key=lambda row:(row.get('favorite_rank',999),
+                      order.get(row['name'].lower(),len(order)),row['name'].lower()))
+        await run_in_threadpool(self.remember,updated[:MAX_CHANNELS])
 
     async def _pluto(self):
         """Abre una sesión de Pluto TV y devuelve ruta y logo de cada canal de su parrilla.
@@ -417,27 +437,17 @@ class Television:
             result.append(row)
         return result
 
+    def destination(self,url):
+        return tv_chile.identity(self.destinations.get(url,url))
+
     async def _read_text(self,url,limit=500_000):
         """Lee una página pública acotada; se usa solo para descubrir/validar HLS."""
         try:
-            current=url
-            for _ in range(5):
-                parts=urlsplit(current)
-                if parts.scheme!='https' or not parts.hostname:return ''
-                await public_dns(parts.hostname)
-                async with self.client.stream('GET',current,follow_redirects=False,
-                                              headers={'User-Agent':'Mozilla/5.0'}) as response:
-                    if response.status_code in (301,302,303,307,308):
-                        current=urljoin(current,response.headers.get('location',''))
-                        continue
-                    if response.status_code!=200:return ''
-                    chunks,size=[],0
-                    async for chunk in response.aiter_bytes():
-                        size+=len(chunk)
-                        if size>limit:return ''
-                        chunks.append(chunk)
-                    return b''.join(chunks).decode('utf-8-sig','replace')
-            return ''
+            final,data=await tv_chile.fetch(self.client,url,limit)
+            if '.m3u8' in urlsplit(url).path:
+                if len(self.destinations)>=512:self.destinations.pop(next(iter(self.destinations)))
+                self.destinations[url]=final
+            return data.decode('utf-8-sig','replace')
         except Exception:
             return ''
 
@@ -457,7 +467,7 @@ class Television:
         child=next((line.strip() for line in master.splitlines()
                     if line.strip() and not line.lstrip().startswith('#')), '')
         if not child:return False
-        child=urljoin(url,child)
+        child=urljoin(self.destinations.get(url,url),child)
         if not _usable(child):return False
         media=await self._read_text(child,1_000_000)
         self._duration(url,media)
@@ -476,17 +486,10 @@ class Television:
         segment=next((line.strip() for line in reversed(media.splitlines())
                       if line.strip() and not line.lstrip().startswith('#')),'')
         if not segment:return False
-        target=urljoin(url,segment)
-        parts=urlsplit(target)
-        if parts.scheme!='https' or not parts.hostname or parts.username or parts.password:return False
+        target=urljoin(self.destinations.get(url,url),segment)
         try:
-            await public_dns(parts.hostname)
-            async with self.client.stream('GET',target,follow_redirects=True,
-                    headers={'User-Agent':'Mozilla/5.0','Range':'bytes=0-4095'}) as response:
-                if response.status_code not in (200,206):return False
-                async for chunk in response.aiter_bytes():
-                    return len(chunk)>0
-            return False
+            _,prefix=await tv_chile.fetch(self.client,target,4096,prefix=True)
+            return bool(prefix)
         except Exception:
             return False
 
@@ -518,7 +521,12 @@ class Television:
         for channel_id,row,urls in targets:
             working=[]
             for url in urls:
-                if checks[cursor]:working.append(url)
+                if checks[cursor]:
+                    destination=self.destination(url)
+                    if any(self.destination(u)==destination for u in working):
+                        row.setdefault('aliases',[]).append(url)
+                    else:
+                        working.append(url)
                 cursor+=1
             if not working:continue
             row['urls']=working;row['url']=working[0]
@@ -553,8 +561,9 @@ class Television:
                 conn.execute("""INSERT INTO media_source(id,content_id,video_id,encrypted_data,provider,rank_score)
                     VALUES (%s,%s,%s,%s,'tv',%s)""",
                     (source_id,content_id,content_id,data,100-index))
+                height,duration=channel.get('quality',{}).get(url,(0,5))
                 items.append({'source_id':source_id,'route_id':route_id(content_id,url),
-                    'segment_seconds':self._durations.get(route_id('',url),5),
+                    'height':height,'segment_seconds':self._durations.get(route_id('',url),duration),
                     'label':channel['name']+('' if index==0 else ' · alternativa '+str(index+1)),
                     'transport':'http','seeders':0,'provider':'tv','provider_name':'TV en directo',
                     'score':100-index,'reasons':['señal en directo'],'size_gb':None,

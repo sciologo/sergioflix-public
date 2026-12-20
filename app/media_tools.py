@@ -217,6 +217,17 @@ def native_hls(stream):
     return path.endswith('.m3u8') or 'mpegurl' in declared
 
 
+def live_ready(folder):
+    # FFmpeg publica el índice por cambio de nombre. Exigir tres fragmentos ya
+    # cerrados evita entregar a Tizen una ventana que aún no puede precargar.
+    try:
+        index=(folder/'index.m3u8').read_text(encoding='ascii')
+        parts=re.findall(r'(?m)^part[0-9]{6,9}\.ts$',index)
+        return len(parts)>=3 and all((folder/name).stat().st_size>=188 for name in parts[-3:])
+    except OSError:
+        return False
+
+
 class MediaTools:
     def __init__(self,settings,lookup=None):
         self.settings=settings
@@ -554,8 +565,12 @@ class MediaTools:
                     raise ProviderError('disk_full','No hay espacio para adaptar la señal.',507)
                 temp=tempfile.TemporaryDirectory(prefix='directo-',dir=self.root,ignore_cleanup_errors=True)
                 folder=Path(temp.name)
+                filters='yadif=mode=send_frame:deint=interlaced'
+                if mode=='video720':
+                    filters+=",scale=-2:'min(720,ih)':flags=fast_bilinear"
+                # Fragmentos de video autónomos con GOP cerrado desde el primer cuadro.
                 video=['-c:v','copy'] if mode=='audio' else [
-                    '-vf','yadif=mode=send_frame:deint=interlaced','-c:v','libx264','-preset','veryfast',
+                    '-vf',filters,'-c:v','libx264','-preset','superfast','-flags','+cgop',
                     '-threads','2','-crf','18','-pix_fmt','yuv420p','-force_key_frames','expr:gte(t,n_forced*2)']
                 # FFmpeg solo lee el proxy local. La lista nunca crece con las horas de emisión.
                 command=[executable('ffmpeg'),'-nostdin','-hide_banner','-loglevel','error','-progress','pipe:1',
@@ -563,7 +578,7 @@ class MediaTools:
                          '-threads','2','-filter_threads','1','-analyzeduration','1500000','-probesize','3000000',
                          # Una conexión ociosa del proxy puede vencer entre fragmentos de 5-6 s.
                          # Solo cambia FFmpeg → loopback. El proxy conserva su pool por emisión.
-                         '-http_persistent','0','-live_start_index','-2',
+                         '-http_persistent','0','-live_start_index','-3',
                          '-i',local,'-map','0:v:0','-map','0:a:0?',*video,
                          '-c:a','aac','-ac','2','-b:a','160k','-sn','-f','hls','-hls_time','2',
                          '-hls_list_size','6','-hls_delete_threshold','3',
@@ -579,10 +594,11 @@ class MediaTools:
             elif job.get('mode')!=mode:
                 raise ProviderError('cast_busy','Vuelve a sintonizar el canal.',409)
         try:
-            async with asyncio.timeout(7):
-                while not (Path(job['live'].name)/'index.m3u8').is_file():
+            async with asyncio.timeout(11):
+                while True:
                     if job['process'].returncode is not None:
                         raise ProviderError('cast_conversion_failed','La emisión no se pudo adaptar.',502)
+                    if live_ready(Path(job['live'].name)):break
                     await asyncio.sleep(.08)
         except BaseException:
             await self.release(source_id)

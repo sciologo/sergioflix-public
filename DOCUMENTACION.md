@@ -473,7 +473,7 @@ el código anterior del despliegue. Se conserva el esquema PostgreSQL.
   externos. El receptor conserva las pistas nativas que admita. El límite es
   de tres intentos y 24 segundos por selección. La consulta del canal tiene
   un límite de 15 s. La preparación de cada ruta dispone de 5 s en directo
-  o 9 s con adaptación. Desde que recibe la URL el televisor dispone de
+  o 13 s con adaptación. Desde que recibe la URL el televisor dispone de
   8 o 10 s respectivamente, más 2 s una sola vez si avanzan el búfer o el
   estado del reproductor. Siempre se respeta el límite total. Un reintento
   requiere al menos 5 s disponibles en directo o 12 s con adaptación.
@@ -481,7 +481,16 @@ el código anterior del despliegue. Se conserva el esquema PostgreSQL.
   de arranque, puede adaptar video y audio si aún queda margen. Las señales
   que logren un minuto de reproducción estable en dos ocasiones pueden tener
   prioridad en ese televisor. Esta memoria local caduca en 30 minutos.
-- `POST /api/playback/cast` admite `live_mode` con `direct`, `audio` o `video`.
+- La renovación nacional consulta M3U.CL, Free-TV y Alplox en segundo plano.
+  Los candidatos se limitan a nombres y destinos revisados en `app/tv_chile.py`.
+  Se verifican movimiento, audio y avance de secuencia en memoria. Se registran
+  los recuentos en `tv_chile_refresh`. La altura anunciada (`height`) puede ser
+  cero si se desconoce. La resolución efectiva se mide en el televisor.
+- `POST /api/playback/cast` admite `live_mode` con `direct`, `audio`, `video` y
+  `video720` (altura máxima de 720 píxeles). Mega usa espejos para fallos de red
+  y adapta video ante errores de decodificación. TVN y Mega conservan primero
+  la resolución original y pueden reducirla si falla la conversión o el inicio.
+  Se esperan tres fragmentos completos, con un máximo de 11 s en el servidor.
   La adaptación usa FFmpeg, una lista de seis fragmentos y un único proceso
   de adaptación en directo simultáneo por PC. La modalidad de video requiere
   un codificador H.264 libx264. Un segundo televisor puede usar la vía directa.

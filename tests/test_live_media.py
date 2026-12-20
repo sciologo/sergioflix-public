@@ -43,13 +43,13 @@ def test_live_compatibility_and_cleanup(tmp_path):
         tools.root=tmp_path
         source='a'*32
         try:
-            for mode in ('audio','video'):
+            for mode in ('audio','video','video720'):
                 result=await tools.live_path(source, mode)
                 assert result['adapted']
                 text=tools.live_segment(source,'index.m3u8').body.decode()
                 assert '#EXT-X-ENDLIST' not in text
                 parts=[name for name in text.splitlines() if name.endswith('.ts')]
-                assert 1<=len(parts)<=6
+                assert 3<=len(parts)<=6
                 folder=Path(tools.jobs[source]['live'].name)
                 output=subprocess.run([probe,'-v','error','-show_entries','stream=codec_name,width',
                     '-of','json',str(folder/parts[0])],capture_output=True,timeout=5,check=True)
