@@ -713,3 +713,44 @@ def test_accidental_opening_preserves_history_and_92_percent_completes(store):
     detail=library.detail_progress('tt1234567')['videos']['tt1234567']
     assert detail['completed'] and detail['progress']==1.0
     assert library.position('tt1234567')==0
+
+
+def test_catalog_es_un_solo_lote_y_resultado_persistente(store):
+    import asyncio
+    import httpx
+    from datetime import date
+    from app import translations as tr
+    from app.catalog_es import SpanishCatalog
+
+    month = date.today().replace(day=1)
+    calls = []
+
+    def fake(request):
+        calls.append(request.url.path)
+        if request.url.path == "/v1/files":
+            assert b"tt1234567" not in request.content
+            return httpx.Response(200, json={"id": "file-1"})
+        if request.url.path == "/v1/batches":
+            assert json.loads(request.content)["endpoint"] == "/v1/responses"
+            return httpx.Response(200, json={"id": "batch-1"})
+        if request.url.path == "/v1/batches/batch-1":
+            return httpx.Response(200, json={"status": "completed", "output_file_id": "file-2"})
+        assert request.url.path == "/v1/files/file-2/content"
+        return httpx.Response(200, json={"custom_id": "0", "response": {"status_code": 200, "body": {
+            "status": "completed", "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "Una historia."}]}]}}})
+
+    async def run():
+        async with httpx.AsyncClient(base_url=tr.API, transport=httpx.MockTransport(fake)) as client:
+            texts = [("tt1234567", "A story.")]
+            await asyncio.gather(*(tr.submit(client, store, month, texts) for _ in range(2)))
+            row, = tr.months(store)
+            assert row[1] == "submitted" and len(calls) == 2
+            await tr.poll(client, store, month, row[2], row[3])
+            await tr.submit(client, store, month, texts)
+            assert len(calls) == 4 and tr.months(store)[0][1] == "completed"
+
+    asyncio.run(run())
+    view = SpanishCatalog()
+    view.reload(store)
+    assert view.item({"id": "tt1234567"})["description"] == "Una historia."

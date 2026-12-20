@@ -903,3 +903,25 @@ def test_progress_preferences_are_authenticated_validated_and_optional(monkeypat
         del body['preferences']
         assert browser.put('/api/playback/progress',json=body,headers=headers).json()['accepted']
         assert calls[-1][-1] is None
+
+
+def test_spanish_synopsis_across_series_catalog_and_detail(monkeypatch):
+    async def page(self, *args, **kwargs):
+        return {"items": [{"id": "tt0108778", "description": "English"}]}
+
+    async def detail(self, *args, **kwargs):
+        return {"id": "tt0108778", "description": "English", "name": "Friends"}
+
+    monkeypatch.setattr("app.catalog.Catalog.page", page)
+    monkeypatch.setattr("app.catalog.Catalog.detail", detail)
+    monkeypatch.setattr("app.library.Library.detail_progress", lambda self, key: {})
+    headers = {"X-API-Key": KEY}
+    with client() as browser:
+        section = browser.get("/tv/series.json").json()
+        es = section["titles"]["tt0108778"]["description"]
+        assert es != "English"
+        assert browser.get("/api/content/series/tt0108778").status_code == 401
+        data = browser.get("/api/content/series/tt0108778", headers=headers).json()
+        assert data["description"] == es and data["name"] == "Friends"
+        items = browser.get("/api/catalog/series", headers=headers).json()["items"]
+        assert items[0]["description"] == es

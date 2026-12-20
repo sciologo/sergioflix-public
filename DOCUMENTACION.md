@@ -329,6 +329,32 @@ Reinicia el backend para aplicar cambios de configuración. Cambiar una contrase
 en `.env` no cambia automáticamente una base PostgreSQL ya inicializada. Cambiar
 la clave de cifrado sin migrar los datos impide leer los secretos previamente guardados.
 
+### Traducción mensual opcional
+
+Con PostgreSQL migrado y la clave de OpenAI configurada, ejecuta una sola vez
+`python -m app.translations --enable` en el servidor. Activa la primera tanda
+en ese momento. El servidor comprueba el día 1 de cada mes según el reloj del
+PC. Debe estar encendido ese día. Para suspender las tandas futuras, retira
+`private/catalog-es.enabled` tras recoger cualquier lote pendiente.
+
+Las sinopsis de catálogo tienen prioridad sobre los episodios de temporadas en
+curso. Se envían a OpenAI Batch el texto y un número de orden. Las fichas sin
+texto de origen y las que no caben quedan para otro mes. La navegación reutiliza
+PostgreSQL y los textos editoriales locales. Si una traducción aún no existe,
+se mantiene el original. Vuelve a abrir la TV para refrescar índices ya cargados.
+
+El límite de traducción es de US$0,50 por mes, incluida la primera tanda. La
+reserva usa como máximo US$0,45 y contempla la salida máxima de cada petición.
+Antes de cambiar el modelo o ante un cambio de precios, revisa los valores de
+`app/translations.py` contra las [tarifas Batch](https://developers.openai.com/api/docs/pricing).
+Los importes corresponden a tokens de traducción, sin impuestos ni otras funciones.
+
+`translation_month` guarda la reserva en nanodólares, estado, recuentos de tokens
+y resultados guardados. `catalog_es` conserva cada sinopsis por identificador.
+Un mes reservado no se reenvía, incluso si se corta la conexión. Si permanece
+en `reserved`, contrasta el mes con los lotes del proveedor antes de intervenir.
+El servidor recoge resultados cada cinco minutos sin iniciar otro lote.
+
 ## API y organización del código
 
 Las operaciones protegidas utilizan `X-API-Key`. El emparejamiento crea claves de

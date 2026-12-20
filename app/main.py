@@ -19,6 +19,8 @@ from app.observability import audit
 from app.lan import lan_client
 from app.providers.stremio import ADAPTERS, PROVIDER_ORDER, PROVIDERS, ProviderError, gather_streams
 from app.settings import ROOT, Settings
+from app.catalog_es import SpanishCatalog
+from app import translations
 from app.storage import Store, HARD_SOURCE_ERRORS
 from app.catalog import Catalog
 from app.library import Library
@@ -184,11 +186,14 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
     if len(settings.api_key.get_secret_value()) < 32:
         raise RuntimeError("La API-Key local debe tener al menos 32 caracteres.")
     store = store or Store(settings)
+    spanish = SpanishCatalog()
 
     @asynccontextmanager
     async def lifespan(app):
         import logging
         from app.observability import UpgradeWarnings
+        if isinstance(store, Store) and translations.ENABLED.is_file():
+            await asyncio.to_thread(spanish.reload, store)
         from app.torrents import TorrentEngine
         from app.playback import Playback
         from app.media_tools import MediaTools
@@ -208,6 +213,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             app.state.control=PlaybackControl(app.state.torrents,app.state.media_tools)
             app.state.playback.control=app.state.control
             reaper=asyncio.create_task(app.state.control.reap())
+            translator = asyncio.create_task(translations.worker(store, settings, spanish)) if isinstance(store, Store) else None
             app.state.subtitles = Subtitles(client,app.state.playback,app.state.media_tools)
             # Referencia viva de lo que se adelanta: sin ella el recolector puede
             # llevarse la tarea a medias y dejar la preparación sin terminar.
@@ -217,6 +223,9 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             try: yield
             finally:
                 logging.getLogger('uvicorn.error').removeFilter(warnings)
+                if translator:
+                    translator.cancel()
+                    await asyncio.gather(translator, return_exceptions=True)
                 reaper.cancel();await asyncio.gather(reaper,return_exceptions=True)
                 for task in app.state.warming: task.cancel()
                 await asyncio.gather(*app.state.warming,return_exceptions=True)
@@ -429,7 +438,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @app.get('/api/catalog/{media_type}',name='catalog_page')
     async def catalog_page(media_type:Literal['movie','series'],skip:int=Query(0,ge=0,le=50000),genre:str|None=Query(None,max_length=40),search:str|None=Query(None,max_length=120),daily:bool=False,actor=Depends(authorized)):
-        return await Catalog(store,app.state.http).page(media_type,skip,genre,search,daily=daily)
+        page = await Catalog(store,app.state.http).page(media_type,skip,genre,search,daily=daily)
+        return {**page, "items": spanish.items(page["items"])}
 
     @app.post('/api/assistant/check', name='assistant_check')
     async def assistant_check(actor=Depends(admin)):
@@ -481,7 +491,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         await run_in_threadpool(store.record, actor, 'assistant.search')
         return {
             'message': str(plan.get('message', ''))[:280],
-            'items': items,
+            'items': spanish.items(items),
             'start_seconds': plan.get('start_seconds'),
             'approximate': bool(plan.get('approximate')),
             'episode': episode,
@@ -567,7 +577,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
     @app.get('/api/collections',name='collections')
     async def collections(actor=Depends(authorized)):
         from app.collections import shelves
-        return {'items':await run_in_threadpool(shelves,store)}
+        rows = await run_in_threadpool(shelves,store)
+        return {"items": [{**row, "items": spanish.items(row["items"])} for row in rows]}
 
     @app.get('/api/content/{media_type}/{content_id}',name='content_detail')
     async def content_detail(media_type:Literal['movie','series'],content_id:str,actor=Depends(authorized)):
@@ -575,11 +586,11 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         if not re.fullmatch(r'tt\d{5,12}',content_id): raise ProviderError('invalid_id','Identificador no válido.',422)
         detail=await Catalog(store,app.state.http).detail(media_type,content_id)
         playback=await run_in_threadpool(Library(store).detail_progress,content_id)
-        return {**detail,'playback':playback}
+        return {**spanish.item(detail),'playback':playback}
 
     @app.get('/api/library/favorites',name='favorites')
     async def favorites(actor=Depends(authorized)):
-        return {'items':await run_in_threadpool(Library(store).favorites)}
+        return {'items':spanish.items(await run_in_threadpool(Library(store).favorites))}
 
     @app.put('/api/library/favorites/{content_id}',name='favorite_set')
     async def favorite_set(content_id:str,data:FavoriteRequest,actor=Depends(authorized)):
@@ -594,7 +605,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @app.get('/api/library/continue',name='continue_watching')
     async def continue_watching(actor=Depends(authorized)):
-        return {'items':await run_in_threadpool(Library(store).continuing)}
+        return {'items':spanish.items(await run_in_threadpool(Library(store).continuing))}
 
     async def prepare_ahead(actor,source_id):
         """Prepara en segundo plano; aprende contradicciones comprobadas del archivo.
@@ -999,6 +1010,15 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     # Aplicación para el televisor: se abre desde su navegador o se empaqueta como Tizen.
     if (ROOT / "tv").is_dir():
+        # Conservar los dos índices públicos de TV y sus URL, sin exponer la biblioteca privada.
+        @app.get("/tv/series.json")
+        def tv_series():
+            return spanish.section("series")
+
+        @app.get("/tv/animacion.json")
+        def tv_animation():
+            return spanish.section("animacion")
+
         app.mount("/tv", StaticFiles(directory=ROOT / "tv", html=True), name="television_app")
     app.mount("/assets", StaticFiles(directory=ROOT / "frontend"), name="assets")
     return app
