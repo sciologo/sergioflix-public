@@ -114,6 +114,34 @@ def _terminate(process):
     return True
 
 
+def _rotate_server_log(path):
+    """En Windows el hijo mantiene el archivo abierto. Rotar antes de lanzarlo."""
+    if not path.exists() or path.stat().st_size < 16 * 1024 * 1024:
+        return
+    try:
+        for i in (2, 1, 0):
+            previous = path.with_name(path.name + '.' + str(i)) if i else path
+            if previous.exists():
+                previous.replace(path.with_name(path.name + '.' + str(i + 1)))
+    except OSError:
+        _record('log_rotation_deferred', reason='file_in_use')
+
+
+def _prepare_service(log):
+    # No repetir la instalación completa mientras el motor no responda.
+    steps = (
+        ('docker_engine', ['docker', 'version', '--format', '{{.Server.Version}}']),
+        ('postgres_start', ['docker', 'compose', 'up', '-d', '--wait', 'postgres']),
+        ('postgres_ready', ['docker', 'compose', 'exec', '-T', 'postgres', 'pg_isready', '-q', '-U', 'android_video', '-d', 'android_video']),
+        ('migrate', [sys.executable, '-m', 'app.manage', 'migrate']),
+    )
+    for stage, command in steps:
+        code = _run_logged(command, subprocess.DEVNULL if stage == 'docker_engine' else log)
+        if code:
+            return stage, code
+    return '', 0
+
+
 def main() -> None:
     if not _single_instance():
         return
@@ -129,6 +157,7 @@ def main() -> None:
     logger.propagate = False
     _record("supervisor_started")
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    failures, last_stage = 0, ''
     while True:
         # Si una instancia anterior sigue sana, se la respeta y solo se la vigila.
         if healthy():
@@ -138,17 +167,19 @@ def main() -> None:
             _record("restart_deferred", reason="port_in_use")
             time.sleep(30)
             continue
+        _rotate_server_log(logs / 'server.log')
         with (logs / "server.log").open("ab") as log:
-            result = _run_logged(["docker", "compose", "up", "-d", "--wait"], log)
+            stage, result = _prepare_service(log)
             if result:
-                _record("setup_failed", operation="postgres_start", exit_code=result)
-                time.sleep(30)
+                failures = failures + 1 if stage == last_stage else 1
+                last_stage = stage
+                delay = min(120, 5 * 2 ** min(failures - 1, 5))
+                if failures in (1, 3) or failures % 10 == 0:
+                    _record("setup_failed", operation=stage, exit_code=result, count=failures, retry_seconds=delay)
+                time.sleep(delay)
                 continue
-            result = _run_logged([sys.executable, "-m", "app.manage", "migrate"], log)
-            if result:
-                _record("setup_failed", operation="migrate", exit_code=result)
-                time.sleep(30)
-                continue
+            failures, last_stage = 0, ''
+            _record('setup_ready')
             # Docker y la migración pueden tardar: otra instancia pudo recuperarse.
             if healthy() or _ports_in_use():
                 _record("restart_deferred", reason="backend_recovered_or_port_in_use")

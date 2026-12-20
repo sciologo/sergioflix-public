@@ -83,3 +83,25 @@ def test_every_directly_known_cdn_is_recognized_without_spending_probe_slots():
             return await resolve_speeds(client,known,SPEEDS)
     speeds=asyncio.run(go())
     assert len(speeds)==len(known) and not asked
+
+
+def test_a_fast_cdn_cannot_promote_a_rejected_link_or_an_html_error():
+    from app.stream_ranking import rank_catalog
+    async def run_check(status, mime):
+        def handle(request):
+            if request.url.host=='pengu.uk':
+                return httpx.Response(302,headers={'location':'https://rapido.cdn/v'})
+            return httpx.Response(status,headers={'content-type':mime},content=b'x')
+        rejected=set()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as c:
+            scores=await resolve_speeds(c,[FAST],SPEEDS,rejected)
+        return scores,rejected
+    for status,mime in [(403,'text/plain'),(404,'video/mp4'),(500,'application/json'),(200,'text/html; charset=utf-8')]:
+        assert asyncio.run(run_check(status,mime))==({},{url_key(FAST)})
+    assert asyncio.run(run_check(206,'video/mp4'))==({url_key(FAST):SPEEDS['rapido.cdn']},set())
+    assert asyncio.run(run_check(416,'text/plain'))==({},set())
+    rows=rank_catalog([{'provider':'penguplay','streams':[
+        {'url':FAST,'name':'1080p H264 AAC','_probe_rejected':True},
+        {'url':SLOW,'name':'720p H264 AAC'}]}],provider_speeds={'penguplay':9000000})
+    assert rows[0][0]['url']==SLOW
+    assert rows[1][1]['reputation']=='temporary' and not rows[1][1]['measured_bps']

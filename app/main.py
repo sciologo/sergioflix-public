@@ -24,7 +24,7 @@ from app.catalog import Catalog
 from app.library import Library
 from app.devices import Devices
 from app.admin_session import AdminSession
-from app.assistant import Assistant, collect_results, resolve_episode
+from app.assistant import Assistant, check_model, collect_results, resolve_episode
 from app.playback_events import PlaybackEvents, failure_code
 from app.source_validation import declared_archive
 
@@ -39,6 +39,10 @@ key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 class ProviderConfig(BaseModel):
     manifest_url: SecretStr = Field(max_length=16000)
+
+
+class AssistantKey(BaseModel):
+    api_key: SecretStr = Field(min_length=20, max_length=512)
 
 
 class Probe(BaseModel):
@@ -183,6 +187,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @asynccontextmanager
     async def lifespan(app):
+        import logging
+        from app.observability import UpgradeWarnings
         from app.torrents import TorrentEngine
         from app.playback import Playback
         from app.media_tools import MediaTools
@@ -206,8 +212,11 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             # Referencia viva de lo que se adelanta: sin ella el recolector puede
             # llevarse la tarea a medias y dejar la preparación sin terminar.
             app.state.warming = set()
+            warnings = UpgradeWarnings()
+            logging.getLogger('uvicorn.error').addFilter(warnings)
             try: yield
             finally:
+                logging.getLogger('uvicorn.error').removeFilter(warnings)
                 reaper.cancel();await asyncio.gather(reaper,return_exceptions=True)
                 for task in app.state.warming: task.cancel()
                 await asyncio.gather(*app.state.warming,return_exceptions=True)
@@ -280,6 +289,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
     @app.middleware("http")
     async def request_audit(request, call_next):
         request_id, started = secrets.token_hex(8), time.monotonic()
+        request.state.request_id=request_id
         try:
             # El televisor no puede confiar en el certificado propio del PC, así que la API
             # también responde por HTTP dentro de la red local. Sigue exigiendo la clave.
@@ -294,8 +304,13 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             response = JSONResponse({"code": "internal_error", "message": "No se pudo completar la operación. Revisa el servicio local."}, status_code=503)
         route = request.scope.get("route")
         operation = getattr(route, "name", "static_or_unknown")
+        # Distinguir el origen de solicitudes de actualización de protocolo sin IP ni cabeceras.
+        protocol={}
+        if request.headers.get('upgrade'):
+            agent=request.headers.get('user-agent','').lower()
+            protocol['reason']='upgrade_'+next((name for name in ('tizen','samsung','lavf','android','chrome') if name in agent),'other')
         audit("request", getattr(request.state, "actor", "anonymous"), request_id=request_id,
-              operation=operation, status=response.status_code, elapsed_ms=round((time.monotonic()-started)*1000))
+              operation=operation, status=response.status_code, elapsed_ms=round((time.monotonic()-started)*1000),**protocol)
         response.headers["X-Request-ID"] = request_id
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -305,8 +320,13 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @app.exception_handler(ProviderError)
     async def provider_error(request, error):
-        audit("operation_failed", getattr(request.state, "actor", "anonymous"), error_code=error.code)
-        return JSONResponse({"code": error.code, "message": error.message}, status_code=error.status)
+        cause=getattr(error, 'source_cause', error.code)
+        expected=error.code in ('cast_replaced','playback_stopped')
+        audit("playback_closed" if expected else "operation_failed",
+              getattr(request.state, "actor", "anonymous"), request_id=request.state.request_id, error_code=cause)
+        body={"code": error.code, "message": error.message}
+        if cause!=error.code:body['cause']=cause
+        return JSONResponse(body, status_code=error.status)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
@@ -410,6 +430,36 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
     @app.get('/api/catalog/{media_type}',name='catalog_page')
     async def catalog_page(media_type:Literal['movie','series'],skip:int=Query(0,ge=0,le=50000),genre:str|None=Query(None,max_length=40),search:str|None=Query(None,max_length=120),daily:bool=False,actor=Depends(authorized)):
         return await Catalog(store,app.state.http).page(media_type,skip,genre,search,daily=daily)
+
+    @app.post('/api/assistant/check', name='assistant_check')
+    async def assistant_check(actor=Depends(admin)):
+        key=settings.openai_api_key
+        result=await check_model(app.state.http, key.get_secret_value() if key else '', settings.openai_model)
+        audit('assistant_check',actor,status=result['code'])
+        return result
+
+    @app.put('/api/assistant/key', name='assistant_key')
+    async def assistant_key(data:AssistantKey, request:Request, actor=Depends(admin)):
+        # Solo el panel local autenticado puede renovar una clave. La anterior
+        # sigue activa hasta que el proveedor confirme la nueva y se guarde.
+        import os
+        from dotenv import set_key
+        if not request.client or request.client.host not in ('127.0.0.1','::1') or request.url.hostname not in ('127.0.0.1','localhost','::1'):
+            raise ProviderError('local_only','Abre el panel en el PC de la videoteca.',403)
+        value=data.api_key.get_secret_value()
+        if not value.isascii() or not value.isprintable() or ' ' in value:
+            raise ProviderError('invalid_input','Revisa la clave de Luna.',422)
+        path=ROOT/'.env'
+        if 'VIDEO_OPENAI_API_KEY' in os.environ or not path.is_file():
+            raise ProviderError('external_configuration','Esta instalación controla la clave fuera del archivo local.',409)
+        result=await check_model(app.state.http,value,settings.openai_model)
+        if not result['ok']:
+            raise ProviderError(result['code'],result['message'],422)
+        saved,_,_=await run_in_threadpool(set_key,str(path),'VIDEO_OPENAI_API_KEY',value)
+        if not saved:raise ProviderError('write_failed','No se pudo guardar la nueva clave.',503)
+        settings.openai_api_key=data.api_key
+        audit('assistant_key_updated',actor,status='ok')
+        return result
 
     @app.post('/api/assistant/search', name='assistant_search')
     async def assistant_search(data: AssistantRequest, actor=Depends(authorized)):
@@ -611,7 +661,13 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             audit('source_filtered',actor,error_code='suspected_ad',provider=provider,count=count)
         urls=[stream.get('url') for stream,analysis in preliminary
               if stream.get('url') and not analysis['suspected_ad']]
-        speeds=await resolve_speeds(app.state.http,urls,known)
+        from app.stream_ranking import url_key
+        unavailable=set()
+        speeds=await resolve_speeds(app.state.http,urls,known,unavailable)
+        for stream, _ in preliminary:
+            stream['_probe_rejected']=bool(stream.get('url') and url_key(stream['url']) in unavailable)
+        if unavailable:
+            audit('source_probe_rejected', actor, count=len(unavailable))
         await app.state.subtitles.prefer_editions(groups,video_id,detail)
         items=await run_in_threadpool(app.state.playback.save_catalog,content_id,video_id,groups,
                                      speeds,duration,languages,provider_speeds)
@@ -774,6 +830,10 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
             if isinstance(error,TimeoutError):
                 error=ProviderError('cast_prepare_timeout','No se pudo preparar ese punto a tiempo.',504)
             await note_failure(state,error,'cast')
+            # Una inspección fallida puede ocultar el rechazo original del proveedor.
+            # Mantener el código de la API para los clientes anteriores.
+            if isinstance(error,ProviderError) and error.code not in HARD_SOURCE_ERRORS:
+                error.source_cause=state.get('upstream_failure',{}).get('code') or error.code
             # Un cambio fallido no revoca una reproducción que ya estaba activa. La
             # TV recibe si debe recuperar imagen porque el material anterior cambió.
             if continuing and isinstance(error,ProviderError):
@@ -783,7 +843,7 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
                       operation_id=data.operation_id,error_code=error.code)
                 await run_in_threadpool(store.record_metric,provider,'error')
                 await learn_source_failure(state,error)
-                return JSONResponse({'code':error.code,'message':error.message,
+                return JSONResponse({'code':error.code,'message':error.message,'cause':getattr(error,'source_cause',error.code),
                                      'recovery_required':before!=after},status_code=error.status)
             await app.state.control.stop(actor,data.source_id)
             await run_in_threadpool(store.record_metric,provider,'error')

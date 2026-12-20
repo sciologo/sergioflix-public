@@ -178,6 +178,8 @@ var corte = codigo.lastIndexOf(cierre);
 if (corte < 0) throw new Error('no encuentro el cierre de app.js');
 codigo = codigo.slice(0, corte) +
   'window.__tv = { playVideo: playVideo, saltarA: saltarA, state: state,' +
+  ' cambiarVersion: cambiarVersion, siguienteFuente: siguienteFuente,' +
+  ' reiniciarDiario: function () { journalBusy = false; journalQueue = []; },' +
   ' activarBoton: activarBoton, botonesReproductor: botonesReproductor,' +
   ' abrirVersiones: function () { openMenu("versiones"); }, chooseMenu: chooseMenu, menuOptions: menuOptions,' +
   ' abrirAudio: function () { openMenu("audio"); }, abrirSubtitulos: function () { openMenu("subs"); },' +
@@ -2838,6 +2840,97 @@ comprobar('una respuesta de biblioteca tardía no modifica la ficha abierta',
 app.show('home'); visibilidadTV(false); avanzar(300);
 comprobar('la fila desaparece al terminar el último título y queda un foco válido',
   app.state.rows.length === 1 && app.state.row === 0 && app.state.column === 0);
+
+// Las ediciones se identifican por la huella. Cerrar una invalida su ID.
+function fuentePrueba(id, letra, proveedor) {
+  return { source_id: id, fingerprint: letra.repeat(32), provider: proveedor || 'uno' };
+}
+function iniciarPruebaFuentes(respuesta) {
+  prepararSalto(); tv.corriendo = true;
+  // El reloj aislado eliminó las respuestas pendientes del escenario anterior.
+  app.reiniciarDiario();
+  app.state.item = { type: 'movie', id: 'prueba', episodes: [] };
+  servidor.responder = respuesta;
+  app.playVideo('movie', 'prueba', 'Prueba'); avanzar(9000);
+}
+var consultasVersion = 0;
+iniciarPruebaFuentes(function (url, datos) {
+  if (url.indexOf('playback/sources') >= 0) {
+    consultasVersion++;
+    return { status: 200, body: { items: consultasVersion === 1 ?
+      [fuentePrueba('A','a'), fuentePrueba('B','b')] : consultasVersion === 2 ? [] :
+      [fuentePrueba('B2','b'), fuentePrueba('A2','a')] } };
+  }
+  return responderNormal(url, datos);
+});
+app.cambiarVersion(1); avanzar(9000);
+comprobar('cambiar a otra edición conserva el minuto', app.state.playing.source === 'B' && servidor.offset > 0);
+app.cambiarVersion(0); avanzar(1000);
+comprobar('si falta la edición solicitada, sigue la actual', app.state.playing.source === 'B' && consultasVersion === 2);
+app.cambiarVersion(0); avanzar(9000);
+comprobar('al volver a A se usa el nuevo ID aunque el proveedor cambie el orden',
+  app.state.playing.source === 'A2' && consultasVersion === 3);
+
+servidor.responder = function (url, datos) {
+  if (url.indexOf('playback/sources') >= 0) return { status: 200, delay: 1700, body: { items: [fuentePrueba('B3','b')] } };
+  return responderNormal(url, datos);
+};
+app.cambiarVersion(0); avanzar(9000);
+app.cambiarVersion(1); avanzar(100); app.cambiarVersion(0); avanzar(9000);
+comprobar('una renovación tardía no invalida la última elección', app.state.playing.source === 'B2');
+
+var manualesPrueba = [];
+iniciarPruebaFuentes(function (url, datos) {
+  if (url.indexOf('playback/sources') >= 0) return { status: 200, body: { items: [
+    fuentePrueba('A','a'), fuentePrueba('B','b'), fuentePrueba('C','c')] } };
+  if (url.indexOf('playback/start') >= 0) {
+    manualesPrueba.push(datos.source_id);
+    if (datos.source_id === 'B') return { status: 502, body: { code: 'upstream_rejected', message: 'Error' } };
+  }
+  return responderNormal(url, datos);
+});
+app.cambiarVersion(1); avanzar(9000);
+comprobar('si B falla se pide una decisión antes de reproducir C', manualesPrueba.join(',') === 'A,B' && app.state.dead);
+
+var intentosOrden = [];
+iniciarPruebaFuentes(function (url, datos) {
+  if (url.indexOf('playback/sources') >= 0) return { status: 200, body: { items: [
+    fuentePrueba('A','a'), fuentePrueba('dup','a'), fuentePrueba('B','b'),
+    fuentePrueba('C','c'), fuentePrueba('D','d','dos')] } };
+  if (url.indexOf('playback/start') >= 0) {
+    intentosOrden.push(datos.source_id);
+    if (datos.source_id !== 'C') return { status: 502, body: { code: 'upstream_rejected', message: 'Error' } };
+  }
+  return responderNormal(url, datos);
+});
+comprobar('se omiten duplicadas, se alterna proveedor y se conserva el último respaldo válido',
+  intentosOrden.join(',') === 'A,B,D,C' && app.state.playing.source === 'C', intentosOrden.join(','));
+prepararSalto(); servidor.responder = pcApagado;
+app.whenBroken(); avanzar(500); app.whenBroken(); avanzar(500);
+comprobar('sin PC no se gastan fuentes ni rescates y se ignoran avisos repetidos',
+  app.state.playing.esperaRed && !app.state.playing.rescates && !app.state.attempt &&
+  servidor.llamadas.filter(function (l) { return l.url.indexOf('playback/status') >= 0; }).length === 1);
+servidor.responder = responderNormal;
+video.paused = true; app.api('providers', 'GET', null, function () {}, function () {}); avanzar(2000);
+comprobar('al volver el PC se solicita el mismo minuto', !app.state.playing.esperaRed &&
+  peticionesSalto().length === 1 && servidor.offset === 1800000);
+
+iniciarPruebaFuentes(function (url, datos) {
+  if (url.indexOf('playback/status') >= 0) return { status: 200, body: {
+    active: true, source_id: 'A', source_error: 'upstream_missing' } };
+  return responderNormal(url, datos);
+});
+var intentoRoto = app.state.playing.trace.id;
+app.whenBroken(); avanzar(9000);
+var rescateRoto = servidor.llamadas.filter(function (l) {
+  return l.url === '/api/playback/event' && l.cuerpo.attempt_id === intentoRoto &&
+    ['recovery_started','source_switch'].indexOf(l.cuerpo.event) >= 0;
+});
+comprobar('una retirada confirmada va al respaldo sin volver a cargar el enlace roto',
+  app.state.playing.source === 'B' && peticionesSalto().length === 2);
+comprobar('el diario asocia el rescate con su resultado y el motivo original',
+  rescateRoto.length === 2 && rescateRoto[0].cuerpo.event_id.split('-')[0] === rescateRoto[1].cuerpo.event_id.split('-')[0] &&
+  rescateRoto[1].cuerpo.error_code === 'upstream_missing');
 
 console.log('\n' + (hechas - fallos) + ' de ' + hechas + ' comprobaciones en verde\n');
 process.exit(fallos ? 1 : 0);

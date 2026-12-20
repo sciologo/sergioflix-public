@@ -130,11 +130,44 @@ class PlaybackEvents:
         names=('provider','attempts','first_frames','stable_attempts','failed_attempts','automatic_switches',
                'cancelled_before_image','resolved_first_attempts','first_attempts_with_image','average_startup_ms','buffering_ms')
         with self.store.connect() as conn:
+            # Medir la espera completa por reproducción. Cambiar de proveedor
+            # no empieza otra película ni vuelve a poner el cronómetro a cero.
+            sessions=conn.execute('''WITH attempts AS (
+                SELECT a.actor,a.playback_id,a.created_at,
+                       row_number() OVER (PARTITION BY a.actor,a.playback_id ORDER BY a.created_at,a.attempt_id) AS n,
+                       min(e.created_at) FILTER (WHERE e.event='first_frame') AS image,
+                       bool_or(e.event='error') AS failed,bool_or(e.event='cancelled') AS cancelled,
+                       count(*) FILTER (WHERE e.event='recovery_started') AS rescues,
+                       count(*) FILTER (WHERE e.event='recovered') AS recovered
+                FROM playback_attempt a JOIN playback_event e USING(attempt_id)
+                WHERE a.client='tv' AND a.created_at>now()-make_interval(days => %s)
+                GROUP BY a.attempt_id), sessions AS (
+                SELECT actor,playback_id,min(created_at) AS started,min(image) AS image,
+                       min(n) FILTER (WHERE image IS NOT NULL) AS first_image,
+                       bool_or(failed) AS failed,bool_or(cancelled) AS cancelled,
+                       sum(rescues) AS rescues,sum(recovered) AS recovered,
+                       extract(epoch FROM min(image)-min(created_at)) AS seconds
+                FROM attempts GROUP BY actor,playback_id)
+                SELECT CASE WHEN grouping(actor)=1 THEN 'Total' ELSE 'TV '||right(actor,4) END,
+                       count(*),count(image),count(*) FILTER (WHERE first_image=1),
+                       count(*) FILTER (WHERE image IS NULL AND failed AND NOT cancelled),
+                       round((percentile_disc(.5) WITHIN GROUP(ORDER BY seconds))::numeric,1),
+                       round((percentile_disc(.9) WITHIN GROUP(ORDER BY seconds))::numeric,1),
+                       coalesce(sum(rescues),0),coalesce(sum(recovered),0)
+                FROM sessions GROUP BY GROUPING SETS ((),(actor)) ORDER BY grouping(actor) DESC,1''',(days,)).fetchall()
+            causes=conn.execute('''SELECT e.error_code,count(distinct e.attempt_id)
+                FROM playback_event e JOIN playback_attempt a USING(attempt_id)
+                WHERE a.client='tv' AND e.event='error' AND e.error_code IS NOT NULL
+                  AND a.created_at>now()-make_interval(days => %s)
+                GROUP BY e.error_code ORDER BY 2 DESC,1 LIMIT 6''',(days,)).fetchall()
             measurements=conn.execute('''SELECT a.client,e.render_context,sum(e.render_samples),
                 round(sum(e.render_total_lag_ms)::numeric / nullif(sum(e.render_samples),0)),max(e.render_lag_ms)
                 FROM playback_event e JOIN playback_attempt a USING(attempt_id)
                 WHERE e.event='subtitle_render' AND e.created_at>now()-make_interval(days => %s)
                 GROUP BY a.client,e.render_context ORDER BY a.client,e.render_context''',(days,)).fetchall()
         return {'days':days,'providers':[dict(zip(names,row)) for row in rows],
+                'sessions':[dict(zip(('device','total','image','first','failed','median_s','p90_s','rescues','recovered'),row))
+                            for row in sessions],
+                'causes':[{'code':code,'attempts':count} for code,count in causes],
                 'subtitle_render':[dict(zip(('client','context','samples','average_lag_ms','max_lag_ms'),row))
                                    for row in measurements]}

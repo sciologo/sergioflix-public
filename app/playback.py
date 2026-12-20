@@ -281,6 +281,7 @@ class Playback:
             # en el intento compartido por audio, preparación y reproducción.
             if self.control:
                 self.control.require(source_id)['upstream_failure']={'code':code,'status':status}
+                self.control.require(source_id)['failure_time']=time.monotonic()
         headers={}
         # No transportar cookies de administración ni cabeceras arbitrarias.
         hints=stream.get('behaviorHints') or {}

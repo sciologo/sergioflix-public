@@ -283,6 +283,11 @@ def describe(stream,provider='mediafusion',health=50,speeds=None,duration=0,orig
     # Lo medido sobre este mismo servidor en reproducciones anteriores.
     server_measured=(speeds or {}).get(url_key(url)) if transport=='http' and url else None
     provider_measured=(provider_speeds or {}).get(provider) if transport=='http' else None
+    if stream.get('_probe_rejected'):
+        # Ni el promedio del proveedor ni el del CDN prueban que este archivo abra.
+        server_measured=provider_measured=None
+        reputation=reputation or 'temporary'
+        reasons.append('El enlace no entregó video en la comprobación previa')
     measured=server_measured or provider_measured
     speed_scope='server' if server_measured else 'provider' if provider_measured else ''
     if measured:

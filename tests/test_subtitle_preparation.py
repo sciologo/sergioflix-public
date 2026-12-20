@@ -252,6 +252,7 @@ def test_total_deadline_does_not_restart_on_status_polls(tmp_path,monkeypatch):
         final=await asyncio.wait_for(task,.5)
         assert time.monotonic()-started<.5
         assert not final['subtitles_pending'] and final['subtitle_state']=='failed'
+        assert final['subtitle_reason']=='subtitle_search_timeout'
         for _ in range(4):
             assert (await subs.prepared('v1',.01))==final
             assert subs.start_prepare('v1') is task
@@ -440,4 +441,25 @@ def test_search_timeout_is_distinct_from_successful_search_without_results(tmp_p
         result=await subs.prepared('v1',1)
         assert result['subtitle_state']=='failed' and result['subtitle_reason']=='subtitle_search_timeout'
         assert 'tiempo' in result['subtitle_message'] and not subs.search_cache
+    asyncio.run(run())
+
+
+def test_slow_sync_reuses_the_tracks_and_retries_only_the_unfinished_work(tmp_path,monkeypatch):
+    subs,_=service(tmp_path)
+    monkeypatch.setattr('app.subtitles.PREPARATION_SECONDS',.6)
+    searches,attempts=[],[]
+    async def tracks(source):
+        searches.append(source)
+        return [{'key':'uno','source_id':'s1'},{'key':'dos','source_id':'s2'}]
+    async def sync(source,track):
+        attempts.append(track)
+        if track=='s1':return {'verified':False,'reason':'subtitle_duration_mismatch'}
+        if attempts.count('s2')==1:await asyncio.Event().wait()
+        return {'verified':True,'item':{'key':'dos','verified':True}}
+    subs.tracks,subs.sync=tracks,sync
+    async def run():
+        result=await subs.prepared('v1',1)
+        assert result['subtitle_state']=='ready'
+        assert searches==['v1'] and attempts==['s1','s2','s2']
+        await subs.close()
     asyncio.run(run())

@@ -7,7 +7,14 @@
 <section><h3>Conectar Android</h3><p>Instala SergioFlix en tu teléfono. Después genera un enlace y escanea el código con su cámara, o copia el enlace en la aplicación.</p><a href="/download/videoteca.apk">Descargar APK</a><br><button id="pair">Generar conexión para Android</button><div id="pairing" hidden><img id="pair-qr" alt="Código QR de conexión de un solo uso" width="260" height="260"><p class="small">Este código vence en 15 minutos y solo puede utilizarse una vez.</p><button id="copy-pair" class="secondary">Copiar enlace</button></div></section>
 <section><h3>Conectar televisor</h3><p>En el televisor abre su navegador, entra en la dirección que aparece aquí y escribe el código con el mando.</p><button id="pair-tv">Generar código para el televisor</button><div id="pairing-tv" hidden><p class="code" id="tv-code"></p><p>Dirección para el televisor: <b id="tv-address"></b></p><p class="small">El código vence en cinco minutos y solo puede utilizarse una vez. Cada televisor necesita el suyo.</p></div></section>
 <section><h3>Estado del PC</h3><p id="state">Consultando…</p><button id="check" class="secondary">Comprobar conexión</button></section>
-<section><div class="section-heading"><h3>Reproducción · últimos 7 días</h3><button id="check-playback" class="secondary">Actualizar</button></div><p class="small">El historial comienza con esta actualización. Preparar una fuente no cuenta como haber mostrado imagen.</p><div id="playback-analysis" class="analysis-table" aria-live="polite">Consultando…</div></section>
+<section><div class="section-heading"><h3>Luna</h3><button id="check-luna" class="secondary">Comprobar acceso</button></div>
+<p id="luna-status" role="status">Comprueba el acceso al modelo sin enviar búsquedas.</p>
+<details id="luna-renew" hidden><summary>Renovar clave de Luna</summary>
+<form id="luna-form"><label for="luna-key">Nueva clave de la API de OpenAI</label>
+<input id="luna-key" type="password" minlength="20" maxlength="512" autocomplete="off" required>
+<button>Comprobar y guardar</button></form>
+<p class="small">La clave se sustituye en el archivo de configuración de este PC solo si el modelo responde. No hace falta reiniciar.</p></details></section>
+<section><div class="section-heading"><h3>Reproducción · últimos 7 días</h3><button id="check-playback" class="secondary">Actualizar</button></div><p class="small">El tiempo hasta la imagen incluye los reintentos desde la primera fuente solicitada.</p><div id="playback-analysis" class="analysis-table" aria-live="polite">Consultando…</div></section>
 <div id="providers"></div>
 <p class="small">Cada enlace de instalación se guarda cifrado en este PC y nunca viaja dentro del APK. No lo publiques ni lo envíes a otras personas.</p>
 </div><p id="feedback" role="status" aria-live="polite"></p></main><footer>Backend local · PenguPlay, Flix-Streams y MediaFusion</footer></body></html>

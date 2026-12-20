@@ -99,7 +99,7 @@
   var screens = ['brand', 'pair', 'home', 'detail', 'player'];
   var state = {
     screen: 'brand', key: '', code: '', pad: 0,
-    rows: [], row: 0, column: 0, progress: {}, favorites: {},
+    rows: [], row: 0, column: 0, progress: {}, favorites: {}, versionRequest: 0,
     section: 'home', homeZone: 'rows', nav: 0,
     searchResults: [], searchIndex: 0, searchEditing: false, searchGeneration: 0, searchBusy: false,
     assistantOpen: false, assistantEditing: false, assistantBusy: false,
@@ -233,7 +233,7 @@
     request.open(method || 'GET', '/api/' + path, true);
     request.setRequestHeader('X-API-Key', state.key);
     if (body) request.setRequestHeader('Content-Type', 'application/json');
-    request.timeout = path === 'playback/progress' ? 8000 :
+    request.timeout = path === 'playback/progress' || path === 'playback/status' ? 8000 :
       path === 'playback/subtitles/sync' ? 12000 :
       path.indexOf('playback/subtitles/') === 0 ? 3000 : 130000;
     function finish(networkError) {
@@ -323,6 +323,13 @@
     var payload = { attempt_id: trace.id, event_id: String(++trace.sequence), event: event,
                     stage: 'player', position_ms: Math.round((state.playing && state.playing.ultimaPosicion) || 0),
                     buffer_ms: Math.min(86400000, Math.max(0, bufferedMs)) };
+    // Asociar cada resultado con su recuperación sin cambiar el contrato de la API.
+    if (event === 'recovery_started') trace.recoveryId = 'r' + trace.sequence;
+    if (trace.recoveryId && (event === 'recovery_started' || event === 'recovered' ||
+        event === 'cancelled' || event === 'source_switch' || event === 'error')) {
+      payload.event_id = trace.recoveryId + '-' + event;
+      if (event !== 'recovery_started') trace.recoveryId = null;
+    }
     for (var key in fields) if (fields.hasOwnProperty(key) && fields[key] !== null && fields[key] !== undefined) payload[key] = fields[key];
     journalQueue.push({ at: Date.now(), data: payload });
     if (journalQueue.length > 200) journalQueue.shift();
@@ -440,7 +447,7 @@
       if (generacion === state.generacion && state.pidiendo > 0) state.pidiendo--;
     };
     api(path, method, body, function (data) { cerrar(); done(data); },
-        function (mensaje, status, code) { cerrar(); if (fail) fail(mensaje, status, code); });
+        function (mensaje, status, code, data) { cerrar(); if (fail) fail(mensaje, status, code, data); });
   }
 
   function escape(text) {
@@ -2044,7 +2051,7 @@
     var gen = state.generacion;
     state.salto = null; trabajando('');
     state.zone = 'none'; state.dead = false;
-    state.playing = { title: title, offset: 0, total: 0, source: '', pendingSource: '', video: videoId, playbackId: traceId(),
+    state.playing = { title: title, type: type, offset: 0, total: 0, source: '', pendingSource: '', video: videoId, playbackId: traceId(),
                       limite: 0, rescates: 0, ultimaPosicion: 0,
                       arrancando: true, arranqueEn: Date.now(), reiniciar: !!desdeInicio,
                       requestedStart: requestedStartMs > 0 ? requestedStartMs : null,
@@ -2085,6 +2092,30 @@
     return state.attempt ? 'Probando otra alternativa…' : 'Abriendo la mejor alternativa…';
   }
 
+  function datosFuente(id) {
+    for (var i = 0; i < state.items.length; i++) if (state.items[i].source_id === id) return state.items[i];
+    return {};
+  }
+
+  // Después de dos fallos del mismo proveedor, adelantar una alternativa sana
+  // sin descartar las demás. El menú mantiene el orden original del catálogo.
+  function ordenarRespaldo(play, actual) {
+    var restantes = [], elegir = -1;
+    play.fallidas = play.fallidas || [];
+    if (actual.fingerprint) play.fallidas.push(actual.fingerprint);
+    play.fallosSeguidos = play.ultimoProveedor === actual.provider ? (play.fallosSeguidos || 0) + 1 : 1;
+    play.ultimoProveedor = actual.provider;
+    for (var i = state.attempt + 1; i < state.sources.length; i++) {
+      var opcion = datosFuente(state.sources[i]);
+      if (opcion.usada || (opcion.fingerprint && play.fallidas.indexOf(opcion.fingerprint) >= 0)) continue;
+      if (elegir < 0 && play.fallosSeguidos >= 2 && actual.provider && opcion.provider &&
+          opcion.provider !== actual.provider && !opcion.reputation && opcion.playable !== false) elegir = restantes.length;
+      restantes.push(state.sources[i]);
+    }
+    if (elegir > 0) restantes.unshift(restantes.splice(elegir, 1)[0]);
+    state.sources = state.sources.slice(0, state.attempt + 1).concat(restantes);
+  }
+
   function siguienteFuente(mensaje, status, code) {
     var play = state.playing;
     if (!play) return;
@@ -2095,11 +2126,15 @@
       note('La reproducción se detuvo por inactividad. Pulsa Volver y vuelve a empezarla.');
       return;
     }
-    var oldSource = play.pendingSource || play.source, next = state.sources[state.attempt + 1], fingerprint = null;
-    for (var k = 0; k < state.items.length; k++) if (state.items[k].source_id === next) fingerprint = state.items[k].fingerprint || null;
+    var oldSource = play.pendingSource || play.source;
+    if (!play.live && !play.channel) ordenarRespaldo(play, datosFuente(oldSource));
+    var fingerprint = datosFuente(state.sources[state.attempt + 1]).fingerprint || null;
     terminarAtasco();
-    registrarReproduccion('source_switch', { switch_reason: 'automatic', error_code: code || 'player_error',
-      next_fingerprint: fingerprint, elapsed_ms: play.trace ? Math.min(86400000, Date.now() - play.trace.started) : 0 });
+    var manualFallida = play.manualVersion && !(play.trace && play.trace.first);
+    if (!manualFallida) {
+      registrarReproduccion('source_switch', { switch_reason: 'automatic', error_code: code || 'player_error',
+        next_fingerprint: fingerprint, elapsed_ms: play.trace ? Math.min(86400000, Date.now() - play.trace.started) : 0 });
+    }
     if (play.trace) play.trace.closed = true;
     // Conservar primero el último minuto confirmado. Detener el recurso abandonado
     // evita que la TV siga pidiendo sus fragmentos mientras se prepara el respaldo.
@@ -2112,6 +2147,12 @@
     // Lo que quedara pedido de la edición anterior ya no vale: sin esto su respuesta
     // tardía pisa la preparación nueva y las dos se estorban.
     state.generacion++;
+    if (manualFallida) {
+      detenerCarga();
+      finalizar('La versión elegida no pudo abrirse. Puedes buscar otra compatible.',
+        [{ id: 'otra', label: 'Buscar otra versión', icon: ICON.restart, principal: true }, salidaReproduccion()]);
+      return;
+    }
     state.attempt++;
     if (state.attempt >= state.sources.length) { sinContenido(); return; }
     if (state.carga.activa) alternativaCarga(); else note(etiquetaFuente());
@@ -2144,6 +2185,7 @@
   function begin(sourceId, title, videoId, conFlujo) {
     var gen = state.generacion;
     if (!state.playing) return;
+    datosFuente(sourceId).usada = true;
     var trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
       buffering: 0, stableMs: 0, stableSent: false, closed: false };
     state.playing.trace = trace;
@@ -2186,7 +2228,8 @@
         }
         var abrir = function () {
           if (gen !== state.generacion || !state.playing) return;
-          state.playing = { title: title, offset: moved.offset_ms || 0, total: moved.duration_ms || 0,
+          state.playing = { title: title, type: pendiente.type, manualVersion: pendiente.manualVersion,
+                            fallidas: pendiente.fallidas, offset: moved.offset_ms || 0, total: moved.duration_ms || 0,
                             trace: trace, playbackId: pendiente.playbackId,
                             source: sourceId, pendingSource: sourceId,
                             fingerprint: started.source_fingerprint || '',
@@ -2218,14 +2261,14 @@
         };
         if (conFlujo) alCargarVideo(abrir); else abrir();
       }
-      function castFailed(mensaje, status, code) {
+      function castFailed(mensaje, status, code, data) {
         if (gen !== state.generacion) return;
         if (code === 'audio_track_not_found' && castBody.audio_stream_index !== undefined) {
           // Si desapareció solo la pista, la edición todavía puede reproducirse.
           delete castBody.audio_stream_index;
           pedir('playback/cast', 'POST', castBody, castReady, castFailed); return;
         }
-        if (gen === state.generacion) siguienteFuente(mensaje, status, code);
+        if (gen === state.generacion) siguienteFuente(mensaje, status, (data && data.cause) || code);
       }
       pedir('playback/cast', 'POST', castBody, castReady, castFailed);
     }, function (mensaje, status, code) {
@@ -2243,6 +2286,34 @@
       playKaraokeLocal(play.episode, true, null, indice);
       return;
     }
+    var revision = ++state.versionRequest, gen = state.generacion;
+    if (item.source_id === play.source) { trabajando(''); return; }
+    if (!item.usada) { abrirVersion(indice); return; }
+    // Un ID cerrado no vuelve a ser válido. Buscar la misma edición por huella
+    // antes de cerrar la que está dando imagen, aunque cambie de puesto.
+    var tipo = play.type || (state.item && state.item.type) || 'movie';
+    function vigente() {
+      return revision === state.versionRequest && gen === state.generacion &&
+        play === state.playing && !state.dead && !state.salto;
+    }
+    trabajando('Comprobando la versión elegida…');
+    api('playback/sources/' + tipo + '/' + play.video, 'GET', null, function (data) {
+      if (!vigente()) return;
+      var lista = data.items || [];
+      for (var i = 0; i < lista.length; i++) {
+        if (item.fingerprint && lista[i].fingerprint === item.fingerprint && lista[i].source_id !== item.source_id) {
+          state.items = lista; abrirVersion(i); return;
+        }
+      }
+      trabajando('Esa versión ya no está disponible. Se mantiene la actual.', true);
+    }, function () {
+      if (vigente()) trabajando('No se pudo renovar esa versión. Se mantiene la actual.', true);
+    });
+  }
+
+  function abrirVersion(indice) {
+    var item = state.items[indice], play = state.playing;
+    var inicio = play.ultimaPosicion || play.requestedStart || posicion();
     var titulo = play.title, videoId = play.video, watched = play.watchedMs || 0;
     var playbackId = play.playbackId;
     terminarAtasco();
@@ -2251,13 +2322,13 @@
     cerrarIntento(false);
     state.salto = null; trabajando('');
     state.dead = false;
-    state.attempt = indice;
-    state.sources = [];
-    for (var i = indice; i < state.items.length; i++) {
-      state.sources.push(state.items[i].source_id);
+    state.sources = [item.source_id];
+    for (var i = 0; i < state.items.length; i++) {
+      if (i !== indice && !state.items[i].usada) state.sources.push(state.items[i].source_id);
     }
     state.attempt = 0;
-    state.playing = { title: titulo, offset: 0, total: 0, source: '', pendingSource: '', video: videoId,
+    state.playing = { title: titulo, type: play.type, manualVersion: true, requestedStart: Math.round(inicio),
+                      offset: 0, total: 0, source: '', pendingSource: '', video: videoId,
                       limite: 0, rescates: 0, arrancando: true, arranqueEn: Date.now(),
                       watchedMs: watched, playbackId: playbackId };
     loadSubtitles([]);
@@ -3165,7 +3236,7 @@
     if (play && play.source && state.subs.serverPending && !state.subs.disabled) {
       var pollKey = play.source + ':' + state.audio.track;
       if (!state.subs.pollDeadline || state.subs.pollKey !== pollKey) {
-        state.subs.pollKey = pollKey; state.subs.pollDeadline = Date.now() + 12000;
+        state.subs.pollKey = pollKey; state.subs.pollDeadline = Date.now() + 17000;
       }
       if (Date.now() >= state.subs.pollDeadline) {
         state.subs.serverPending = false; state.subs.preparationState = 'failed';
@@ -3178,7 +3249,7 @@
         state.subs.autoTimer = window.setTimeout(function () {
           state.subs.autoTimer = null;
           if (pendingGen === state.generacion) pedirSubtitulos(false);
-        }, 500);
+        }, state.subs.pollDeadline - Date.now() > 13000 ? 500 : 1000);
       }
       return;
     }
@@ -3644,8 +3715,9 @@
     // Un fallo durante un salto casi siempre es la lista vieja que dejó de existir:
     // el rescate ya está en marcha y cambiar de fuente ahora lo estropearía.
     if (state.salto && state.salto.servidor) return;
-    if (play.consultandoError) return;
-    registrarReproduccion('recovery_started', { error_code: 'player_error' });
+    if (play.consultandoError || play.esperaRed) return;
+    var causa = el('video').error && el('video').error.code === 3 ? 'decode_error' : 'player_error';
+    registrarReproduccion('recovery_started', { error_code: causa });
     if (play.trace) { play.trace.stableMs = 0; play.trace.stableSent = false; play.trace.recovering = true; }
     play.consultandoError = true;
     var gen = state.generacion;
@@ -3661,6 +3733,11 @@
              '. Pulsa Volver y ábrela otra vez para continuar.');
         return;
       }
+      if (data.source_id && data.source_id !== play.source) return;
+      if (data.source_error === 'upstream_missing' || data.source_error === 'upstream_rejected') {
+        siguienteFuente('La fuente dejó de estar disponible.', 0, data.source_error);
+        return;
+      }
       // La sesión sigue viva: lo que se rompió es la lista. Pedirla otra vez desde
       // donde íbamos recupera la imagen sin perder ni la edición ni el minuto.
       if (state.playing.rescates < RESCATES_MAX) {
@@ -3670,9 +3747,16 @@
         registrarReproduccion('error', { error_code: 'player_error' });
         siguienteFuente('', 0, 'player_error');
       }
-    }, function () {
+    }, function (mensaje, status) {
       play.consultandoError = false;
-      if (gen === state.generacion && state.playing === play && !state.salto) siguienteFuente();
+      if (gen !== state.generacion || state.playing !== play || state.salto) return;
+      if (!status) {
+        // Si el PC no responde, gastar la lista de proveedores no recupera la red.
+        play.esperaRed = true; play.esperaDesde = Date.now();
+        trabajando('Esperando conexión con la videoteca…');
+        return;
+      }
+      siguienteFuente(mensaje, status, causa);
     });
   }
 
@@ -3744,6 +3828,7 @@
           play.trace.stableMs += avance * 1000;
           if (play.trace.first && !play.trace.stableSent && play.trace.stableMs >= 60000) {
             play.trace.stableSent = true;
+            play.rescates = 0;
             registrarReproduccion('stable', { duration_ms: Math.round(play.trace.stableMs) });
           }
         }
@@ -3756,6 +3841,14 @@
     }
     if (state.salto) {
       comprobarSalto();
+      return;
+    }
+    if (play.esperaRed) {
+      if (state.lastServerResponse > play.esperaDesde) {
+        play.esperaRed = false;
+        if (video.paused || ahora - state.avanceEn > ATASCO_AVISO) whenBroken();
+        else trabajando('');
+      }
       return;
     }
     if (video.paused) { state.avanceEn = ahora; return; }

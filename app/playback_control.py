@@ -109,6 +109,9 @@ class PlaybackControl:
             'provider':state.get('provider','mediafusion'),'source_id':self.actors.get(actor)}
         if state.get('attempt_id'):
             result.update(attempt_id=state['attempt_id'],playback_id=state.get('playback_id'))
+        # Solo la causa técnica de la fuente activa, nunca su enlace.
+        if state.get('upstream_failure') and time.monotonic()-state.get('failure_time',0)<30:
+            result['source_error']=state['upstream_failure'].get('code')
         handle=self.engine.handles.get(state['hash'])
         if handle and handle.is_valid():
             status=handle.status()

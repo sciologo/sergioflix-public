@@ -13,6 +13,26 @@ from app.supervisor import healthy, STARTUP_TIMEOUT
 TASK_NAME = "SergioFlix"
 
 
+def startup_message():
+    """Mostrar la etapa pendiente incluso cuando la API todavía no puede responder."""
+    import json
+    try:
+        with (ROOT/'logs'/'supervisor.jsonl').open('rb') as log:
+            log.seek(max(0, log.seek(0, 2)-4096))
+            record=json.loads(log.read().splitlines()[-1])
+        messages={
+            'docker_engine':'Docker Desktop no responde. Ábrelo y espera a que arranque el motor.',
+            'postgres_start':'Docker responde, pero el contenedor de PostgreSQL no arrancó.',
+            'postgres_ready':'PostgreSQL todavía no acepta conexiones.',
+            'migrate':'La preparación de la base de datos no terminó. Revisa logs/server.log.',
+        }
+        if record.get('event')=='setup_failed':
+            return messages[record['operation']]
+    except (OSError, ValueError, KeyError, IndexError):
+        pass
+    return 'La API de SergioFlix no respondió. Revisa logs/supervisor.jsonl y logs/server.log.'
+
+
 def main():
     flags=subprocess.CREATE_NO_WINDOW if sys.platform=='win32' else 0
     if not healthy():
@@ -31,7 +51,7 @@ def main():
         while time.monotonic()<deadline:
             if healthy():break
             time.sleep(.5)
-        if not healthy(): raise SystemExit('El servicio no pudo iniciar. Revisa Docker Desktop y logs/server.log.')
+        if not healthy(): raise SystemExit(startup_message())
     if '--no-browser' not in sys.argv:
         token=AdminSession(Store(Settings())).issue()
         webbrowser.open('http://127.0.0.1:8765/#access='+token)

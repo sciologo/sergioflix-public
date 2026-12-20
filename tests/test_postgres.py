@@ -408,6 +408,26 @@ def test_playback_journal_survives_expired_sources_and_deduplicates_server_and_c
     assert summary['average_startup_ms']==2300
 
 
+def test_tv_statistics_group_alternatives_and_exclude_explicit_cancellation(store):
+    from app.playback_events import PlaybackEvents
+    source={'content_id':'tt1234567','video_id':'tt1234567','provider':'penguplay','fingerprint':'a'*32}
+    journal=PlaybackEvents(store)
+    for attempt,actor,chain in [('a','tv-0001','one'),('b','tv-0001','one'),('c','tv-0002','one'),('d','tv-0002','two')]:
+        journal.begin(actor,source,attempt,chain,'tv')
+    journal.record('tv-0001','a','1','error',error_code='upstream_rejected')
+    journal.record('tv-0001','b','1','first_frame')
+    journal.record('tv-0002','c','1','cancelled')
+    journal.record('tv-0002','d','1','error',error_code='upstream_rejected')
+    with store.connect() as conn:
+        conn.execute("UPDATE playback_attempt SET created_at=created_at-interval '20 seconds' WHERE attempt_id='a'")
+    result=journal.summary()
+    total=result['sessions'][0]
+    assert len(result['sessions'])==3 and total['device']=='Total'
+    assert total['total']==3 and total['failed']==1 and total['image']==1 and total['first']==0
+    assert total['median_s']>=20 and total['p90_s']>=20
+    assert result['causes']==[{'code':'upstream_rejected','attempts':2}]
+
+
 def test_journal_failure_claim_is_atomic_and_stability_does_not_clear_audio_rejection(store):
     from concurrent.futures import ThreadPoolExecutor
     from app.playback_events import PlaybackEvents

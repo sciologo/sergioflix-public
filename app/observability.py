@@ -4,6 +4,7 @@ import json
 import logging
 import queue
 import threading
+import time
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 
@@ -13,6 +14,26 @@ QUEUE_CAPACITY = 10_000
 _logger = None
 _listener = None
 _setup_lock = threading.Lock()
+
+
+class UpgradeWarnings(logging.Filter):
+    """Conservar un aviso por minuto y contabilizar duplicados sin volcar cabeceras."""
+    def __init__(self):
+        super().__init__()
+        self.until = 0
+        self.skipped = 0
+
+    def filter(self, record):
+        if not str(record.msg).startswith(('Unsupported upgrade request.', 'No supported WebSocket library detected.')):
+            return True
+        now = time.monotonic()
+        if now < self.until:
+            self.skipped += 1
+            return False
+        if self.skipped:
+            audit('upgrade_warnings_suppressed', count=self.skipped)
+        self.until, self.skipped = now + 60, 0
+        return True
 
 
 class _AuditFileHandler(RotatingFileHandler):

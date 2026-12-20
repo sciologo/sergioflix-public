@@ -48,3 +48,40 @@ los fallos del reproductor. Evaluar una caché adicional solo si se siguen
 repitiendo conversiones costosas. Medir las sesiones breves y los finales
 prematuros antes de cambiar las reglas compartidas con Android (30 segundos
 de visión efectiva y 92 % para dar por terminado un título).
+
+## Selección de fuentes y recuperación
+
+- Un sondeo con rechazo HTTP, página de error o cuerpo vacío pierde la ventaja
+  de la velocidad histórica. Una medición inconclusa conserva la opción como
+  respaldo. El historial de un servidor conocido solo estima el caudal.
+- Tras dos fallos consecutivos del mismo proveedor se adelanta otra opción
+  compatible. Se saltan las huellas ya fallidas durante la cadena automática.
+  No se impone un máximo de intentos que deje fuera la única versión útil.
+- Volver a una edición cerrada solicita un identificador nuevo por huella. Si
+  ya no figura en el catálogo se mantiene la actual. Si falla al abrirse, la
+  TV ofrece buscar otra versión y conserva el punto para el reintento.
+- Los subtítulos disponen de 15 segundos en segundo plano. La segunda ronda
+  reutiliza las pistas cuando se interrumpió la descarga o la sincronización.
+  Se mantienen los controles de identidad, duración y ajuste de audio.
+- Si falla la comunicación con el PC se espera su regreso. Una fuente retirada
+  o rechazada recientemente da paso a un respaldo. El contador de rescates se
+  restablece después de un minuto estable. Los eventos de inicio y resultado
+  del rescate comparten un prefijo dentro del mismo intento.
+
+## Verificación después de instalar
+
+1. Cerrar y volver a abrir la aplicación en cada TV. Probar una película y un
+   episodio, cambiar A → B → A, retroceder y adelantar con subtítulos y comprobar
+   el minuto, la edición y el audio. Cerrar y revisar Continuar viendo en la otra TV.
+2. En el panel del PC, actualizar Reproducción. La tabla de siete días agrupa
+   por televisor y reproducción. La espera comienza en el primer intento y
+   termina cuando se recibe el primer fotograma. Las demoras al enviar eventos
+   pueden afectar esta medición. Los errores sin imagen excluyen cancelaciones.
+3. Comparar las primeras 50 reproducciones con las 50 previas al despliegue,
+   agrupando el diario por dispositivo y reproducción. Revisar por proveedor y
+   tipo de contenido si cambia la mezcla. Contrastar la imagen al primer intento,
+   mediana, percentil 90, fallos sin imagen, rescates, edición manual y subtítulos.
+   Una ventana de siete días puede incluir sesiones de ambas versiones.
+4. Para revertir, recuperar juntos los archivos de la versión previa del servidor,
+   panel y TV. Reiniciar en un intervalo sin reproducciones y reabrir la app.
+   Esta actualización no requiere cambios de esquema.

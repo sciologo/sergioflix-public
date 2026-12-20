@@ -282,6 +282,27 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
   un título al 92 %. La fila se consulta al volver al inicio y al reactivar la TV.
   Consulta el [plan de mejora y pruebas de reproducción](MEJORAS-TV.md).
 
+### Diagnóstico de reproducción y de Luna
+
+El panel autenticado usa `GET /api/playback/analysis?days=7`. Los campos
+`sessions` y `causes` resumen las reproducciones de TV y los intentos distintos
+por causa. Un intento puede registrar más de una causa. En una sesión activa,
+`GET /api/playback/status` puede incluir `source_error` durante 30 segundos.
+Los errores de preparación conservan el código habitual y pueden añadir
+`cause` con el motivo detectado en el origen.
+
+Con autenticación de administrador, `POST /api/assistant/check` comprueba la
+visibilidad del modelo sin enviar consultas. El permiso para realizar búsquedas
+se comprueba al usar Luna. En el propio PC, la opción **Renovar clave de Luna**
+envía `api_key` mediante `PUT /api/assistant/key`. La clave solo se escribe en
+el archivo local de configuración si el modelo responde correctamente. Una
+variable de entorno externa conserva la prioridad y bloquea la edición local.
+
+El supervisor comprueba el motor Docker, el contenedor, PostgreSQL y las
+migraciones antes de lanzar la API. Ante un fallo reintenta con pausas de 5 a
+120 segundos. Registra la etapa en `logs/supervisor.jsonl`. Al arrancar el
+servidor rota `logs/server.log` desde 16 MiB y conserva hasta tres copias.
+
 ## Configuración
 
 | Variable | Uso |

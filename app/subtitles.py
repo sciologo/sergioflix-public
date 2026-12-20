@@ -37,7 +37,7 @@ GENERIC_RELEASE_WORDS = {
 }
 SUBTITLECAT_HOST = "www.subtitlecat.com"
 # Un plazo por experiencia, incluidas alternativas: consultar el estado no lo renueva.
-PREPARATION_SECONDS = 10
+PREPARATION_SECONDS = 15
 SEARCH_SECONDS = 3
 SYNC_SECONDS = 4
 HARD_REJECTIONS = frozenset({'episode_mismatch', 'series_year_mismatch', 'series_country_mismatch',
@@ -363,11 +363,11 @@ class Subtitles:
         """Prepara antes de mostrar texto, sin crear una sesión ni modificar el progreso."""
         key = self._preparation_key(source_id)
         try:
-            async with asyncio.timeout(PREPARATION_SECONDS):
+            async with asyncio.timeout(PREPARATION_SECONDS) as budget:
                 control = getattr(self.playback, 'control', None)
                 if control:
-                    async with control.operation(source_id): return await self._prepare(source_id)
-                return await self._prepare(source_id)
+                    async with control.operation(source_id): return await self._prepare(source_id, budget)
+                return await self._prepare(source_id, budget)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -379,32 +379,44 @@ class Subtitles:
         finally:
             self.fresh_searches.pop(key, None)
 
-    async def _prepare(self, source_id):
+    async def _prepare(self, source_id, budget):
+        # Transferir el mismo vencimiento a las etapas para poder identificar
+        # cuál agotó el plazo incluso en la última ronda.
+        deadline = budget.when()
+        budget.reschedule(None)
         key = self._preparation_key(source_id)
         seen = set(self.fresh_searches.get(key, ()))
+        tracks = None
+        phase = 'search'
         reason = 'no_compatible_subtitles'
-        # El segundo intento consulta de nuevo los proveedores; nunca vuelve a
-        # calibrar las mismas candidatas solo porque cambiaron sus IDs temporales.
+        # Conservar la búsqueda si el plazo venció descargando o calibrando.
+        # Una comprobación terminada e inconclusa sí necesita otras candidatas.
         for attempt in range(2):
+            reuse = attempt and tracks and reason in ('subtitle_download_timeout', 'subtitle_sync_timeout',
+                                                       'audio_read_timeout', 'reference_changed')
             if attempt:
-                self._forget_search(source_id)
+                if not reuse: self._forget_search(source_id)
                 self._preparation_state(key, 'retrying', reason=reason,
-                    message='Buscando otras alternativas para esta versión…')
-                audit('subtitle_search_retry', reason=reason)
+                    message='Comprobando las pistas disponibles…' if reuse else 'Buscando otras alternativas para esta versión…')
+                audit('subtitle_check_retry' if reuse else 'subtitle_search_retry', reason=reason)
             try:
-                # La primera ronda necesita buscar, descargar y comprobar. Reservar
-                # solo el último 20 % para recuperar fallos evita cortarla a los 5 s.
-                async with asyncio.timeout(PREPARATION_SECONDS * (.8 if not attempt else .2)):
-                    tracks = await self.tracks(source_id)
+                # 10 s para la preparación inicial y al menos 5 s de reserva.
+                # El segundo intento puede aprovechar todo el tiempo sobrante.
+                async with asyncio.timeout_at(deadline if attempt else deadline - PREPARATION_SECONDS / 3):
+                    if not reuse:
+                        phase = 'search'
+                        tracks = await self.tracks(source_id)
                     self.candidates[source_id] = tracks
                     while len(self.candidates) > 32: self.candidates.pop(next(iter(self.candidates)))
                     ready = [track for track in tracks if track.get('sync_token') or
                              (not track.get('source_id') and not track.get('validation_required'))]
                     if ready:
                         return self._preparation_state(key, 'ready', ready, message='Subtítulos disponibles.')
+                    phase = 'download'
                     await self._prepare_alternatives(source_id, tracks)
                     self._preparation_state(key, 'searching' if not attempt else 'retrying',
                         message='Comprobando la sincronía de los subtítulos encontrados.')
+                    phase = 'sync'
                     result = await self.resolve(source_id, None, tracks=tracks, seen=seen)
                     if result.get('verified'):
                         return self._preparation_state(key, 'ready', [result['item']], message='Subtítulos disponibles.')
@@ -412,7 +424,7 @@ class Subtitles:
                     if next_reason != 'no_compatible_subtitles' or reason == 'no_compatible_subtitles':
                         reason = next_reason
             except (TimeoutError, ProviderError) as error:
-                reason = error.code if isinstance(error, ProviderError) else 'search_timeout'
+                reason = error.code if isinstance(error, ProviderError) else 'subtitle_' + phase + '_timeout'
         state = 'unavailable' if reason in HARD_REJECTIONS | {'no_compatible_subtitles','identity_unverified'} else 'failed'
         messages = {
             'subtitle_search_timeout': 'La consulta a los proveedores no terminó a tiempo. Puedes volver a buscar.',
@@ -1054,7 +1066,8 @@ class Subtitles:
                 continue
             # Una cancelación del plazo no es una comprobación terminada. El
             # reintento puede aprovechar la inspección que ya alcanzó a terminar.
-            seen.add(identity)
+            if result.get('reason') not in ('audio_read_timeout','subtitle_sync_timeout','reference_changed'):
+                seen.add(identity)
             if result.get('verified'):
                 return result
             if result.get('reason') == 'reference_changed':

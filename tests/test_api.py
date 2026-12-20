@@ -381,6 +381,41 @@ def test_pages_do_not_allow_external_frames_or_send_referrers():
         assert "media-src 'self'" in television.headers['content-security-policy']
 
 
+def test_model_diagnosis_and_renewal_are_authorized_local_and_do_not_echo_secrets(tmp_path,monkeypatch):
+    from app import main
+    monkeypatch.delenv('VIDEO_OPENAI_API_KEY',raising=False)
+    config=tmp_path/'.env'
+    config.write_text('OTHER=value\nVIDEO_OPENAI_API_KEY=old\n',encoding='utf-8')
+    valid='test-new-'+'z'*30
+    def respond(req):
+        assert req.method=='GET' and req.url.path=='/v1/models/test-model'
+        if req.headers.get('authorization')=='Bearer '+valid:
+            return httpx.Response(200,json={'id':'test-model'})
+        return httpx.Response(401,json={'error':{'message':'never echo this'}})
+    settings=Settings(api_key=KEY,encryption_key=Fernet.generate_key().decode(),database_url='postgresql://unused',
+                      openai_api_key='old',openai_model='test-model',_env_file=None)
+    app=create_app(settings,MemoryStore(),httpx.MockTransport(respond),no_dns)
+    monkeypatch.setattr(main,'ROOT',tmp_path)
+    headers={'X-API-Key':KEY}
+    with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as connection:
+        assert connection.post('/api/assistant/check').status_code==401
+        diag=connection.post('/api/assistant/check',headers=headers)
+        assert diag.json()['code']=='assistant_credentials' and 'never echo' not in diag.text
+        bad=connection.put('/api/assistant/key',headers=headers,json={'api_key':'bad'*12})
+        assert bad.status_code==422 and 'badbad' not in bad.text and 'KEY=old' in config.read_text()
+        good=connection.put('/api/assistant/key',headers=headers,json={'api_key':valid})
+        assert good.json()['ok'] and valid not in good.text
+        assert 'OTHER=value' in config.read_text() and valid in config.read_text()
+        assert connection.post('/api/assistant/check',headers=headers).json()['ok']
+    with TestClient(app,base_url='http://127.0.0.1',client=('192.168.1.8',50000)) as remote:
+        assert remote.put('/api/assistant/key',headers=headers,json={'api_key':valid}).status_code==403
+
+
+def test_assistant_distinguishes_permissions_and_expired_access():
+    from app.assistant import access_problem
+    assert len({access_problem(code)[0] for code in (401,403,404,429,500)})==5
+
+
 def test_assistant_fails_cleanly_when_its_private_key_is_not_configured():
     with client() as browser:
         response = browser.post(
@@ -750,8 +785,8 @@ def test_proxy_cause_is_journaled_once_and_not_replaced_by_ffprobe_failure():
             assert connection.get('/media/'+source_id).status_code==502
         async def failed_probe(*args):raise ProviderError('video_probe_failed','Inspección fallida.',504)
         connection.app.state.media_tools.cast_path=failed_probe
-        assert connection.post('/api/playback/cast',json={'source_id':source_id},
-                               headers={'X-API-Key':KEY}).status_code==504
+        result=connection.post('/api/playback/cast',json={'source_id':source_id},headers={'X-API-Key':KEY})
+        assert result.status_code==504 and result.json()['cause']=='upstream_missing'
         assert store.source_failures==[('f'*32,'upstream_missing')]
         errors=[entry for entry in connection.app.state.playback_events.events.values() if entry[0]=='error']
         assert len(errors)==1 and errors[0][2]['error_code']=='upstream_missing'

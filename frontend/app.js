@@ -86,6 +86,27 @@ async function refreshPlayback(){
     const data=await api('playback/analysis?days=7');
     box.replaceChildren();
     if(!data.providers.length){box.append(node('p','Todavía no hay intentos registrados.'));return;}
+    if(data.sessions?.length){
+      const summary=node('table'), labels=node('tr'), rows=node('tbody');
+      ['Televisor','Con imagen','Al primer intento','Error sin imagen¹','Mediana','90 % inició en','Rescates confirmados'].forEach(
+        label=>labels.append(node('th',label,{scope:'col'})));
+      const top=node('thead');top.append(labels);summary.append(top);
+      const seconds=n=>n==null?'—':Number(n).toLocaleString('es-CL')+' s';
+      for(const s of data.sessions){
+        const row=node('tr');
+        [s.device,`${s.image}/${s.total}`,`${s.first}/${s.total}`,s.failed,seconds(s.median_s),seconds(s.p90_s),
+          s.rescues?`${s.recovered}/${s.rescues}`:'—'].forEach(v=>row.append(node('td',v)));
+        rows.append(row);
+      }
+      summary.append(rows);
+      box.append(summary,node('p','¹ Excluye cancelaciones. Los tiempos corresponden a reproducciones que mostraron imagen.',{class:'small'}));
+      const causes={upstream_rejected:'Acceso rechazado',upstream_missing:'Enlace retirado',video_unavailable:'Video no disponible',
+        video_probe_failed:'Inspección fallida',network_timeout:'Tiempo de red agotado',probe_format_error:'Formato ilegible',
+        cast_buffer_timeout:'Preparación lenta',playback_stalled:'Imagen detenida',video_invalid:'Video inválido',startup_timeout:'Inicio lento'};
+      if(data.causes?.length)box.append(node('p','Intentos por causa · '+data.causes.map(
+        c=>(causes[c.code]||c.code)+' ('+c.attempts+')').join(' · ')));
+      box.append(node('h4','Detalle por proveedor'));
+    }
     const table=node('table'), head=node('thead'), headings=node('tr'), body=node('tbody');
     ['Proveedor','Intentos','Primera fuente con imagen','Fallos','Cambios automáticos','Inicio promedio','Tiempo detenido'].forEach(label=>headings.append(node('th',label,{scope:'col'})));
     head.append(headings);
@@ -108,6 +129,25 @@ el('login-form').addEventListener('submit', e=>{e.preventDefault();action(e.subm
 el('logout').addEventListener('click', ()=>action(el('logout'),async()=>{try{await event('logout');}finally{apiKey='';pairingLink='';el('pairing').hidden=true;el('pair-qr').removeAttribute('src');el('providers').replaceChildren();el('workspace').hidden=true;el('access').hidden=false;}}));
 el('check').addEventListener('click',()=>action(el('check'),async()=>{await refreshProviders();say('Estado de los proveedores actualizado.');}));
 el('check-playback').addEventListener('click',()=>action(el('check-playback'),refreshPlayback));
+el('check-luna').addEventListener('click',()=>action(el('check-luna'),async()=>{
+  el('luna-status').textContent='Comprobando acceso…';
+  try { el('luna-status').textContent=(await api('assistant/check','POST')).message; }
+  catch(error){ el('luna-status').textContent=error.message; }
+}));
+el('luna-renew').hidden=!['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+el('luna-form').addEventListener('submit',e=>{
+  e.preventDefault();
+  const value=el('luna-key').value.trim();
+  el('luna-key').value='';
+  action(e.submitter,async()=>{
+    try {
+      const result=await api('assistant/key','PUT',{api_key:value});
+      el('luna-status').textContent='Clave renovada. '+result.message;
+      el('luna-renew').open=false;
+    } catch(error){el('luna-status').textContent=error.message;}
+  });
+});
+el('logout').addEventListener('click',()=>{el('luna-form').reset();el('luna-renew').open=false;});
 el('pair').addEventListener('click',()=>action(el('pair'),async()=>{const data=await api('devices/pairing','POST');pairingLink=data.link;el('pair-qr').src=data.qr;el('pairing').hidden=false;}));
 el('pair-tv').addEventListener('click',()=>action(el('pair-tv'),async()=>{const data=await api('devices/pairing/tv','POST');el('tv-code').textContent=data.code.replace(/(\d{4})(\d{4})/,'$1 $2');el('tv-address').textContent=data.address;el('pairing-tv').hidden=false;}));
 el('copy-pair').addEventListener('click',()=>action(el('copy-pair'),async()=>{await navigator.clipboard.writeText(pairingLink);say('Enlace copiado. Pégalo en SergioFlix en tu Android.');}));

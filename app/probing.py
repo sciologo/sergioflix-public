@@ -18,8 +18,9 @@ PROBE_HOPS = 3
 PROBE_SECONDS = 1.5
 
 
-async def final_host(client, url):
-    """Sigue las redirecciones sin descargar el video y devuelve el servidor final."""
+async def final_host(client, url, rejected=None):
+    """Separar un rechazo explícito de una medición inconclusa, sin leer el video."""
+    original = url
     for _ in range(PROBE_HOPS):
         parts = urlsplit(url)
         if parts.scheme not in ('http', 'https') or not parts.hostname:
@@ -29,16 +30,23 @@ async def final_host(client, url):
         try:
             location = response.headers.get('location', '')
             status = response.status_code
+            mime = response.headers.get('content-type', '').partition(';')[0].strip().lower()
         finally:
             await response.aclose()
         if status in (301, 302, 303, 307, 308) and location:
             url = urljoin(url, location)
             continue
+        if status not in (200, 206) or mime in ('text/html', 'application/json', 'application/xhtml+xml') or response.headers.get('content-length') == '0':
+            # No todos los servidores permiten rangos. El enlace sigue disponible
+            # como respaldo y la observación no se guarda como penalización duradera.
+            if rejected is not None and status not in (405, 416, 429):
+                rejected.add(url_key(original))
+            return None
         return urlsplit(url).hostname
     return None
 
 
-async def resolve_speeds(client, urls, host_speeds):
+async def resolve_speeds(client, urls, host_speeds, rejected=None):
     """Velocidad esperable de cada enlace, según el CDN al que lleva.
 
     Solo se consultan unos pocos candidatos y con un límite corto: esto corre
@@ -52,12 +60,12 @@ async def resolve_speeds(client, urls, host_speeds):
     # entrar en el sondeo de red después del orden preliminar.
     result={url_key(url):host_speeds[urlsplit(url).hostname]
             for url in urls if urlsplit(url).hostname in host_speeds}
-    unresolved=[url for url in urls if url_key(url) not in result]
+    unresolved=list(dict.fromkeys(url for url in urls if url_key(url) not in result))
 
     async def resolve(url):
         try:
             async with asyncio.timeout(PROBE_SECONDS):
-                return url, await final_host(client, url)
+                return url, await final_host(client, url, rejected)
         except Exception:
             return url, None
 

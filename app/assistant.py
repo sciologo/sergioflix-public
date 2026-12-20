@@ -3,6 +3,7 @@ import asyncio
 import json
 import re
 import unicodedata
+from urllib.parse import quote
 
 import httpx
 
@@ -12,6 +13,31 @@ from app.providers.stremio import ProviderError
 MAX_CHOICES = 20
 MAX_REASON_LENGTH = 220
 LOOKUP_TIMEOUT = 60
+
+
+def access_problem(status):
+    """Categorías cerradas, sin devolver al cliente el cuerpo del proveedor."""
+    return {
+        401: ('assistant_credentials', 'La clave de Luna no es válida o ha caducado. Renuévala en el PC.'),
+        403: ('assistant_permissions', 'Luna no tiene permiso para esta operación. Revisa el acceso en el PC.'),
+        404: ('assistant_model', 'El modelo de Luna no está disponible para este proyecto.'),
+        429: ('assistant_busy', 'Luna ha alcanzado un límite de uso. Revisa el cupo o espera un momento.'),
+    }.get(status, ('assistant_unavailable', 'Luna no respondió. Inténtalo nuevamente.'))
+
+
+async def check_model(client, api_key, model):
+    """Comprobar acceso al modelo sin enviar contenido ni generar una respuesta."""
+    if not model.strip() or not api_key:
+        return {'ok': False, 'code': 'assistant_not_configured', 'message': 'Falta la clave o el modelo de Luna.'}
+    try:
+        response = await client.get('https://api.openai.com/v1/models/' + quote(model, safe=''),
+            headers={'Authorization': 'Bearer ' + api_key}, timeout=8)
+        if response.status_code == 200 and response.json().get('id') == model:
+            return {'ok': True, 'code': 'model_visible', 'message': 'Acceso al modelo confirmado. La búsqueda se comprueba al usar Luna.'}
+        code, message = access_problem(response.status_code)
+    except (httpx.HTTPError, ValueError, AttributeError):
+        code, message = access_problem(0)
+    return {'ok': False, 'code': code, 'message': message}
 
 
 SEARCH_SCHEMA = {
@@ -123,12 +149,9 @@ class Assistant:
             raise ProviderError(
                 "assistant_unavailable", "El asistente no respondió. Inténtalo nuevamente.", 503
             ) from None
-        if response.status_code == 429:
-            raise ProviderError("assistant_busy", "El asistente está ocupado. Inténtalo en un momento.", 503)
-        if response.status_code in (401, 403):
-            raise ProviderError("assistant_configuration", "El asistente no está disponible en este momento.", 503)
         if not 200 <= response.status_code < 300:
-            raise ProviderError("assistant_unavailable", "El asistente no respondió. Inténtalo nuevamente.", 503)
+            code, message = access_problem(response.status_code)
+            raise ProviderError(code, message + ' Puedes seguir usando Buscar.', 503)
         try:
             data = response.json()
             text = next(
