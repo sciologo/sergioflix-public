@@ -360,22 +360,21 @@ img { border: 0; }
   color: #fff; font-size: 2.15vw; font-weight: 700; letter-spacing: .12vw;
   background: radial-gradient(#124267,#05101f 72%); box-shadow: 0 0 0 2px #78e5ff,0 0 48px #1375bc; }
 .dictating #assistant-title, .dictating .assistant-search, .dictating .assistant-status { display: none; }
-.dictating .assistant-mark { width: 670px; height: 315px; margin: 15px auto 0; }
-#voice-title { font-size: 56px; margin: 13px auto 20px; }
-#voice-copy { margin: 0 auto 36px; font-size: 36px; line-height: 1.32; color: #c7eaff; word-wrap: break-word; }
-#voice-copy.long { font-size: 26px; line-height: 1.23; margin-bottom: 22px; }
-#voice-actions button { font: inherit; font-size: 32px; padding: 16px 45px; border-radius: 50px; margin: 0 14px;
-  background: #12253e; border: 3px solid #577391; color: white; cursor: pointer; }
-#voice-actions .focus, #voice-actions button:hover { color: #06152b; background: #9eeeff; border-color: white; }
+#voice-actions { margin-top: 10px; }
+#voice-actions button { font: inherit; font-size: 25px; padding: 10px 32px; border-radius: 32px; margin: 0 8px;
+  background: #12253e; border: 2px solid #577391; color: white; cursor: pointer; }
+#voice-actions button:first-child { color: #06152b; background: #9eeeff; border-color: #9eeeff; }
+#voice-actions .focus, #voice-actions button:hover { box-shadow: 0 0 0 3px #071627, 0 0 0 6px #85ddff; }
 /* El teclado del MU6100 se superpone a la zona inferior de la pantalla. */
-.native-voice .assistant-mark { width: 320px; height: 150px; margin: 0 auto; }
+.native-voice .assistant-mark { width: 288px; height: 135px; margin: 0 auto; }
 .native-voice .assistant-eyebrow { font-size: 19px; line-height: 24px; }
 .native-voice #voice-title { font-size: 46px; line-height: 54px; margin: 6px auto; }
-.native-voice #voice-copy { font-size: 28px; line-height: 36px; margin-bottom: 14px; }
+.native-voice #voice-copy { font-size: 28px; line-height: 36px; margin: 0 auto 12px; color: #c7eaff;
+  max-width: 1280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #voice-field { box-sizing: border-box; width: 1280px; height: 140px; padding: 12px 28px; resize: none;
   background: #0b192b; border: 3px solid #85ddff; border-radius: 28px; outline: none;
   font: inherit; font-size: 32px; line-height: 36px; color: white; }
-.voice-help { color: #b6cee1; font-size: 24px; line-height: 28px; margin: 12px auto 0; }
+
 #ia-halo { position: absolute; top: -16.67%; left: -16.67%; width: 133.34%; height: 133.34%; }
 .assistant-overlay { position: fixed; z-index: 50; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden;
   background: radial-gradient(ellipse at 50% 20%,#0b2847 0%,#071427 32%,#030812 65%,#02050d); }

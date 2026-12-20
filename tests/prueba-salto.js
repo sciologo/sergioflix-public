@@ -1325,10 +1325,22 @@ servidor.responder = function (url, datos) {
   comprobar('clic en IA abre el teclado incluso sin reconocimiento web',
     doc.activeElement === entrada && !entrada.hidden && !entrada.value && !esferaTV.hidden &&
     doc.getElementById('voice-title').textContent === 'Cuéntame qué te gustaría ver');
-  entrada.value = 'Up'; tecla(65376);
-  comprobar('una consulta breve se revisa antes de buscar', copia.textContent === 'Up' &&
-    doc.activeElement.textContent === 'Buscar' && consultasIA() === consultasAntes);
-  tecla(10009);
+  function limpiarEnvio() {
+    tecla(10009); avanzar(100);
+    servidor.llamadas.splice(antes);
+    campo.value = borrador;
+  }
+  function ultimoEnvio() {
+    var solicitudes = servidor.llamadas.slice(antes).filter(function (l) {
+      return l.url.indexOf('assistant/search') >= 0;
+    });
+    return solicitudes.length === 1 ? solicitudes[0].cuerpo.prompt : null;
+  }
+  var estado = doc.getElementById('assistant-status');
+  entrada.value = 'Up'; tecla(65376); tecla(65376);
+  comprobar('Hecho busca una sola vez sin pantalla de confirmación',
+    ultimoEnvio() === 'Up' && app.state.assistantBusy && doc.getElementById('voice-panel').hidden);
+  limpiarEnvio();
   tecla(10225);
   comprobar('la tecla de voz abre el mismo campo sin selecciones previas', doc.activeElement === entrada);
   tecla(10009);
@@ -1336,50 +1348,60 @@ servidor.responder = function (url, datos) {
   abrirIA();
   comprobar('izquierda y centro abren directamente el dictado sin elegir longitud',
     doc.activeElement === entrada && !entrada.hidden && !entrada.value && app.state.assistantZone === 'voz');
+  entrada.value = '  '; tecla(65376); entrada.value = 'x'; tecla(13);
+  comprobar('una entrada inválida conserva la edición sin enviar', doc.activeElement === entrada &&
+    entrada.value === 'x' && consultasIA() === consultasAntes);
   entrada.value = ejemplo;
   tecla(8); tecla(37); tecla(39); avanzar(26000);
-  comprobar('el dictado largo permite editar y no tiene el plazo de Web Speech', doc.activeElement === entrada &&
+  comprobar('el dictado largo permite editar sin límite de tiempo', doc.activeElement === entrada &&
     window.VozTV.escribiendo() && consultasIA() === consultasAntes);
+  tecla(65385);
+  comprobar('Cancelar cierra el teclado sin enviar ni borrar el texto', entrada.value === ejemplo &&
+    doc.activeElement.textContent === 'Buscar' && consultasIA() === consultasAntes);
+  tecla(38);
+  comprobar('Arriba recupera el campo editable', doc.activeElement === entrada && entrada.value === ejemplo);
+  tecla(65385); tecla(39); tecla(13);
+  comprobar('Continuar abre un campo nuevo y mantiene visible la primera parte',
+    doc.activeElement === entrada && !entrada.value && copia.textContent === ejemplo);
+  entrada.value = 'Sin terror.'; tecla(65385); tecla(39); tecla(39); tecla(13);
+  comprobar('Repetir última parte mantiene el resto sin enviarlo',
+    !entrada.value && consultasIA() === consultasAntes);
   tecla(65376);
-  comprobar('Hecho muestra la frase completa sin buscar', entrada.hidden && !entrada.value &&
-    copia.textContent === ejemplo && doc.activeElement.textContent === 'Buscar' && consultasIA() === consultasAntes);
-  tecla(39); tecla(13);
-  comprobar('Continuar usa el mismo teclado con un campo nuevo', doc.activeElement === entrada && !entrada.value);
-  entrada.value = 'Sin terror.'; tecla(65385);
-  comprobar('cerrar el teclado permite revisar ambas partes sin enviar', copia.textContent === ejemplo + ' Sin terror.' &&
-    consultasIA() === consultasAntes);
-  tecla(39); tecla(39); tecla(13);
+  comprobar('una repetición vacía recupera la última parte sin enviarla',
+    entrada.value === 'Sin terror.' && consultasIA() === consultasAntes);
   entrada.value = 'Sin violencia.'; tecla(13);
-  comprobar('Repetir última parte reemplaza solo el final', copia.textContent === ejemplo + ' Sin violencia.' &&
-    doc.activeElement.textContent === 'Buscar');
-  tecla(39); tecla(13);
+  comprobar('OK envía las dos partes con el último cambio una sola vez', ultimoEnvio() === ejemplo + ' Sin violencia.');
+  limpiarEnvio();
+  abrirIA(); entrada.value = ejemplo; tecla(65385); tecla(39); tecla(13);
   entrada.value = 'x'.repeat(800); tecla(65376);
-  comprobar('un exceso no borra ni trunca la consulta anterior', copia.textContent === ejemplo + ' Sin violencia.');
-  tecla(39); tecla(13); entrada.value = 'borrador'; tecla(10009);
+  comprobar('un exceso no trunca ni envía el borrador', entrada.value.length === 800 &&
+    consultasIA() === consultasAntes && doc.activeElement === entrada);
+  tecla(10009);
   comprobar('Volver descarta el dictado sin tocar la consulta original', !app.state.assistantOpen &&
     entrada.hidden && !entrada.value && !copia.textContent && campo.value === borrador &&
     consultasIA() === consultasAntes);
-  abrirIA();
-  entrada.value = ejemplo; tecla(65376); tecla(13);
-  var solicitudes = servidor.llamadas.slice(antes).filter(function (l) { return l.url.indexOf('assistant/search') >= 0; });
-  comprobar('Buscar envía íntegro el dictado largo una sola vez', solicitudes.length === 1 &&
-    solicitudes[0].cuerpo.prompt === ejemplo);
-  tecla(10009); avanzar(100);
-  servidor.llamadas.splice(antes);
-  campo.value = borrador;
-  abrirIA();
-  entrada.value = 'x'.repeat(800); tecla(65376);
-  comprobar('se revisan hasta 800 caracteres sin truncar', copia.textContent.length === 800);
-  tecla(10009);
-  abrirIA(); entrada.value = 'Sin terror'; tecla(65376); tecla(39); tecla(13);
-  entrada.value = 'Para toda la familia'; tecla(65376);
-  tecla(39); tecla(39); tecla(13); tecla(65376);
-  comprobar('una repetición vacía conserva la consulta completa',
-    copia.textContent === 'Sin terror Para toda la familia');
-  tecla(39); tecla(39); tecla(39); tecla(13);
-  comprobar('Editar devuelve el texto completo al campo habitual', doc.activeElement === campo &&
-    campo.value === 'Sin terror Para toda la familia');
+  abrirIA(); entrada.value = 'x'.repeat(800);
+  doc.getElementById('voice-actions').children[0].onclick();
+  comprobar('Buscar envía íntegros los 800 caracteres en un clic', ultimoEnvio() === 'x'.repeat(800));
+  limpiarEnvio();
+  abrirIA(); entrada.value = 'Una película'; tecla(65385); tecla(39); tecla(13);
+  entrada.value = 'sin violencia'; tecla(65385); tecla(39); tecla(39); tecla(39); tecla(13);
+  comprobar('Editar todo conserva las partes juntas sin enviarlas', doc.activeElement === campo &&
+    campo.value === 'Una película sin violencia' && consultasIA() === consultasAntes);
   tecla(10009); campo.value = borrador;
+  var casos = [
+    ['Películas dirigidas por Nolan', 'quién'],
+    ['Muéstrame la escena del tren', 'escena'],
+    ['¿En qué capítulo aparece el tren?', 'serie'],
+    ['Algo parecido a Duna', 'referencia'],
+    ['Recomiéndame comedias', 'preferencias']
+  ];
+  for (var i = 0; i < casos.length; i++) {
+    abrirIA(); entrada.value = casos[i][0]; tecla(65376);
+    comprobar('el primer mensaje refleja la consulta sobre ' + casos[i][1],
+      estado.textContent.indexOf(casos[i][1]) >= 0 && ultimoEnvio() === casos[i][0]);
+    limpiarEnvio();
+  }
   window.location.search = '';
 }());
 app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37);
@@ -1486,7 +1508,7 @@ for (var gptIndex = 0; gptIndex < 20; gptIndex++) {
   eleccionesGPT.push(eleccionGPT);
 }
 servidor.responder = function (url) {
-  if (url.indexOf('assistant/search') >= 0) return { status: 200, delay: 6200, body: {
+  if (url.indexOf('assistant/search') >= 0) return { status: 200, delay: 16200, body: {
     message: 'Te propongo estas películas.', items: eleccionesGPT, start_seconds: null, approximate: false
   } };
   if (url.indexOf('content/movie/tt-eleccion-19') >= 0)
@@ -1519,13 +1541,20 @@ comprobar('la esfera acompaña la petición del asistente', app.state.assistantB
 var avisoInicialIA = estadoIA.textContent, mascarasIniciales = mascarasIA;
 comprobar('la consulta ya enviada activa el mensaje de partículas en lugar del editor',
   !letrasTV.hidden && panelIA.className.indexOf('searching') >= 0 && !app.state.assistantEditing);
-avanzar(3000);
+avanzar(1200);
 comprobar('la frase permanece legible sin recrear su máscara en cada cuadro',
   mascarasIA === mascarasIniciales && estadoIA.textContent === avisoInicialIA);
-avanzar(2800);
-comprobar('cambia la frase sin repetir la consulta y se ignora la respuesta cancelada',
-  mascarasIA === mascarasIniciales + 1 && estadoIA.textContent !== avisoInicialIA &&
+avanzar(800);
+comprobar('a los dos segundos aparece un mensaje diferente', mascarasIA === mascarasIniciales + 1 &&
+  estadoIA.textContent !== avisoInicialIA && estadoIA.textContent.indexOf('títulos') >= 0);
+avanzar(3800);
+comprobar('la tercera frase describe el catálogo sin repetir la consulta',
+  mascarasIA === mascarasIniciales + 2 && estadoIA.textContent.indexOf('catálogo') >= 0 &&
   consultasIA() === enviosAntesDeHecho + 1 && app.state.assistantBusy);
+var avisoFinalIA = estadoIA.textContent;
+avanzar(10000);
+comprobar('una espera larga no reinicia los mensajes ni acepta la respuesta cancelada',
+  estadoIA.textContent === avisoFinalIA && mascarasIA === mascarasIniciales + 2 && app.state.assistantBusy);
 avanzar(500);
 comprobar('las propuestas conservan la esfera y retiran las partículas de la frase',
   !esferaTV.hidden && letrasTV.hidden && panelIA.className.indexOf('searching') < 0);

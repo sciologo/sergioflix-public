@@ -93,7 +93,9 @@
   // acomodan en los trazos. Durante la lectura no se repinta este lienzo.
   function rotulo(lienzo, estado, frases) {
     var c = lienzo.getContext('2d'), inicio = Date.now(), indice = -1, puntos, fijo;
-    var periodo = 4400, centro = lienzo.width / 2;
+    // El primer mensaje debe poder leerse incluso en búsquedas de dos segundos.
+    // La última frase queda estable. Ninguna transición retrasa la respuesta.
+    var cambios = [0, 1600, 4200], centro = lienzo.width / 2;
     c.font = '500 52px "Segoe UI", "Samsung One", Roboto, Arial, sans-serif';
     c.textAlign = 'center'; c.textBaseline = 'middle';
 
@@ -121,8 +123,11 @@
     }
 
     return function (ahora, giro) {
-      var ms = ahora - inicio, siguiente = Math.floor(ms / periodo) % frases.length;
-      var fase = ms % periodo, salir = fase > periodo - 450;
+      var ms = Math.max(0, ahora - inicio), siguiente = 0;
+      while (siguiente + 1 < frases.length && ms >= cambios[siguiente + 1]) siguiente++;
+      var fase = ms - cambios[siguiente];
+      var resto = siguiente + 1 < frases.length ? cambios[siguiente + 1] - ms : Infinity;
+      var salir = resto < 200;
       if (siguiente !== indice) {
         indice = siguiente;
         if (estado.textContent !== frases[indice]) estado.textContent = frases[indice];
@@ -131,7 +136,7 @@
       }
       if (fijo && !salir) return;
       c.clearRect(0, 0, lienzo.width, lienzo.height);
-      var avance = Math.min(1, salir ? (periodo - fase) / 450 : fase / 850);
+      var avance = Math.min(1, salir ? resto / 200 : fase / 400);
       if (avance >= 1) { texto(frases[indice], 1); fijo = true; return; }
       // Primero se lee la silueta de puntos y después se completa el trazo.
       var recorrido = Math.min(1, avance / .69);

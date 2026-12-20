@@ -1621,7 +1621,7 @@
     var ancho = (vista && vista.width) || window.innerWidth || 1920;
     var alto = (vista && vista.height) || window.innerHeight || 1080;
     var enBoton = state.assistantZone === 'submit' && !state.assistantBusy;
-    var compacto = (state.assistantZone === 'voz' && window.VozTV.escribiendo()) ||
+    var compacto = state.assistantZone === 'voz' ||
       state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
     var resultados = state.assistantResults.length && !state.assistantEditing;
     var escala = Math.min(ancho / 1920, alto / (compacto ? 506 : 1080));
@@ -1774,6 +1774,25 @@
     if (document.activeElement !== boton) boton.focus();
   }
 
+  // Elegir el texto de espera según la petición. Solo la API decide qué buscar.
+  function mensajesBusqueda(consulta) {
+    var texto = consulta.toLowerCase();
+    if (/\b(escenas?|secuencias?|en qu[eé] (minuto|momento)|desde el minuto)\b/.test(texto))
+      return ['Analizo las pistas de la escena…', 'Busco a qué título pertenece…',
+        'Intento ubicar ese momento…'];
+    if (/\b(cap[ií]tulo|episodio|temporada)s?\b/.test(texto))
+      return ['Identifico la serie…', 'Consulto sus temporadas…', 'Busco el episodio en la ficha…'];
+    if (/\b(parecid[ao]s?|similar(es)?|del estilo|como la de|como el de)\b/.test(texto))
+      return ['Analizo tu referencia…', 'Comparo temas y estilos…', 'Busco títulos afines en el catálogo…'];
+    if (/\b(filmograf[ií]a|protagonizad[ao]s? por|dirigid[ao]s? por)\b/.test(texto))
+      return ['Identifico a quién te refieres…', 'Repaso su filmografía…', 'Consulto las fichas del catálogo…'];
+    if (/\b(recomi[eé]nda\w*|sugi[eé]re\w*|pel[ií]culas|series|opciones|una (pel[ií]cula|serie))\b/.test(texto))
+      return ['Identifico tus preferencias…', 'Selecciono títulos que encajan…',
+        'Contrasto la selección con el catálogo…'];
+    return ['Interpreto tu consulta…', 'Busco coincidencias en el catálogo…',
+      'Comparo títulos y fechas de estreno…'];
+  }
+
   function enviarAsistente() {
     if (!state.assistantOpen || state.assistantBusy) return;
     var input = el('assistant-input');
@@ -1790,8 +1809,7 @@
     // El servidor responde una sola vez. Los mensajes acompañan la espera sin
     // adelantar resultados ni modificar el tiempo de la consulta.
     var estado = el('assistant-status');
-    var frases = ['Estoy buscando lo que me pediste…', 'Estoy comparando alternativas…',
-      'Estoy revisando los detalles…', 'Sigo buscando la mejor coincidencia…'];
+    var frases = mensajesBusqueda(prompt);
     estado.textContent = frases[0];
     mostrarEsfera();
     if (esferaIA) esferaIA.mensajes(el('ia-phrase'), estado, frases);
@@ -1839,14 +1857,16 @@
   function tecladoAsistente(code, event) {
     if (state.assistantZone === 'voz') {
       if (window.VozTV.escribiendo()) {
-        // El teclado conserva el borrado, las flechas y la composición. Hecho solo revisa.
+        // Hecho envía el texto visible. Cancelar cierra únicamente el teclado.
         if (event.isComposing || code === 8 || code === 229) return;
-        if (code === 65376 || code === 65385 || code === KEY_OK) {
-          if (!event.repeat) window.VozTV.revisar();
+        if (code === 65376 || code === KEY_OK) {
+          if (!event.repeat) window.VozTV.buscar();
+        } else if (code === 65385) {
+          window.VozTV.acciones();
         } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
         else return;
       } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
-      else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_OK) {
+      else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_UP || code === KEY_OK) {
         if (!event.repeat) window.VozTV.tecla(code);
       } else return; // La tecla de micrófono pertenece a Samsung.
       event.preventDefault(); return;

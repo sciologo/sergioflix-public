@@ -268,10 +268,10 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
   borra texto conservando la edición.
 - Desde el primer título de una fila, pulsa Izquierda y luego OK en el botón
   circular **IA**. Escribe en el teclado del televisor o mantén pulsado el
-  micrófono del mando si admite dictado. **Hecho** permite revisar la consulta.
-  **Continuar** añade otra frase hasta completar 800 caracteres. **Repetir última
-  parte** reemplaza solo el último fragmento. También puedes editar o cancelar
-  con **Volver**. Confirma con **Buscar** para enviar la consulta.
+  micrófono del mando si admite dictado. **Hecho**, **OK** o **Buscar** envían
+  la consulta directamente. Para agregar otra frase, cierra el teclado con
+  **Cancelar** y elige **Continuar**. **Repetir última parte** sustituye solo
+  el último fragmento. **Volver** descarta el borrador sin enviarlo.
   Órbita acompaña la escritura y la búsqueda. Al volver de una ficha se recuperan
   las propuestas y la tarjeta seleccionada.
 - El reproductor permite reanudar, buscar otra fuente, cambiar audio y subtítulos
