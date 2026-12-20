@@ -19,17 +19,23 @@
     if (esperando) return;
     esperando = true;
     intentos++;
+    el('brand-note').textContent = 'Conectando con tu videoteca…';
+    el('donde').hidden = true;
     var actual = ++intento, terminado = false, senal = new Image();
     el('reintentar').textContent = intentos > 1 ? 'Comprobando…' : 'Reintentar';
     function completar(ok) {
       if (terminado || actual !== intento) return;
       terminado = true; esperando = false;
       if (ok) {
-        el('nota').textContent = 'Abriendo tu videoteca…';
-        window.location.replace(BASE + '/tv/');
+        el('reintentar').hidden = true;
+        // Sin espera artificial. El PC continúa el mismo dibujo aunque el ping sea inmediato.
+        var inicio = window.InicioTV ? '#inicio=' + window.InicioTV.desde : '';
+        window.location.replace(BASE + '/tv/' + inicio);
         return;
       }
-      el('nota').textContent = 'No encuentro el PC de la videoteca. Enciéndelo y pulsa Reintentar.';
+      el('brand-note').textContent = 'No encuentro el PC de la videoteca. Enciéndelo y pulsa Reintentar.';
+      el('donde').textContent = BASE;
+      el('donde').hidden = false;
       el('reintentar').textContent = 'Reintentar'; el('reintentar').hidden = false;
       proximo = window.setTimeout(probar, 5000);
     }
@@ -42,7 +48,6 @@
   function reintentar() {
     if (proximo) window.clearTimeout(proximo);
     intento++; esperando = false;
-    el('nota').textContent = 'Comprobando el PC de la videoteca…';
     el('reintentar').textContent = 'Comprobando…';
     probar();
   }
@@ -59,6 +64,5 @@
     }
   }, false);
 
-  el('donde').textContent = BASE;
   probar();
 })();

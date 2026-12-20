@@ -51,8 +51,15 @@
 
   // Constelación comparte solo las texturas y coordenadas. Cada pantalla tiene
   // su propio lienzo, reloj y estado de carga.
-  function particulas() {
+  function particulas(semilla) {
     if (puntos.length) return { puntos: puntos, luces: luces };
+    // Solo el arranque comparte una semilla visual entre los dos documentos.
+    var valor = semilla ? semilla % 2147483646 + 1 : 0;
+    function azar() {
+      if (!valor) return Math.random();
+      valor = (valor * 16807) % 2147483647;
+      return valor / 2147483647;
+    }
     luces = [luz('255,42,61'), luz('255,91,103'), luz('255,219,213')];
     // Pares de bordes de la cinta en las coordenadas de marca.svg. La mitad
     // inferior es la misma curva girada 180°. No se leen píxeles en el TV.
@@ -60,13 +67,13 @@
       [59, 6, 59, 30], [36, 10, 48, 31], [20, 20, 43, 34], [12, 38, 41, 38],
       [16, 55, 42, 42], [28, 64, 47, 46], [45, 69, 54, 47.4], [59, 71.6, 59, 48.4]];
     for (var i = 0; i < 420; i++) {
-      var y = Math.random() * 2 - 1, u = Math.random() * (cinta.length - 1);
+      var y = azar() * 2 - 1, u = azar() * (cinta.length - 1);
       var j = Math.floor(u), a = cinta[j], b = cinta[j + 1], f = u - j;
-      var v = Math.random(), escala = (i % 2 ? 1 : -1) * 1.55;
+      var v = azar(), escala = (i % 2 ? 1 : -1) * 1.55;
       var xMarca = (1 - f) * (a[0] + v * (a[2] - a[0])) + f * (b[0] + v * (b[2] - b[0]));
       var yMarca = (1 - f) * (a[1] + v * (a[3] - a[1])) + f * (b[1] + v * (b[3] - b[1]));
-      puntos.push({ y: y, r: Math.sqrt(1 - y * y), angulo: Math.random() * 2 * pi,
-        anillo: i % 3, fase: Math.random(), tam: 10 + 10 * Math.pow(Math.random(), 3),
+      puntos.push({ y: y, r: Math.sqrt(1 - y * y), angulo: azar() * 2 * pi,
+        anillo: i % 3, fase: azar(), tam: 10 + 10 * Math.pow(azar(), 3),
         sx: (xMarca - 59) * escala, sy: (yMarca - 60) * escala });
     }
     return { puntos: puntos, luces: luces };

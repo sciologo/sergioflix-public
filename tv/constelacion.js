@@ -51,25 +51,34 @@
     return [p.sx, p.sy];
   }
 
-  function animar(lienzo, tipo) {
-    var ctx, recurso, metas, timer, inicio = Date.now();
+  function animar(lienzo, tipo, desde, marca) {
+    var ctx, recurso, metas, timer, inicio = typeof desde === 'number' ? desde : Date.now();
     var logo = tipo === 'home', ficha = tipo === 'ficha', esfera = tipo === 'assistant';
     var quieto = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     function parar() {
       if (timer) window.clearInterval(timer);
       timer = null;
       lienzo.hidden = true;
+      if (marca) { marca.style.opacity = ''; lienzo.style.opacity = ''; }
     }
 
     function cuadro() {
       // Tras la transición queda el SVG. Evitar repintar el lienzo invisible.
-      if (logo && timer && Date.now() - inicio >= 1500) {
+      var transcurrido = Date.now() - inicio;
+      if (logo && timer && transcurrido >= 1500) {
+        if (marca) { parar(); return; }
         window.clearInterval(timer);
         timer = null;
         return;
       }
       if (document.hidden) return;
-      var t = quieto ? 3 : Math.max(0, Date.now() - inicio) / 1000;
+      var t = quieto ? 3 : Math.max(0, transcurrido) / 1000;
+      if (marca) {
+        // La transición continúa en el mismo punto aunque cambie el documento.
+        var mezcla = Math.max(0, Math.min(1, (transcurrido - 1060) / 420));
+        marca.style.opacity = String(mezcla);
+        lienzo.style.opacity = String(1 - mezcla);
+      }
       var pulso = 1 + .025 * sin(2.6 * t);
       ctx.clearRect(0, 0, lienzo.width, lienzo.height);
       ctx.globalCompositeOperation = 'lighter';
@@ -102,7 +111,7 @@
     try {
       ctx = lienzo.getContext && lienzo.getContext('2d');
       if (!ctx || !window.OrbitaTV) return null;
-      recurso = window.OrbitaTV.particulas();
+      recurso = window.OrbitaTV.particulas(marca ? inicio : undefined);
       metas = recurso.puntos.map(function (p, i, lista) { return destino(tipo, p, i, lista.length); });
       lienzo.hidden = false;
       cuadro();

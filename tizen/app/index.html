@@ -1,17 +1,22 @@
 <!doctype html>
 <html lang="es"><head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
 <link rel="stylesheet" href="arranque.css">
+<link rel="stylesheet" href="inicio.css">
 </head>
 <body>
-<div class="centro">
-  <img class="marca" src="marca.svg" width="118" height="118" alt="">
+<div id="brand" class="screen inicio pendiente">
+  <canvas id="constelacion" width="544" height="272" aria-hidden="true" hidden></canvas>
+  <img id="inicio-marca" class="brand-mark" src="marca.svg" alt="">
   <img class="wordmark" src="nombre.svg" alt="SergioFlix">
-  <div class="spinner"></div>
-  <p id="nota">Buscando tu videoteca…</p>
+  <p id="brand-note" role="status">Conectando con tu videoteca…</p>
   <div id="reintentar" class="reintentar" role="button" hidden>Reintentar</div>
-  <p id="donde"></p>
+  <p id="donde" hidden></p>
 </div>
+<script src="orbita.js"></script>
+<script src="constelacion.js"></script>
+<script src="inicio.js"></script>
 <script src="arranque.js"></script>
 </body></html>

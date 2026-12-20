@@ -234,6 +234,14 @@ Referencias oficiales: [compilar con Gradle](https://developer.android.com/build
 El paquete instalado en la TV es un arranque pequeño. Abre `/tv/` en el servidor y
 la interfaz se actualiza desde allí. El JavaScript del televisor se mantiene en ES5.
 
+Desde la versión 1.0.6 el paquete incluye los estilos y las partículas de Inicio
+que copia `tizen/direccion.py` desde `tv/`. El fragmento local `#inicio=` conserva
+el instante de arranque al pasar a la página del PC. La portada aparece en cuanto
+está lista. Sin Canvas o con movimiento reducido se conserva la marca fija.
+La dirección del PC solo aparece en el lanzador si falla la conexión.
+Al preparar manualmente un paquete que ya usaba dictado, `python -m tizen.direccion --voz`
+conserva su parámetro de voz y sus permisos. El paquete normal no los solicita.
+
 1. Instala Tizen Studio, TV Extensions y Samsung Certificate Extension.
 2. Activa el modo desarrollador del televisor y configura la IP de tu PC siguiendo
    la [guía de Samsung para dispositivos](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html).

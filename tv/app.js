@@ -138,7 +138,9 @@
   }
 
   // La pantalla de marca y el asistente pueden cerrarse de forma independiente.
-  var pararMarca = null, figuraMarca = '', esferaIA = null, haloIA = null;
+  // Reutilizar la entrada que ya empezó mientras se descargaba la aplicación.
+  var pararMarca = window.InicioTV ? window.InicioTV.parar : null;
+  var figuraMarca = window.InicioTV ? 'home' : '', esferaIA = null, haloIA = null;
 
   function detenerMarca() {
     if (pararMarca) pararMarca();
@@ -168,7 +170,7 @@
     el('brand-percent').textContent = '';
     el('brand-percent').removeAttribute('aria-valuenow');
     state.brandReturn = volverA || '';
-    el('brand-spinner').hidden = false;
+    el('brand-spinner').hidden = figura === 'home';
     el('brand-back').hidden = true;
     el('brand-back').textContent = 'Volver';
     el('brand-note').textContent = texto;

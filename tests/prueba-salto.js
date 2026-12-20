@@ -232,6 +232,8 @@ marcaTV.width = 544; marcaTV.height = esferaTV.width = esferaTV.height = 272;
 marcaTV.getContext = esferaTV.getContext = pincelPrueba;
 require('../tv/orbita.js');
 require('../tv/constelacion.js');
+require('../tv/inicio.js');
+var entradaInicial = puntosMarca;
 var letrasTV = doc.getElementById('ia-phrase'), mascarasIA = 0;
 letrasTV.hidden = true; letrasTV.width = 1440; letrasTV.height = 360;
 letrasTV.getContext = function () {
@@ -307,6 +309,8 @@ function reposar() {
 
 comprobar('Constelación arranca al conectar y no inventa avance antes de recibir filas',
           puntosMarca > 0 && !marcaTV.hidden && doc.getElementById('brand-percent').textContent === '');
+comprobar('el arranque del catálogo continúa las partículas iniciales sin duplicarlas ni mostrar la rueda',
+          puntosMarca === entradaInicial && doc.getElementById('brand-spinner').hidden);
 avanzar(3000);            // que termine de cargarse la pantalla de inicio
 // Se entra directo al reproductor, saltándose el paseo por el catálogo.
 var arrancar = app.playVideo;

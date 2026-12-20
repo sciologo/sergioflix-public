@@ -4,21 +4,26 @@
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
 <link rel="icon" href="marca.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=subtitulos-tamano">
+<link rel="stylesheet" href="style.css?v=inicio-unificado">
+<link rel="stylesheet" href="inicio.css">
 </head>
 <body>
 
 <!-- La marca estática permanece disponible si el televisor no admite Canvas. -->
-<div id="brand" class="screen">
+<div id="brand" class="screen inicio pendiente">
   <img id="brand-art" alt="" hidden>
   <canvas id="constelacion" width="544" height="272" aria-hidden="true" hidden></canvas>
-  <img class="brand-mark" width="112" height="112" src="marca.svg" alt="">
+  <img id="inicio-marca" class="brand-mark" width="112" height="112" src="marca.svg" alt="">
   <img class="wordmark" src="nombre.svg" alt="SergioFlix">
-  <div id="brand-spinner" class="spinner"></div>
+  <div id="brand-spinner" class="spinner" hidden></div>
   <p id="brand-note" role="status">Conectando con tu videoteca…</p>
   <div id="brand-percent" role="progressbar" aria-label="Carga de la videoteca" hidden></div>
   <div id="brand-back" class="brand-back focus" role="button" hidden>Volver</div>
 </div>
+
+<script src="orbita.js?v=inicio-unificado"></script>
+<script src="constelacion.js?v=inicio-unificado"></script>
+<script src="inicio.js"></script>
 
 <div id="pair" class="screen" hidden>
   <img class="brand-mark" width="72" height="72" src="marca.svg" alt="">
@@ -256,9 +261,7 @@
   </div>
 </div>
 
-<script src="orbita.js"></script>
-<script src="constelacion.js"></script>
 <script src="ia.js?v=ia-directa"></script>
 <script src="voz.js?v=ia-directa"></script>
-<script src="app.js?v=subtitulos-tamano"></script>
+<script src="app.js?v=inicio-unificado"></script>
 </body></html>

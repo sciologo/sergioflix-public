@@ -47,6 +47,9 @@ def test_init_rejects_invalid_address_before_writing_secrets(tmp_path, monkeypat
 def test_tizen_preparation_keeps_templates_generic_and_output_private(tmp_path, monkeypatch):
     templates = tmp_path / "tizen" / "app"
     shutil.copytree(ROOT / "tizen" / "app", templates)
+    (tmp_path / "tv").mkdir()
+    for name in direccion.INICIO:
+        shutil.copyfile(ROOT / "tv" / name, tmp_path / "tv" / name)
     before = {p.name: p.read_bytes() for p in templates.iterdir() if p.is_file()}
     # Las firmas anteriores nunca forman parte del siguiente paquete de fuentes.
     (templates / "author-signature.xml").write_text("old signature", encoding="utf-8")
@@ -57,12 +60,17 @@ def test_tizen_preparation_keeps_templates_generic_and_output_private(tmp_path, 
     assert "http://192.168.50.10:8765" in (destination / "arranque.js").read_text(encoding="utf-8")
     assert ">192.168.50.10</tizen:allow-navigation>" in (destination / "config.xml").read_text(encoding="utf-8")
     assert not (destination / "author-signature.xml").exists()
+    for name in direccion.INICIO:
+        assert (destination / name).read_bytes() == (ROOT / "tv" / name).read_bytes()
+    assert "microphone" not in (destination / "config.xml").read_text(encoding="utf-8")
     assert all((templates / name).read_bytes() == data for name, data in before.items())
     build = destination / ".buildResult"
     build.mkdir()
     (build / "stale.wgt").write_bytes(b"stale generated package")
-    direccion.prepare(settings)
+    direccion.prepare(settings, voz=True)
     assert not build.exists()
+    assert "'/tv/?voz=1' + inicio" in (destination / "arranque.js").read_text(encoding="utf-8")
+    assert "microphone" in (destination / "config.xml").read_text(encoding="utf-8")
 
 
 def test_ffmpeg_can_be_installed_on_path(tmp_path, monkeypatch):
