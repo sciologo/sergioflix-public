@@ -266,7 +266,12 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
 - En Buscar, escribe un título; Derecha o Abajo selecciona el botón y OK consulta.
   Izquierda permite editar, Arriba desde los resultados vuelve al botón y Backspace
   borra texto conservando la edición.
-- El acceso GPT permite describir una búsqueda cuando el asistente está configurado.
+- Desde el primer título de una fila, pulsa Izquierda y luego OK en el botón
+  circular **IA** para buscar con SergioFlix. Al escribir o dictar, Órbita
+  reacciona al texto del teclado nativo. Solo se envía la consulta al confirmar.
+  El formulario usa la zona superior de la pantalla y se ajusta cuando el sistema
+  reduce la ventana. La respuesta devuelve el espacio a las tarjetas.
+  Conviene comprobar en cada Samsung el dictado, el foco y la tecla Volver.
   Las elecciones incluyen motivos; volver de una ficha recupera los resultados.
 - El reproductor permite reanudar, buscar otra fuente, cambiar audio y subtítulos
   y avanzar o retroceder. Algunas fuentes requieren preparación y otras fallan;
@@ -282,7 +287,7 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
   un título al 92 %. La fila se consulta al volver al inicio y al reactivar la TV.
   Consulta el [plan de mejora y pruebas de reproducción](MEJORAS-TV.md).
 
-### Diagnóstico de reproducción y de Luna
+### Diagnóstico de reproducción y de búsqueda inteligente
 
 El panel autenticado usa `GET /api/playback/analysis?days=7`. Los campos
 `sessions` y `causes` resumen las reproducciones de TV y los intentos distintos
@@ -293,7 +298,7 @@ Los errores de preparación conservan el código habitual y pueden añadir
 
 Con autenticación de administrador, `POST /api/assistant/check` comprueba la
 visibilidad del modelo sin enviar consultas. El permiso para realizar búsquedas
-se comprueba al usar Luna. En el propio PC, la opción **Renovar clave de Luna**
+se comprueba al buscar. En el propio PC, la opción **Renovar clave de IA**
 envía `api_key` mediante `PUT /api/assistant/key`. La clave solo se escribe en
 el archivo local de configuración si el modelo responde correctamente. Una
 variable de entorno externa conserva la prioridad y bloquea la edición local.

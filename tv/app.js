@@ -136,7 +136,7 @@
   }
 
   // La pantalla de marca y el asistente pueden cerrarse de forma independiente.
-  var pararMarca = null, figuraMarca = '', pararAsistente = null;
+  var pararMarca = null, figuraMarca = '', esferaIA = null, haloIA = null;
 
   function detenerMarca() {
     if (pararMarca) pararMarca();
@@ -1550,6 +1550,8 @@
   /* ------------------------------------------------------- asistente GPT */
 
   function ocultarGPT() {
+    if (haloIA) haloIA.parar();
+    haloIA = null;
     var launcher = el('gpt-launcher');
     if (launcher) { launcher.hidden = true; launcher.className = 'gpt-launcher'; }
     if (state.homeZone === 'assistant') state.homeZone = 'rows';
@@ -1560,6 +1562,7 @@
     state.homeZone = 'assistant';
     var launcher = el('gpt-launcher');
     launcher.hidden = false; launcher.className = 'gpt-launcher focus';
+    if (!haloIA && window.OrbitaIA) haloIA = window.OrbitaIA(el('ia-halo'), 'halo');
     var current = document.querySelector('.card.focus');
     if (current) current.className = current.className.replace(' focus', '');
   }
@@ -1580,7 +1583,7 @@
     // una ficha o una fuente fallida no vuelve a consultar la IA ni mueve la selección.
     state.assistantEditing = !state.assistantResults.length;
     if (state.assistantResults.length) { focusAsistente(); return; }
-    editarAsistente();
+    ayudaConsulta(); editarAsistente();
     window.setTimeout(function () {
       if (!state.assistantOpen || !state.assistantEditing) return;
       try { el('assistant-input').focus(); } catch (error) { /* DOM mínimo de prueba */ }
@@ -1588,9 +1591,45 @@
   }
 
   function detenerEsfera() {
-    if (pararAsistente) pararAsistente();
-    pararAsistente = null;
-    el('assistant-overlay').className = 'assistant-overlay';
+    if (esferaIA) esferaIA.parar();
+    esferaIA = null;
+    el('assistant-sphere').hidden = true;
+  }
+
+  // Si el sistema reduce la ventana, usar su alto real una sola vez. Cuando
+  // el teclado se superpone sin avisar, el modo de escritura ocupa solo 47 %.
+  function ajustarAsistente() {
+    if (!state.assistantOpen) return;
+    var vista = window.visualViewport;
+    var ancho = (vista && vista.width) || window.innerWidth || 1920;
+    var alto = (vista && vista.height) || window.innerHeight || 1080;
+    var compacto = state.assistantEditing || (alto < ancho * 0.45 && !state.assistantResults.length);
+    var resultados = state.assistantResults.length && !state.assistantEditing;
+    var escala = Math.min(ancho / 1920, alto / (compacto ? 506 : 1080));
+    var modal = el('assistant-modal');
+    modal.style.transform = 'scale(' + escala + ')';
+    modal.style.left = ((ancho - 1920 * escala) / 2 + (vista && vista.offsetLeft || 0)) + 'px';
+    modal.style.top = (vista && vista.offsetTop || 0) + 'px';
+    el('assistant-overlay').className = 'assistant-overlay' +
+      (resultados ? ' choices' : compacto ? ' writing' : '');
+  }
+
+  function mostrarEsfera() {
+    ajustarAsistente();
+    if (!esferaIA && window.OrbitaIA)
+      esferaIA = window.OrbitaIA(el('assistant-sphere'), state.assistantBusy ? 'buscando' : 'escritura');
+  }
+
+  function ajustarConsulta() {
+    var input = el('assistant-input');
+    input.className = '';
+    if (input.value && input.scrollHeight > input.clientHeight + 2) input.className = 'wrap';
+    if (input.selectionEnd === input.value.length) input.scrollTop = input.scrollHeight;
+  }
+
+  function ayudaConsulta() {
+    el('assistant-status').textContent = el('assistant-input').value ?
+      'Pulsa OK para buscar' : 'Escribe o usa el micrófono del teclado';
   }
 
   function cerrarAsistente(reanudar) {
@@ -1621,7 +1660,9 @@
       box.className = 'card'; box.id = 'assistant-card' + i;
       var top = document.createElement('div'); top.className = 'assistant-result-top';
       var frame = document.createElement('div'); frame.className = 'art';
-      var art = document.createElement('img'); art.src = item.art || ''; art.alt = '';
+      var art = document.createElement('img'); art.alt = '';
+      art.onerror = function () { this.onerror = null; this.src = 'marca.svg'; };
+      art.src = item.art || 'marca.svg';
       var info = document.createElement('div'); info.className = 'assistant-result-info';
       var rank = document.createElement('div'); rank.className = 'assistant-result-rank';
       rank.textContent = 'ELECCIÓN ' + (i < 9 ? '0' : '') + (i + 1);
@@ -1658,6 +1699,7 @@
 
   function focusAsistente() {
     state.assistantZone = 'results';
+    detenerEsfera(); ajustarAsistente();
     el('assistant-position').textContent = (state.assistantIndex + 1) + ' / ' + state.assistantResults.length;
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
@@ -1672,31 +1714,45 @@
   }
 
   function editarAsistente() {
+    if (!state.assistantOpen || state.assistantBusy) return;
+    if (state.assistantResults.length && !state.assistantEditing) ayudaConsulta();
     state.assistantEditing = true; state.assistantZone = 'input';
+    mostrarEsfera(); ajustarConsulta();
     el('assistant-box').className = 'assistant-box focus';
     el('assistant-submit').className = 'assistant-submit';
     try { el('assistant-input').focus(); } catch (error) { /* DOM mínimo de prueba */ }
   }
 
+  function resumenAsistente() {
+    var total = state.assistantResults.length;
+    return (total === 1 ? '1 resultado' : total + ' resultados') +
+      (state.assistantApproximate ? ' · momento aproximado' : '');
+  }
+
   function seleccionarBuscarAsistente() {
+    if (!state.assistantOpen || state.assistantBusy) return;
     state.assistantEditing = false; state.assistantZone = 'submit';
+    if (state.assistantResults.length) {
+      detenerEsfera();
+      el('assistant-status').textContent = resumenAsistente();
+    }
+    ajustarAsistente();
     try { el('assistant-input').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit focus';
   }
 
   function enviarAsistente() {
-    if (state.assistantBusy) return;
+    if (!state.assistantOpen || state.assistantBusy) return;
     var input = el('assistant-input');
     var prompt = String(input.value || '').replace(/^\s+|\s+$/g, '');
     if (prompt.length < 2) {
-      el('assistant-status').textContent = 'Dime qué quieres buscar.'; editarAsistente(); return;
+      editarAsistente(); el('assistant-status').textContent = 'Dime qué quieres buscar.'; return;
     }
     state.assistantEditing = false; state.assistantBusy = true;
-    el('assistant-overlay').className = 'assistant-overlay thinking';
-    if (window.ConstelacionTV) pararAsistente = window.ConstelacionTV(el('assistant-sphere'), 'assistant');
     // Solo enviar otra consulta reemplaza los resultados de la búsqueda anterior.
     state.assistantResults = []; state.assistantIndex = 0; state.assistantStartMs = null;
+    detenerEsfera(); mostrarEsfera();
     try { input.blur(); } catch (error) { /* DOM mínimo de prueba */ }
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
@@ -1721,14 +1777,16 @@
       el('assistant-answer').textContent = data.message || '';
       el('assistant-answer').hidden = !data.message;
       el('assistant-status').textContent = results.length
-        ? results.length + ' resultados' + (state.assistantApproximate ? ' · momento aproximado' : '')
+        ? resumenAsistente()
         : 'No encontré un título disponible con esa descripción.';
       renderAsistente();
       if (!results.length) editarAsistente();
     }, function (message) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
       state.assistantBusy = false; detenerEsfera();
-      el('assistant-status').textContent = message; editarAsistente();
+      // Compatibilidad con la denominación de versiones anteriores de la API.
+      el('assistant-status').textContent = String(message || 'No se pudo buscar.').replace(/\bLuna\b/g, 'SergioFlix');
+      editarAsistente();
     });
   }
 
@@ -1743,7 +1801,7 @@
   function tecladoAsistente(code, event) {
     if (state.assistantEditing) {
       // Backspace pertenece al campo: dejar el borrado nativo sin cerrar el asistente.
-      if (code === 8) return;
+      if (code === 8 || event.isComposing || code === 229) return;
       if (code === KEY_OK) { enviarAsistente(); event.preventDefault(); }
       else if (code === KEY_RIGHT || code === KEY_DOWN) {
         seleccionarBuscarAsistente(); event.preventDefault();
@@ -4748,9 +4806,22 @@
     el('gpt-launcher').onclick = abrirAsistente;
     el('assistant-submit').onclick = enviarAsistente;
     el('assistant-submit').onmouseover = seleccionarBuscarAsistente;
+    el('ia-close').onclick = function () { cerrarAsistente(true); };
     el('assistant-input').onfocus = function () {
-      if (state.assistantOpen) { state.assistantEditing = true; el('assistant-box').className = 'assistant-box focus'; }
+      if (!state.assistantOpen || state.assistantBusy) return;
+      if (!state.assistantEditing) editarAsistente();
     };
+    // El dictado puede insertar una frase completa sin eventos de teclas.
+    el('assistant-input').oninput = function () {
+      if (!state.assistantOpen || state.assistantBusy) return;
+      ajustarConsulta(); ayudaConsulta();
+      if (esferaIA) esferaIA.pulso();
+    };
+    if (window.addEventListener) window.addEventListener('resize', ajustarAsistente, false);
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+      window.visualViewport.addEventListener('resize', ajustarAsistente, false);
+      window.visualViewport.addEventListener('scroll', ajustarAsistente, false);
+    }
     el('connection-retry').onclick = reintentarConexion;
     el('brand-back').onclick = volverDesdeBrand;
     el('resume-continue').onmouseover = function () { state.resumeChoice = 0; pintarEleccionEpisodio(); };

@@ -129,10 +129,12 @@ el('login-form').addEventListener('submit', e=>{e.preventDefault();action(e.subm
 el('logout').addEventListener('click', ()=>action(el('logout'),async()=>{try{await event('logout');}finally{apiKey='';pairingLink='';el('pairing').hidden=true;el('pair-qr').removeAttribute('src');el('providers').replaceChildren();el('workspace').hidden=true;el('access').hidden=false;}}));
 el('check').addEventListener('click',()=>action(el('check'),async()=>{await refreshProviders();say('Estado de los proveedores actualizado.');}));
 el('check-playback').addEventListener('click',()=>action(el('check-playback'),refreshPlayback));
+// El servidor anterior puede seguir activo mientras los televisores reproducen.
+function mensajeIA(texto){return texto.replace(/\bLuna\b/g,'SergioFlix');}
 el('check-luna').addEventListener('click',()=>action(el('check-luna'),async()=>{
   el('luna-status').textContent='Comprobando acceso…';
-  try { el('luna-status').textContent=(await api('assistant/check','POST')).message; }
-  catch(error){ el('luna-status').textContent=error.message; }
+  try { el('luna-status').textContent=mensajeIA((await api('assistant/check','POST')).message); }
+  catch(error){ el('luna-status').textContent=mensajeIA(error.message); }
 }));
 el('luna-renew').hidden=!['127.0.0.1','localhost','[::1]'].includes(location.hostname);
 el('luna-form').addEventListener('submit',e=>{
@@ -142,9 +144,9 @@ el('luna-form').addEventListener('submit',e=>{
   action(e.submitter,async()=>{
     try {
       const result=await api('assistant/key','PUT',{api_key:value});
-      el('luna-status').textContent='Clave renovada. '+result.message;
+      el('luna-status').textContent='Clave renovada. '+mensajeIA(result.message);
       el('luna-renew').open=false;
-    } catch(error){el('luna-status').textContent=error.message;}
+    } catch(error){el('luna-status').textContent=mensajeIA(error.message);}
   });
 });
 el('logout').addEventListener('click',()=>{el('luna-form').reset();el('luna-renew').open=false;});

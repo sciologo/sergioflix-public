@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>SergioFlix</title>
 <link rel="icon" href="marca.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=orbita-ia">
 </head>
 <body>
 
@@ -114,40 +114,36 @@
 </div>
 
 <!-- Acceso lateral de respaldo: el botón de voz es reservado por algunos Tizen. -->
-<div id="gpt-launcher" class="gpt-launcher" role="button" aria-label="Asistente GPT" hidden>
-  <svg width="42" height="42" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M12 2l1.7 5.3L19 9l-5.3 1.7L12 16l-1.7-5.3L5 9l5.3-1.7L12 2zm6 12 .9 2.8L22 18l-3.1 1.2L18 22l-1-2.8L14 18l3-1.2L18 14z" fill="#fff"/>
-  </svg>
-  <span>GPT</span>
+<div id="gpt-launcher" class="gpt-launcher" role="button" aria-label="IA · Búsqueda inteligente de SergioFlix" hidden>
+  <canvas id="ia-halo" width="180" height="180" aria-hidden="true" hidden></canvas>
+  <span>IA</span>
 </div>
 
-<div id="assistant-overlay" class="assistant-overlay" hidden>
-  <div class="assistant-modal">
+<div id="assistant-overlay" class="assistant-overlay" role="dialog" aria-modal="true" aria-labelledby="assistant-title" hidden>
+  <div id="assistant-modal" class="assistant-modal">
+    <img class="ia-brand" src="marca.svg" alt="">
+    <button id="ia-close" type="button" aria-label="Cerrar búsqueda" tabindex="-1">
+      <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+    </button>
     <div class="assistant-heading">
       <div class="assistant-mark" aria-hidden="true">
-        <canvas id="assistant-sphere" width="272" height="272" hidden></canvas>
-        <svg width="58" height="58" viewBox="0 0 64 64" fill="none">
-          <path d="M16 17L45 13L49 43L22 50L16 17L49 43M16 17L32 31L22 50M45 13L32 31L49 43"
-                stroke="currentColor" stroke-width="1.5"/>
-          <circle cx="16" cy="17" r="4" fill="currentColor"/><circle cx="45" cy="13" r="3" fill="currentColor"/>
-          <circle cx="32" cy="31" r="5" fill="currentColor"/><circle cx="49" cy="43" r="4" fill="currentColor"/>
-          <circle cx="22" cy="50" r="3" fill="currentColor"/>
-        </svg>
+        <canvas id="assistant-sphere" width="640" height="300" hidden></canvas>
       </div>
-      <div><div class="assistant-eyebrow"><img src="nombre.svg" alt="SergioFlix"> · BÚSQUEDA INTELIGENTE</div>
-        <h1>¿Qué quieres ver?</h1><p>Describe lo que te apetece. Descubre por qué encaja cada título.</p></div>
+      <div class="assistant-eyebrow">SergioFlix</div>
+      <h1 id="assistant-title">¿Qué tienes en mente?</h1>
     </div>
     <div class="assistant-search">
       <div id="assistant-box" class="assistant-box">
-        <!-- Mantener el límite de dictado alineado con AssistantRequest en la API. -->
-        <input id="assistant-input" type="search" maxlength="800" autocomplete="off"
-               placeholder="Ej: recomiéndame películas de Robert De Niro" aria-label="Consulta al asistente">
-      </div>
-      <div class="assistant-actions">
-        <div id="assistant-submit" class="assistant-submit" role="button">Buscar</div>
+        <svg width="38" height="38" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7.4"/><path d="m15.7 15.7 5.6 5.6"/></svg>
+        <!-- El foco, el dictado y la edición pertenecen al teclado del televisor. -->
+        <textarea id="assistant-input" rows="2" maxlength="800" autocomplete="off" enterkeyhint="search"
+                  placeholder="Describe una película, una serie o una escena…" aria-label="Consulta a SergioFlix"></textarea>
+        <div id="assistant-submit" class="assistant-submit" role="button">Buscar
+          <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+        </div>
       </div>
     </div>
-    <p id="assistant-status" class="assistant-status" role="status" aria-live="polite">Pulsa el micrófono y dicta tu búsqueda.</p>
+    <p id="assistant-status" class="assistant-status" role="status" aria-live="polite">Escribe o usa el micrófono del teclado</p>
     <p id="assistant-answer" class="assistant-answer" hidden></p>
     <div id="assistant-results-view" class="assistant-results-view" hidden>
       <div class="assistant-results-heading"><div>SELECCIÓN PARA TI</div><div id="assistant-position"></div></div>
@@ -254,5 +250,6 @@
 
 <script src="orbita.js"></script>
 <script src="constelacion.js"></script>
-<script src="app.js"></script>
+<script src="ia.js"></script>
+<script src="app.js?v=orbita-ia"></script>
 </body></html>

@@ -219,6 +219,8 @@ function pincelPrueba() {
   return {
     createRadialGradient: function () { return { addColorStop: function () {} }; },
     fillRect: function () {}, clearRect: function () {},
+    save: function () {}, restore: function () {}, scale: function () {}, translate: function () {},
+    rotate: function () {}, arc: function () {}, beginPath: function () {}, stroke: function () {},
     drawImage: function (luz, x, y) {
       if (!luz || !isFinite(x) || !isFinite(y)) throw new Error('Partícula inválida');
       puntosMarca++;
@@ -230,6 +232,9 @@ marcaTV.width = 544; marcaTV.height = esferaTV.width = esferaTV.height = 272;
 marcaTV.getContext = esferaTV.getContext = pincelPrueba;
 require('../tv/orbita.js');
 require('../tv/constelacion.js');
+var haloTV = doc.getElementById('ia-halo');
+haloTV.getContext = pincelPrueba;
+require('../tv/ia.js');
 eval(codigo);
 function porcentaje() { return parseInt(doc.getElementById('player-percent').textContent, 10); }
 function muestrasOrbita() { return JSON.parse(guardadoLocal['sergioflix.orbita.v1'] || '[[],[],[]]'); }
@@ -1296,13 +1301,19 @@ app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37);
 comprobar('al agotar el borde izquierdo aparece el acceso GPT',
           app.state.homeZone === 'assistant' && doc.getElementById('gpt-launcher').hidden === false);
 tecla(13); avanzar(100);
-comprobar('GPT abre el campo de dictado del televisor',
+comprobar('el halo se detiene y aparece la esfera antes de enviar', haloTV.hidden && !esferaTV.hidden);
+comprobar('IA abre el campo de dictado del televisor',
           app.state.assistantOpen && doc.activeElement === doc.getElementById('assistant-input'));
 
 // El DOM mínimo no edita texto: comprobamos que la app deje el borrado nativo libre
 // y conserve el campo enfocado, incluso cuando ya no queda texto por borrar.
 var campoGPT = doc.getElementById('assistant-input');
 var peticionesAntesDeBorrarGPT = servidor.llamadas.length;
+campoGPT.value = 'Un misterio con final inesperado';
+campoGPT.oninput(); avanzar(120);
+comprobar('el dictado conserva el espacio del teclado sin enviar consultas',
+          doc.getElementById('assistant-overlay').className.indexOf('writing') >= 0 &&
+          !esferaTV.hidden && servidor.llamadas.length === peticionesAntesDeBorrarGPT);
 var casosBorradoGPT = [
   { code: 8, texto: 'consulta de prueba', nombre: 'Backspace con texto' },
   { code: 8, texto: '', nombre: 'Backspace con el campo vacío' },
@@ -1392,6 +1403,8 @@ tecla(13);
 comprobar('la esfera acompaña la petición del asistente', app.state.assistantBusy && !esferaTV.hidden);
 avanzar(800);
 comprobar('al responder el asistente se retira la esfera', esferaTV.hidden);
+comprobar('los resultados recuperan la pantalla completa',
+          doc.getElementById('assistant-overlay').className.indexOf('choices') >= 0);
 comprobar('GPT muestra las veinte elecciones en el orden recibido',
           app.state.assistantResults.length === 20 &&
           app.state.assistantResults[0].raw.id === 'tt-eleccion-0' &&
