@@ -55,9 +55,10 @@
   var HERO_DELAY = 380;
   // Cuánto mueve el punto de la barra cada pulsación.
   var PASO_MS = 10000;
-  // Tres niveles de exploración sobre una base de diez segundos por segundo.
+  // Cinco niveles de exploración sobre una base de diez segundos por segundo.
   // Un reloj propio evita que la velocidad dependa de la repetición de cada mando.
   var AVANCE_ESPERA = 600, AVANCE_6X = 2500, AVANCE_10X = 5000, AVANCE_TICK = 100;
+  var AVANCE_20X = 8000, AVANCE_30X = 11000;
   // La lista HLS del PC puede arrancar en el fragmento contiguo (4 s).
   // El salto local mantiene su margen menor para detectar órdenes ignoradas.
   var SALTO_TOLERANCIA = 3, MARGEN_HLS = 4.5, SALTO_COMPROBACIONES = 4, SALTO_ESPERA = 500;
@@ -112,8 +113,8 @@
     carga: { activa: false, version: 0, etapa: '', logro: null, iniciarVideo: null },
     salto: null, saltoId: 0, posicionamiento: null, generacion: 0, ultimoT: -1, avanceEn: 0, esperando: false,
     notaBase: '', fin: [], finBoton: 0, pidiendo: 0,
-    items: [], menuTipo: 'subs', buscandoSubs: false,
-    controlsUntil: 0, zone: 'none', scrub: 0, scrubMoved: false, scrubHold: null, button: 0, episode: 0, pseason: 0, botones: [],
+    items: [], menuTipo: 'subs', seccionSubs: 0, ajustando: false, buscandoSubs: false,
+    controlsUntil: 0, zone: 'none', scrub: 0, scrubOrigen: 0, scrubMoved: false, scrubHold: null, button: 0, episode: 0, pseason: 0, botones: [],
     chained: 0, notice: null, noticeTimer: null, heroTimer: null, heroId: '',
     subs: { list: [], cues: [], track: -1, sync: 0, status: '', syncing: false,
             requestId: 0, syncRequestId: 0, manualRevision: 0, autoTimer: null, autoAttempts: {},
@@ -2519,7 +2520,7 @@
     }
     // Encadenar saltos es lo que hace que parezca colgado: cada uno puede obligar al
     // equipo a reconvertir, y el anterior se tira a la basura a medio hacer.
-    if (state.salto || state.audio.switching) { trabajando('Espera: todavía se está saltando…'); return; }
+    if (state.salto || state.audio.switching) { trabajando('Espera a que termine el cambio…'); return; }
     var total = duracion();
     if (target < 0) target = 0;
     if (total && target > total - 2000) target = total - 2000;
@@ -2544,10 +2545,10 @@
                       paused: video.paused, from: play.ultimaPosicion || posicion(), local: local };
     play.saltoConfirmado = false;
     state.salto = operation;
-    trabajando('Saltando a ' + clock(target) + '…');
+    mostrarDestino(operation);
     try { video.currentTime = local; } catch (error) {
       state.salto = null;
-      if (play && play.localKaraoke) trabajando('No se pudo saltar dentro de este archivo.', true);
+      if (play && play.localKaraoke) { pintarBarra(); trabajando('No se pudo cambiar de posición en este archivo.', true); }
       else saltoServidor(target, false);
       return;
     }
@@ -2560,7 +2561,7 @@
       if (state.salto !== operation) return;
       if (intentos >= SALTO_COMPROBACIONES) {
         state.salto = null;
-        if (play && play.localKaraoke) trabajando('No se pudo saltar dentro de este archivo.', true);
+        if (play && play.localKaraoke) { pintarBarra(); trabajando('No se pudo cambiar de posición en este archivo.', true); }
         else saltoServidor(target, false, null, operation.paused, operation.from);
         return;
       }
@@ -2655,7 +2656,7 @@
     }
     trabajando(''); el('player-brand').hidden = true;
     state.avanceEn = Date.now(); touchControls();
-    paintSubtitle();
+    pintarBarra(); paintSubtitle();
     saveProgress(false);
   }
 
@@ -2663,6 +2664,7 @@
     if (state.salto !== operation) return;
     registrarSalto(operation, 'playback_seek_failed', reason || 'request');
     state.salto = null; state.audio.switching = false;
+    pintarBarra();
     if (status === 410) { siguienteFuente(mensaje, status); return; }
     // Una lista reemplazada no permite continuar con la URL anterior. Recuperar una
     // sola vez desde el último punto confirmado; después dejar un reintento explícito.
@@ -2675,7 +2677,7 @@
       try { el('video').pause(); } catch (error) { /* detener los reintentos del televisor */ }
     } else {
       if (!operation.paused) try { el('video').play(); } catch (error) { /* esperar al video */ }
-      trabajando('No se pudo saltar a ese punto. Se conserva el punto anterior.', true);
+      trabajando('No se pudo llegar a ese punto. Se conserva el punto anterior.', true);
     }
     state.avanceEn = Date.now();
   }
@@ -2693,8 +2695,9 @@
       from: from === undefined ? (play.ultimaPosicion || posicion()) : from };
     play.saltoConfirmado = false;
     state.salto = operation;
-    trabajando(audioIndex !== undefined && audioIndex !== null ? 'Cambiando el audio…' :
-      (rescate ? 'Recuperando la señal…' : 'Saltando a ' + clock(target) + '…'));
+    if (audioIndex !== undefined && audioIndex !== null) trabajando('Cambiando el audio…');
+    else if (rescate) trabajando('Recuperando la señal…');
+    else mostrarDestino(operation);
     var body = { source_id: play.source, position_ms: Math.round(target),
                  force_adapted: true, operation_id: operation.id };
     if (audioIndex !== undefined && audioIndex !== null) body.audio_stream_index = audioIndex;
@@ -2829,7 +2832,6 @@
   function enfocarReproductor() {
     var barra = el('bar');
     barra.className = 'bar' + (state.zone === 'bar' ? ' focus' : '');
-    el('scrub-time').hidden = state.zone !== 'bar';
     el('player-strip').hidden = state.zone !== 'episodes' && state.zone !== 'seasons';
     pintarAcciones(el('acciones'), state.botones, state.zone === 'buttons' ? state.button : -1,
                    'pbt', activarBoton);
@@ -2861,7 +2863,8 @@
      al confirmar con OK, que es lo que evita el caos de saltar en cada pulsación. */
   function moverScrub(delta) {
     var total = duracion();
-    state.scrub = (state.scrubMoved ? state.scrub : posicion()) + delta;
+    if (!state.scrubMoved) state.scrubOrigen = posicion();
+    state.scrub = (state.scrubMoved ? state.scrub : state.scrubOrigen) + delta;
     state.scrubMoved = true;
     if (state.scrub < 0) state.scrub = 0;
     if (total) state.scrub = Math.min(state.scrub, Math.max(0, total - 2000));
@@ -2897,7 +2900,8 @@
           state.salto || state.audio.switching) { detenerAvance(); return; }
       var now = Date.now(), elapsed = now - hold.start;
       if (elapsed < AVANCE_ESPERA) return;
-      hold.speed = elapsed >= AVANCE_10X ? 10 : elapsed >= AVANCE_6X ? 6 : 3;
+      hold.speed = elapsed >= AVANCE_30X ? 30 : elapsed >= AVANCE_20X ? 20 :
+        elapsed >= AVANCE_10X ? 10 : elapsed >= AVANCE_6X ? 6 : 3;
       // Un fotograma tardío no debe mandar el cursor varios minutos más allá.
       var dt = Math.max(0, Math.min(250, now - Math.max(hold.last, hold.start + AVANCE_ESPERA)));
       hold.last = now;
@@ -2910,25 +2914,58 @@
     if (state.scrubHold && state.scrubHold.code === event.keyCode) detenerAvance();
   }
 
+  // El destino sigue visible durante la verificación local y al pedir otra lista al equipo.
+  function mostrarDestino(operation) {
+    operation.mostrarDestino = true;
+    trabajando(''); touchControls(); pintarBarra();
+  }
+
+  function ocultarDestino() {
+    if (el('scrub-indicator').hidden) return;
+    el('scrub-indicator').hidden = true;
+    el('controls').className = 'controls';
+    el('player-title').style.maxWidth = '';
+  }
+
+  function pintarDestino(shown, percent, preview) {
+    var pending = state.salto && state.salto.mostrarDestino;
+    var indicator = el('scrub-indicator'), controls = el('controls');
+    if (state.zone !== 'bar' && !(pending && state.zone === 'none')) { ocultarDestino(); return; }
+    indicator.hidden = false;
+    var origin = pending ? state.salto.from : state.scrubOrigen;
+    var delta = Math.round((shown - origin) / 1000), hold = state.scrubHold;
+    var speed = hold && hold.speed > 1 ? hold.speed : 0;
+    var forward = speed ? hold.direction > 0 : delta > 0;
+    var action = '';
+    if (pending) action = forward ? 'Avanzando a' : 'Retrocediendo a';
+    else if (preview && (delta || speed)) {
+      var seconds = Math.abs(delta);
+      action = (forward ? 'Avanzar ' : 'Retroceder ') +
+        (speed ? speed + '×' : seconds < 60 ? seconds + ' s' : clock(seconds * 1000));
+    }
+    controls.className = 'controls explorando' + (action ? forward ? ' adelante' : ' atras' : '') +
+      (pending ? ' esperando' : preview ? ' confirmar' : '');
+    var left = Math.max(13, Math.min(87, percent));
+    indicator.style.left = left + '%';
+    el('player-title').style.maxWidth = Math.max(0, left - 15) + '%';
+    el('scrub-action').textContent = action;
+    el('scrub-time').textContent = clock(shown);
+  }
+
   function pintarBarra() {
     if (!state.playing) return;
     var total = duracion();
     // El foco por sí solo no congela el reloj: el destino se fija al moverlo.
-    var preview = state.zone === 'bar' && state.scrubMoved;
+    var preview = !state.salto && state.zone === 'bar' && state.scrubMoved;
     var shown = state.salto ? state.salto.target : (preview ? state.scrub : posicion());
     var percent = total ? Math.min(100, shown * 100 / total) : 0;
-    el('elapsed').textContent = clock(shown);
+    // Dos referencias distintas: el punto de partida abajo y el destino sobre el cursor.
+    el('elapsed').textContent = clock(preview ? state.scrubOrigen :
+      state.salto && state.salto.mostrarDestino ? state.salto.from : shown);
     el('total').textContent = total ? clock(total) : 'en directo';
     el('bar-fill').style.width = percent + '%';
     el('bar-dot').style.left = percent + '%';
-    if (state.zone === 'bar') {
-      var label = el('scrub-time'), delta = preview ? Math.round((state.scrub - posicion()) / 1000) : 0;
-      label.style.left = Math.max(12, Math.min(88, percent)) + '%';
-      label.textContent = clock(shown);
-      if (delta) label.textContent += delta > 0 ? '  +' + delta + 's' : '  ' + delta + 's';
-      var hold = state.scrubHold;
-      if (hold && hold.speed > 1) label.textContent += '  ' + (hold.direction > 0 ? '» ' : '« ') + hold.speed + '×';
-    }
+    pintarDestino(shown, percent, preview);
     var ready = total ? Math.min(100, (state.playing.offset + ventana()) * 100 / total) : 0;
     el('bar-ready').style.width = ready + '%';
   }
@@ -3175,7 +3212,7 @@
     var play = state.playing;
     if (!play || play.localKaraoke || streamIndex === state.audio.track) return;
     if (play.arrancando || !play.source) { trabajando('Espera a que comience el video…'); return; }
-    if (state.salto || state.audio.switching) { trabajando('Espera: todavía se está saltando…'); return; }
+    if (state.salto || state.audio.switching) { trabajando('Espera a que termine el cambio…'); return; }
     state.audio.switching = true; closeMenu();
     // Audio y posición comparten identidad, confirmación, pausa y recuperación.
     saltoServidor(Math.round(posicion()), false, streamIndex);
@@ -3218,11 +3255,12 @@
         }
       }
       state.subs.status = state.subs.cues.length ? state.subs.cues.length + ' líneas' : 'no se pudo leer el subtítulo';
-      paintSubtitle(); prepararSubtitulos();
+      paintSubtitle(); prepararSubtitulos(); actualizarPanelSubs();
     };
     request.ontimeout = function () {
       if (!current()) return;
       state.subs.cues = []; state.subs.status = 'el subtítulo tardó demasiado';
+      actualizarPanelSubs();
     };
     request.send(null);
   }
@@ -3279,6 +3317,7 @@
     var audioTrack = state.audio.track, syncRequestId = ++state.subs.syncRequestId;
     state.subs.syncing = true; state.subs.status = 'sincronizando automáticamente…';
     if (!automatic) { closeMenu(); trabajando('Sincronizando subtítulos…'); }
+    else actualizarPanelSubs();
     api('playback/subtitles/sync', 'POST', {
       source_id: fuente, subtitle_source_id: chosen.source_id, recover: !!automatic
     }, function (data) {
@@ -3288,12 +3327,12 @@
       if (state.subs.list[state.subs.track] !== chosen || revision !== state.subs.manualRevision ||
           audioTrack !== state.audio.track) {
         delete state.subs.autoAttempts[fuente + ':' + chosen.source_id + ':' + audioTrack];
-        prepararSubtitulos(); return;
+        prepararSubtitulos(); actualizarPanelSubs(); return;
       }
       if (data.pending) {
         state.subs.serverPending = true; state.subs.preparationState = data.state || 'searching';
         state.subs.status = data.message || 'Buscando otras alternativas…';
-        prepararSubtitulos(); return;
+        prepararSubtitulos(); actualizarPanelSubs(); return;
       }
       if (data.changed && data.item) {
         data.item.key = data.item.key || chosen.key || null;
@@ -3305,6 +3344,7 @@
         state.subs.cues = []; el('subtitle').textContent = '';
       }
       state.subs.status = data.message || 'subtítulos sincronizados';
+      actualizarPanelSubs();
       if (!automatic) {
         trabajando(state.subs.status, true);
         window.setTimeout(function () { trabajando(''); }, 5000);
@@ -3312,11 +3352,14 @@
     }, function (mensaje) {
       if (gen !== state.generacion || syncRequestId !== state.subs.syncRequestId) return;
       state.subs.syncing = false;
-      if (state.subs.list[state.subs.track] !== chosen || revision !== state.subs.manualRevision) return;
+      if (state.subs.list[state.subs.track] !== chosen || revision !== state.subs.manualRevision) {
+        actualizarPanelSubs(); return;
+      }
       state.subs.status = mensaje || 'no se pudieron sincronizar los subtítulos';
       if (chosen.validation_required && !chosen.verified && !chosen.manual_only) {
         state.subs.cues = []; el('subtitle').textContent = '';
       }
+      actualizarPanelSubs();
       if (!automatic) {
         trabajando(state.subs.status, true);
         window.setTimeout(function () { trabajando(''); }, 5000);
@@ -3380,7 +3423,11 @@
   }
 
   function applySubtitleStyle(raised) {
-    el('subtitle').className = 'subtitle subtitle-' + state.subs.style + (raised ? ' raised' : '');
+    var panel = state.menu >= 0 && state.menuTipo === 'subs';
+    el('subtitle').className = 'subtitle subtitle-' + state.subs.style +
+      (panel ? ' con-panel' : raised ? ' raised' : '');
+    el('subtitle').style.visibility = panel && state.seccionSubs === 2 ? 'hidden' : '';
+    el('subtitle-preview').hidden = !panel || state.seccionSubs !== 2;
   }
 
   /* Audio embebido y subtítulos externos son responsabilidades distintas. */
@@ -3398,24 +3445,31 @@
       if (state.audio.error) options.push({ label: 'Reintentar lectura de audio', buscarAudio: true });
       return options;
     }
+    if (state.seccionSubs === 2) {
+      for (var s = 0; s < CAPTION_STYLES.length; s++) {
+        options.push({ label: CAPTION_STYLES[s].label, captionStyle: CAPTION_STYLES[s].id });
+      }
+      return options;
+    }
+    if (state.seccionSubs === 1) {
+      var chosen = state.subs.list[state.subs.track];
+      if (!chosen) return [{ label: 'Elige una pista para ajustar la sincronización.', disabled: true }];
+      if (chosen.source_id) {
+        options.push({ label: state.subs.syncing ? 'Sincronizando…' : 'Sincronizar automáticamente',
+                       autoSync: true, disabled: state.subs.syncing });
+      }
+      options.push({ ajuste: true });
+      options.push({ label: 'Restablecer a 0,0 s', reset: true });
+      return options;
+    }
     for (var i = 0; i < state.subs.list.length; i++) {
       options.push({ label: (state.subs.list[i].label || ('Español ' + (i + 1))) +
         (state.subs.list[i].manual_only ? ' · sincronía sin comprobar' :
           state.subs.list[i].validation_required && !state.subs.list[i].verified ? ' · sin confirmar' : ''), pick: i });
     }
     options.push({ label: 'Sin subtítulos', pick: -1 });
-    options.push({ label: state.subs.serverPending ? 'Buscando alternativas…' : 'Volver a buscar subtítulos',
+    options.push({ label: state.subs.serverPending || state.buscandoSubs ? 'Buscando alternativas…' : 'Buscar más subtítulos',
       buscar: true, disabled: !!state.subs.serverPending || state.buscandoSubs });
-    var chosen = state.subs.list[state.subs.track];
-    if (chosen && chosen.source_id) {
-      options.push({ label: state.subs.syncing ? 'Sincronizando…' : 'Sincronizar automáticamente', autoSync: true });
-    }
-    options.push({ label: 'Atrasar el texto 0,5 s', shift: -500 });
-    options.push({ label: 'Adelantar el texto 0,5 s', shift: 500 });
-    options.push({ label: 'Centrar el texto', shift: 0, reset: true });
-    for (var s = 0; s < CAPTION_STYLES.length; s++) {
-      options.push({ label: CAPTION_STYLES[s].label, captionStyle: CAPTION_STYLES[s].id });
-    }
     return options;
   }
 
@@ -3529,18 +3583,114 @@
   function openMenu(tipo) {
     if (!state.playing) return;
     state.menuTipo = tipo || 'subs';
-    state.menu = 0; renderMenu(); el('subs').hidden = false;
+    el('subs').hidden = false;
+    if (state.menuTipo === 'subs') { cambiarSeccionSubs(0); return; }
+    state.menu = 0; renderMenu();
   }
 
-  function closeMenu() { state.menu = -1; el('subs').hidden = true; }
+  function closeMenu() {
+    state.menu = -1; el('subs').hidden = true;
+    state.seccionSubs = 0; state.ajustando = false;
+    applySubtitleStyle(!el('controls').hidden);
+  }
+
+  var SECCIONES_SUBS = ['Pistas', 'Sincronización', 'Estilo'];
+
+  function cambiarSeccionSubs(indice) {
+    if (indice < 0 || indice >= SECCIONES_SUBS.length) return;
+    state.seccionSubs = indice; state.ajustando = false; state.menu = 0;
+    var options = menuOptions();
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].pick === state.subs.track || options[i].captionStyle === state.subs.style) state.menu = i;
+    }
+    renderMenu();
+  }
+
+  function pestanaSubs(indice) {
+    var tab = document.createElement('span');
+    tab.className = indice === state.seccionSubs ? 'activa' : '';
+    tab.textContent = SECCIONES_SUBS[indice];
+    tab.onclick = function () { cambiarSeccionSubs(indice); };
+    return tab;
+  }
+
+  function filaAjuste(line) {
+    var ms = state.subs.sync;
+    var valor = ms ? numeroVersion(Math.abs(ms) / 1000, 1) + ' s ' + (ms > 0 ? 'antes' : 'después') : 'Sin ajuste';
+    line.className += ' ajuste' + (state.ajustando ? ' editando' : '');
+    line.innerHTML = '<small>Ajuste manual · Pasos de 0,5 s</small><strong>' + valor + '</strong>' +
+      '<div class="regla"><i style="left:' + Math.max(0, Math.min(100, 50 - ms / 100)) + '%"></i></div>';
+    // El reloj suma el desfase al tiempo del video. Un valor positivo adelanta el texto.
+    var antes = document.createElement('span'), despues = document.createElement('span');
+    antes.textContent = 'Antes'; despues.textContent = 'Después';
+    antes.className = 'antes'; despues.className = 'despues';
+    antes.onclick = function (event) { event.stopPropagation(); ajustarTexto(state.subs.sync + 500); };
+    despues.onclick = function (event) { event.stopPropagation(); ajustarTexto(state.subs.sync - 500); };
+    line.appendChild(antes); line.appendChild(despues);
+  }
+
+  function actualizarPanelSubs() {
+    if (state.menu >= 0 && state.menuTipo === 'subs') renderMenu();
+  }
+
+  function renderPanelSubs(host, options) {
+    var previousTop = host.className === 'menu menu-subtitulos' && el('lista-subs') ? el('lista-subs').scrollTop : 0;
+    host.className = 'menu menu-subtitulos';
+    host.innerHTML = '<h2><span>CC</span>Subtítulos</h2>';
+    var tabs = document.createElement('div'), lista = document.createElement('div');
+    tabs.className = 'pestanas-subs'; lista.id = 'lista-subs'; lista.className = 'lista-subs';
+    for (var t = 0; t < SECCIONES_SUBS.length; t++) tabs.appendChild(pestanaSubs(t));
+    host.appendChild(tabs);
+    if (!state.seccionSubs && state.subs.status && (!state.subs.list.length || state.subs.serverPending ||
+        (state.subs.track >= 0 && !state.subs.cues.length))) {
+      var status = document.createElement('div');
+      status.className = 'estado-subs'; status.textContent = state.subs.status;
+      host.appendChild(status);
+    }
+    host.appendChild(lista);
+    // Una respuesta tardía puede reducir la lista o dejar la pista sin ajustes.
+    state.menu = Math.min(state.menu, options.length - 1);
+    var current = options[state.menu];
+    if (!current.ajuste) state.ajustando = false;
+    for (var i = 0; i < options.length; i++) {
+      var option = options[i], line = document.createElement('div');
+      var active = option.pick === state.subs.track || option.captionStyle === state.subs.style;
+      line.className = 'menu-item' + (active ? ' on' : '') + (i === state.menu ? ' focus' : '') +
+        (option.disabled ? ' inactiva' : '');
+      conPunteroMenu(line, i);
+      if (option.ajuste) filaAjuste(line);
+      else {
+        var prefix = '';
+        if (option.captionStyle) prefix = '<span class="caption-sample caption-sample-' +
+          escape(option.captionStyle) + '">Aa</span>';
+        if (option.autoSync) prefix = '<i class="onda"></i>';
+        if (option.buscar) { line.className += ' buscar-subs'; prefix = '<i class="lupa"></i>'; }
+        line.innerHTML = prefix + '<span class="nombre">' + escape(option.label) + '</span>' +
+          (active ? ICON.check : option.autoSync ? '›' : '');
+      }
+      lista.appendChild(line);
+    }
+    var pie = document.createElement('div');
+    pie.className = 'ayuda-subs';
+    pie.textContent = state.ajustando ? '← →  Ajustar      OK  Listo      Volver' :
+      '← →  Secciones     ↑ ↓  Opciones     ' + (current.ajuste ? 'OK  Ajustar' : current.disabled ? 'Volver' : 'OK  Elegir');
+    host.appendChild(pie);
+    var foco = lista.children[state.menu];
+    // Evitar que la fila se mueva bajo el puntero al recibir el foco.
+    lista.scrollTop = Math.min(foco.offsetTop, Math.max(previousTop,
+      foco.offsetTop + foco.offsetHeight - lista.clientHeight));
+    if (current.captionStyle) el('subtitle-preview').className = 'subtitle con-panel subtitle-' + current.captionStyle;
+    applySubtitleStyle(false);
+  }
 
   function renderMenu() {
     var options = menuOptions(), host = el('subs');
-    var versiones = state.menuTipo === 'versiones', audio = state.menuTipo === 'audio';
+    if (state.menuTipo === 'subs') { renderPanelSubs(host, options); return; }
+    var versiones = state.menuTipo === 'versiones';
     host.className = 'menu' + (versiones ? ' menu-versiones' : '');
     host.innerHTML = '';
     var title = document.createElement('h2');
-    title.textContent = versiones ? 'Versión del video' : audio ? 'Audio' : 'Subtítulos';
+    title.textContent = versiones ? 'Versión del video' : 'Audio';
     var sub = document.createElement('div'); sub.className = 'sub';
     var audioActual = '';
     for (var a = 0; a < state.audio.list.length; a++) {
@@ -3549,26 +3699,16 @@
       }
     }
     sub.textContent = versiones ? 'Fuentes válidas: 1080p estable, luego 720p y alternativas sin medir' :
-      audio ? (audioActual ? 'En reproducción: ' + audioActual +
-        (state.audio.list.length < 2 ? ' · Sin alternativas disponibles' : '') : state.audio.status) :
-        (state.subs.status || (state.buscandoSubs ? 'buscando subtítulos…' : 'sin pista')) +
-        (state.subs.sync ? '  ·  desfase ' + (state.subs.sync > 0 ? '+' : '') +
-         (state.subs.sync / 1000).toFixed(1) + ' s' : '');
+      (audioActual ? 'En reproducción: ' + audioActual +
+        (state.audio.list.length < 2 ? ' · Sin alternativas disponibles' : '') : state.audio.status);
     host.appendChild(title); host.appendChild(sub);
     for (var i = 0; i < options.length; i++) {
       var line = document.createElement('div');
-      var active = versiones
-        ? options[i].fuente === state.attempt
-        : (options[i].audio !== undefined ? options[i].audio === state.audio.track :
-           options[i].captionStyle !== undefined ? options[i].captionStyle === state.subs.style :
-           options[i].pick !== undefined && options[i].pick === state.subs.track);
+      var active = versiones ? options[i].fuente === state.attempt : options[i].audio === state.audio.track;
       line.className = 'menu-item' + (active ? ' on' : '') + (i === state.menu ? ' focus' : '');
       line.innerHTML = ICON.check + (versiones
         ? contenidoVersion(options[i], i, active)
-        : options[i].captionStyle
-          ? '<span class="caption-sample caption-sample-' + escape(options[i].captionStyle) + '">Aa</span>' +
-            '<span>' + escape(options[i].label) + '</span>'
-          : '<span>' + escape(options[i].label) + '</span>');
+        : '<span>' + escape(options[i].label) + '</span>');
       conPunteroMenu(line, i);
       host.appendChild(line);
     }
@@ -3612,9 +3752,14 @@
       saveProgress(false);
       renderMenu(); return;
     }
+    if (option.ajuste) { state.ajustando = !state.ajustando; renderMenu(); }
+    if (option.reset) ajustarTexto(0);
+  }
+
+  function ajustarTexto(ms) {
     state.subs.manualRevision++;
     state.subs.manual = true; state.subs.restore = null;
-    state.subs.sync = option.reset ? 0 : state.subs.sync + option.shift;
+    state.subs.sync = ms;
     saveProgress(false);
     paintSubtitle();
     renderMenu();
@@ -3779,7 +3924,7 @@
     detenerAvance();
     state.controlsUntil = 0; state.zone = 'none';
     el('bar').className = 'bar';
-    el('scrub-time').hidden = true;
+    ocultarDestino();
     el('player-strip').hidden = true;
     el('controls').hidden = true;
     applySubtitleStyle(false);
@@ -3884,7 +4029,8 @@
         state.playing.nextSubtitles = true;
         api('playback/subtitles/next', 'POST', { source_id: state.playing.source }, function () {}, function () {});
       }
-      var visible = !(Date.now() > state.controlsUntil && state.menu < 0);
+      var visible = !(Date.now() > state.controlsUntil && state.menu < 0) ||
+        !!(state.salto && state.salto.mostrarDestino);
       if (!visible && (state.zone !== 'none' || !el('controls').hidden)) ocultarControles();
       else {
         el('controls').hidden = !visible || state.zone === 'episodes' || state.zone === 'seasons';
@@ -3949,6 +4095,15 @@
       return;
     }
     if (state.menu >= 0) {                      // el menú manda mientras está abierto
+      if (state.menuTipo === 'subs') {
+        if (code === KEY_LEFT || code === KEY_RIGHT) {
+          var paso = code === KEY_LEFT ? -1 : 1;
+          if (state.ajustando) ajustarTexto(state.subs.sync - paso * 500);
+          else cambiarSeccionSubs(state.seccionSubs + paso);
+          return;
+        }
+        if (state.ajustando && inList(KEY_BACK, code)) { state.ajustando = false; renderMenu(); return; }
+      }
       var total = menuOptions().length;
       if (code === KEY_DOWN && state.menu < total - 1) { state.menu++; renderMenu(); }
       else if (code === KEY_UP && state.menu > 0) { state.menu--; renderMenu(); }

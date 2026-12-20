@@ -191,6 +191,7 @@
 <div id="player" class="screen player" hidden>
   <video id="video" preload="none"></video>
   <div id="subtitle" class="subtitle"></div>
+  <div id="subtitle-preview" class="subtitle" hidden>¿Tú también viste la señal?</div>
   <div id="player-brand" class="overlay-brand">
     <svg class="brand-mark" width="96" height="96" viewBox="0 0 100 100">
       <path d="M69,34 A19,19 0 1 0 48.34,52.93" fill="none" stroke="#e53d49" stroke-width="15" stroke-linecap="round"/>
@@ -239,10 +240,14 @@
       <div id="bar-ready"></div>
       <div id="bar-fill"></div>
       <div id="bar-dot"></div>
-      <div id="scrub-time" class="scrub-time" hidden></div>
+      <div id="scrub-indicator" hidden>
+        <div id="scrub-action"></div>
+        <span id="scrub-time"></span>
+      </div>
     </div>
     <div class="times"><span id="elapsed">0:00</span><span id="total">--:--</span></div>
     <div id="acciones" class="acciones"></div>
+    <div id="scrub-help"><b>OK</b> Confirmar <span>· &nbsp; Volver para cancelar</span></div>
   </div>
 </div>
 

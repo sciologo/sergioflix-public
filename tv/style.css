@@ -475,8 +475,36 @@ img { border: 0; }
 #bar-dot { position: absolute; top: 50%; left: 0; width: 20px; height: 20px; margin: -10px 0 0 -10px;
            border-radius: 50%; background: #e53d49; transition: transform 140ms ease; }
 .bar.focus #bar-dot { transform: scale(1.5); box-shadow: 0 0 0 6px rgba(229,61,73,.3), 0 0 16px rgba(229,61,73,.9); }
-.scrub-time { position: absolute; bottom: 34px; transform: translateX(-50%); background: #fff; color: #17171a;
-              font-size: 24px; font-weight: 700; padding: 6px 16px; border-radius: 8px; white-space: nowrap; }
+/* El mismo indicador acompaña la exploración y la espera de imagen. */
+.explorando .player-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#scrub-indicator { position: absolute; bottom: 3.7vh; transform: translateX(-50%);
+                   background: #111217; border: 1px solid #484850; border-radius: 2.5vh;
+                   width: 25%; padding: 1.7vh 0; text-align: center;
+                   box-shadow: 0 1vh 3vh rgba(0,0,0,.35); white-space: nowrap; }
+#scrub-action { font-size: 2.5vh; color: #d9d8df; line-height: 1.4; }
+#scrub-time { font-size: 3.9vh; line-height: 1.2; color: #fff; font-weight: 700; }
+.adelante #scrub-time:before, .atras #scrub-time:before {
+  content: ''; display: inline-block; width: 1.6vh; height: 1.6vh; margin: 0 3.6vh .2vh 0;
+  border-top: .44vh solid #ff5866; border-right: .44vh solid #ff5866;
+  box-shadow: .85vh -.85vh #111217, 1.29vh -1.29vh #ff5866; transform: rotate(45deg); }
+.atras #scrub-time:before { transform: rotate(-135deg); margin: 0 2.4vh .2vh 1.2vh; }
+.explorando .bar { height: 1vh; }
+.explorando .bar #bar-dot { width: 2vh; height: 2vh; margin: -1.6vh; transform: none;
+                        background: white; border: .6vh solid #ff394e; box-shadow: 0 0 2vh #ff394e; }
+/* Puntos de luz en la propia barra. El centro del video queda libre. */
+.adelante #bar-dot:before, .atras #bar-dot:before {
+  content: ''; position: absolute; width: .45vh; height: .45vh; top: .8vh; left: .8vh; border-radius: 50%;
+  color: #ff6475; box-shadow: -2vh -.7vh, -2.6vh .9vh, -3vh -.3vh, -3.6vh -1vh, -4vh .7vh,
+    -4.7vh -.2vh, -5.2vh -.7vh, -5.7vh .5vh, -6.5vh .2vh, -7vh -.6vh, -8vh .4vh, -9vh -.3vh;
+  animation: estela-barra 740ms ease-in-out infinite alternate; }
+.atras #bar-dot:before { transform: scaleX(-1); }
+@keyframes estela-barra { from { opacity: .4; } to { opacity: 1; } }
+#scrub-help { display: none; height: 60px; font-size: 2.45vh; align-items: center; justify-content: center; }
+#scrub-help b { border: 1px solid #bbbcc6; border-radius: .9vh; padding: .5vh 1.2vh; margin-right: 1.6vh; }
+#scrub-help span { margin-left: 2vh; color: #babac4; }
+.confirmar #acciones { display: none; }
+.confirmar #scrub-help { display: flex; }
+.esperando #acciones { visibility: hidden; }
 .times { display: flex; justify-content: space-between; font-size: 20px; color: #cfced4; margin: 14px 0 22px; }
 
 /* Aviso de trabajo: pequeño, arriba, sin tapar la imagen. Que algo tarde es normal;
@@ -516,6 +544,60 @@ img { border: 0; }
 .caption-sample-clean { background: #2b2a30; text-shadow: none; }
 .caption-sample-floating { border: 1px solid #777680; background: rgba(12,12,15,.78);
                            box-shadow: 0 4px 10px rgba(0,0,0,.55); }
+
+/* Panel lateral. Solo se desplaza la lista, las pestañas y el mando quedan fijos. */
+.menu-subtitulos:not([hidden]) ~ #controls { visibility: hidden; }
+.subtitle.con-panel { left: 3%; right: 43.5%; bottom: 14%; font-size: 4.25vh; }
+.subtitle.con-panel:empty { display: none; }
+.menu.menu-subtitulos { top: 5.8%; bottom: 5.8%; right: 3.3%; width: 37.6%; min-width: 0;
+  max-width: none; max-height: none; box-sizing: border-box; display: flex; flex-direction: column;
+  overflow: hidden; padding: 4.2vh 3vh 3.4vh; border: 1px solid #3d3e45;
+  border-radius: 3.5vh; background: rgba(15,16,21,.98); }
+.menu-subtitulos h2 { margin: 0 1.6vh 3vh; display: flex; align-items: center; font-size: 4.45vh; }
+.menu-subtitulos h2 span { font-size: 2.15vh; margin-right: 2.4vh; letter-spacing: .12vh;
+  border: .25vh solid #ff5360; padding: .15vh .45vh; border-radius: .7vh; color: #ff5360; }
+.pestanas-subs { display: flex; justify-content: space-between; padding: 0 1.4vh; margin: 0 .7vh;
+  border-bottom: 1px solid #37373f; font-size: 2.75vh; color: #b5b5c0; }
+.pestanas-subs span { cursor: pointer; padding: 2vh 1.6vh; border-bottom: .52vh solid transparent; }
+.pestanas-subs .activa { color: white; border-color: #ff5866; font-weight: 600; }
+.lista-subs { position: relative; margin: 3.4vh 0 2vh; flex: 1; min-height: 0; overflow-y: auto; }
+.lista-subs::-webkit-scrollbar { width: .5vh; }
+.lista-subs::-webkit-scrollbar-thumb { background: #55555e; border-radius: 1vh; }
+.estado-subs, .ayuda-subs, .ajuste small { font-size: 2.32vh; color: #babac6; }
+.estado-subs { padding: 2vh 2vh 0; max-height: 6vh; overflow: hidden; }
+.ayuda-subs { margin: 0 1vh; padding-top: 2.6vh; border-top: 1px solid #37373f;
+  white-space: pre; text-align: center; }
+.menu-subtitulos .menu-item { position: relative; box-sizing: border-box; border: .28vh solid transparent;
+  border-radius: 1.8vh; min-height: 8.8vh; margin-bottom: 1vh; padding: 1.5vh 2.8vh; font-size: 2.95vh; }
+.menu-subtitulos .menu-item.focus { transform: none; background: #341d25; border-color: #ff5866; }
+.menu-subtitulos .nombre { flex: 1; min-width: 0; word-wrap: break-word; }
+.menu-subtitulos .on { color: white; font-weight: 600; }
+.menu-subtitulos .inactiva { color: #b4b3bd; }
+.menu-subtitulos .icon { width: 3.8vh; height: 3.8vh; margin: 0 0 0 1vh; }
+.menu-subtitulos .icon path { fill: #ff5866; }
+.menu-subtitulos .caption-sample { width: 6.8vh; margin-right: 2.5vh; font-size: 2.65vh; }
+.menu-subtitulos .buscar-subs { margin-top: 4.2vh; font-size: 2.75vh; }
+.buscar-subs:before { content: ''; position: absolute; left: 1vh; right: 1vh; top: -2vh; border-top: 1px solid #37373f; }
+.buscar-subs .lupa { width: 2vh; height: 2vh; margin: -.5vh 3vh 0 0; position: relative;
+  border: .3vh solid #ceceda; border-radius: 50%; }
+.lupa:after { content: ''; position: absolute; width: 1.65vh; height: .34vh; background: #ceceda;
+  left: 1.6vh; top: 2.2vh; transform: rotate(45deg); }
+.onda { position: relative; width: .4vh; height: 4vh; margin: 0 4vh 0 1.6vh; background: #ff5866; }
+.onda:before, .onda:after { content: ''; position: absolute; width: 100%; top: 20%; height: 60%;
+  box-shadow: -.8vh 0 #ff5866, .8vh 0 #ff5866; }
+.onda:after { top: 35%; height: 30%; box-shadow: -1.6vh 0 #ff5866, 1.6vh 0 #ff5866; }
+.menu-subtitulos .ajuste { display: block; text-align: center; height: 27vh; margin: 3vh 0; background: #1a1a20; }
+.menu-subtitulos .ajuste.editando { background: #271a20; border-color: #ff5866; }
+.ajuste strong { display: block; font-size: 3.5vh; margin: 2.4vh 0; }
+.ajuste .regla { width: 52%; height: 1.45vh; margin: auto; position: relative;
+  background: repeating-linear-gradient(to right, #a4a3ab 0, #a4a3ab .22vh, transparent .22vh, transparent 5%); }
+.regla i { position: absolute; margin-left: -.325vh; top: -1.3vh; height: 4vh; width: .65vh; border-radius: 1vh; background: #ff5866; }
+.ajuste span { position: absolute; bottom: 3vh; width: 22%; padding: 1vh; font-size: 2.5vh; }
+.ajuste .antes { left: 1vh; }
+.ajuste .despues { right: 1vh; }
+.ajuste span:before { display: block; font-size: 5vh; margin-bottom: 1vh; }
+.ajuste .antes:before { content: '‹'; }
+.ajuste .despues:before { content: '›'; }
 
 /* Cuatro tarjetas por versión, con cifras legibles a distancia. Flex y márgenes
    funcionan en Chromium 47; no usar grid, gap ni variables CSS en estas TV. */

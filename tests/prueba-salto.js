@@ -317,10 +317,10 @@ tv.posicion = 600;
 llamadasAntes = servidor.llamadas.length;
 saltar(1200000);                      // minuto 20
 avanzar(400);
-comprobar('mientras comprueba, el aviso dice a dónde va',
-          doc.getElementById('trabajo').hidden === false &&
-          doc.getElementById('trabajo-texto').textContent.indexOf('20:00') >= 0,
-          doc.getElementById('trabajo-texto').textContent);
+comprobar('mientras comprueba, el destino está en la barra sin aviso encima de la imagen',
+          doc.getElementById('trabajo').hidden && !doc.getElementById('scrub-indicator').hidden &&
+          doc.getElementById('scrub-action').textContent === 'Avanzando a' &&
+          doc.getElementById('scrub-time').textContent === '20:00');
 avanzar(3000);
 var pedidos = servidor.llamadas.slice(llamadasAntes).filter(function (l) { return l.url.indexOf('playback/cast') >= 0; });
 comprobar('un salto ignorado por el televisor se le pide al equipo',
@@ -340,8 +340,8 @@ tv.corriendo = false;
 saltar(2400000);                      // minuto 40
 avanzar(600);                         // una vuelta de reloj, para que se pinte
 comprobar('la barra se queda en el destino durante el salto',
-          doc.getElementById('elapsed').textContent === '40:00',
-          doc.getElementById('elapsed').textContent);
+          doc.getElementById('scrub-time').textContent === '40:00' &&
+          !doc.getElementById('scrub-indicator').hidden && parseFloat(doc.getElementById('bar-dot').style.left) > 0);
 
 // -------------------------------------------------- 4. no se encadenan los saltos
 llamadasAntes = servidor.llamadas.length;
@@ -633,21 +633,33 @@ comprobar('cambiar audio pide esa pista sin perder el punto de la película',
 comprobar('el selector de audio se cierra al aplicar', doc.getElementById('subs').hidden === true);
 
 app.abrirSubtitulos();
-var filasSubtitulos = doc.getElementById('subs').children;
-var filaAmarilla = -1;
-for (var fila = 2; fila < filasSubtitulos.length; fila++) {
-  if (filasSubtitulos[fila].innerHTML.indexOf('Amarillo con borde') >= 0) filaAmarilla = fila;
-}
-comprobar('subtítulos ofrece estilos visuales sin mezclar opciones de audio',
-          filaAmarilla >= 2 && doc.getElementById('subs').innerHTML.indexOf('Hindi') < 0,
-          doc.getElementById('subs').innerHTML);
-app.state.menu = filaAmarilla - 2;
-app.chooseMenu();
+comprobar('el panel abre en Pistas y separa búsqueda, sincronización y estilos',
+          app.state.seccionSubs === 0 && doc.getElementById('subs').className.indexOf('menu-subtitulos') >= 0 &&
+          app.menuOptions().every(function (o) { return o.pick !== undefined || o.buscar; }) &&
+          app.menuOptions().some(function (o) { return o.buscar; }));
+tecla(39); tecla(39);
+comprobar('Estilo solo ofrece los cinco estilos de subtítulos',
+          app.menuOptions().length === 5 && app.menuOptions().every(function (o) { return o.captionStyle; }));
+tecla(40);
+comprobar('recorrer los estilos muestra una vista previa sin cambiar la preferencia',
+          !doc.getElementById('subtitle-preview').hidden &&
+          doc.getElementById('subtitle-preview').className.indexOf('subtitle-yellow-outline') >= 0 &&
+          app.state.subs.style === 'white-outline' && !guardadoLocal['sergioflix.caption-style']);
+tecla(13);
 comprobar('el estilo elegido se aplica y queda guardado',
           doc.getElementById('subtitle').className.indexOf('subtitle-yellow-outline') >= 0 &&
           guardadoLocal['sergioflix.caption-style'] === 'yellow-outline',
           doc.getElementById('subtitle').className);
-tecla(10009); // cerrar el menú antes de la siguiente prueba
+tecla(40); tecla(10009);
+comprobar('Volver oculta la muestra y conserva el último estilo confirmado',
+          doc.getElementById('subtitle-preview').hidden && !doc.getElementById('subtitle').style.visibility &&
+          app.state.subs.style === 'yellow-outline');
+app.abrirSubtitulos();
+comprobar('al reabrir se vuelve a Pistas', app.state.seccionSubs === 0);
+tecla(39);
+comprobar('sin pista activa el panel orienta al usuario y bloquea la sincronización',
+          app.state.subs.track === -1 && app.menuOptions().length === 1 && app.menuOptions()[0].disabled);
+tecla(10009);
 
 // ------------------------------------- 12. subtítulos que el equipo no alcanzó a traer
 /* Buscar subtítulos no puede retrasar el arranque, pero tampoco perderse en silencio:
@@ -1777,11 +1789,18 @@ servidor.responder = function (url) {
   return { status: 200, body: {} };
 };
 app.loadSubtitles([{ url: 'http://equipo/original.vtt', source_id: 'SUB-ORIGINAL' }]); avanzar(2700);
-app.state.menuTipo = 'subs';
-app.state.menu = app.menuOptions().findIndex(function (option) { return option.shift === -500; });
-app.chooseMenu(); avanzar(2000);
+app.show('player'); app.abrirSubtitulos(); tecla(39); tecla(40); tecla(13); tecla(39); avanzar(2000);
 comprobar('una corrección manual tiene prioridad sobre el cálculo automático en curso',
           app.state.subs.list.length === 1 && app.state.subs.sync === -500);
+tecla(37); tecla(37);
+comprobar('Antes adelanta el texto en pasos de medio segundo sin cambiar de pestaña',
+          app.state.ajustando && app.state.seccionSubs === 1 && app.state.subs.sync === 500);
+tecla(10009);
+comprobar('Volver sale del ajuste manual y permite recorrer las secciones',
+          !app.state.ajustando && app.state.menu >= 0);
+tecla(40); tecla(13);
+comprobar('Restablecer devuelve el desfase a cero', app.state.subs.sync === 0);
+tecla(10009);
 
 pendientes = [];
 app.loadSubtitles([{ url: 'http://equipo/original.vtt', source_id: 'SUB-ORIGINAL' }]); avanzar(2700);
@@ -1822,7 +1841,7 @@ prepararSalto();
 tv.posicion = 60;
 app.saltarA(1820000); avanzar(1000);
 comprobar('cambiar el reloj sin volver a correr no confirma un salto local',
-          app.state.salto !== null && !doc.getElementById('trabajo').hidden);
+          app.state.salto !== null && !doc.getElementById('scrub-indicator').hidden);
 app.saveProgress();
 comprobar('un destino aún congelado no reemplaza el progreso guardado',
           servidor.llamadas.filter(function (l) { return l.url.indexOf('playback/progress') >= 0; }).length === 0);
@@ -1966,7 +1985,8 @@ prepararConfirmacionSalto(false, false);
 video.disparar('waiting'); avanzar(2500); app.paintSubtitle();
 comprobar('el avance real en el destino cierra el salto aunque falte el evento de fin de carga',
           !app.state.salto && !app.state.esperando && !app.state.playing.posicionSinConfirmar &&
-          doc.getElementById('trabajo').hidden && peticionesSalto().length === 1);
+          doc.getElementById('trabajo').hidden && doc.getElementById('scrub-indicator').hidden &&
+          peticionesSalto().length === 1);
 comprobar('cerrar el salto restaura los subtítulos y permite guardar el punto confirmado',
           doc.getElementById('subtitle').textContent === 'Subtítulo del destino');
 app.saveProgress();
@@ -2345,22 +2365,28 @@ comprobar('un toque de retroceso conserva la precisión de diez segundos', app.s
 
 prepararAvance(); bajarTecla(39); avanzar(800);
 comprobar('mantener el mando activa el nivel 3x y lo muestra junto al destino',
-  doc.getElementById('scrub-time').textContent.indexOf('3×') >= 0);
+  doc.getElementById('scrub-action').textContent.indexOf('3×') >= 0);
 var inicioTramo = app.state.scrub; avanzar(1000);
 comprobar('el nivel 3x recorre treinta segundos por segundo de pulsación', Math.abs(app.state.scrub - inicioTramo - 30000) < 1);
 avanzar(900); inicioTramo = app.state.scrub; avanzar(1000);
 comprobar('la pulsación sostenida sube a 6x y duplica el recorrido',
-  doc.getElementById('scrub-time').textContent.indexOf('6×') >= 0 && Math.abs(app.state.scrub - inicioTramo - 60000) < 1);
+  doc.getElementById('scrub-action').textContent.indexOf('6×') >= 0 && Math.abs(app.state.scrub - inicioTramo - 60000) < 1);
 avanzar(1500); inicioTramo = app.state.scrub; avanzar(1000);
 comprobar('la pulsación sostenida llega a 10x con recorrido de cien segundos por segundo',
-  doc.getElementById('scrub-time').textContent.indexOf('10×') >= 0 && Math.abs(app.state.scrub - inicioTramo - 100000) < 1);
+  doc.getElementById('scrub-action').textContent.indexOf('10×') >= 0 && Math.abs(app.state.scrub - inicioTramo - 100000) < 1);
+avanzar(2000); inicioTramo = app.state.scrub; avanzar(1000);
+comprobar('después de ocho segundos el nivel 20x recorre doscientos segundos por segundo',
+  doc.getElementById('scrub-action').textContent === 'Avanzar 20×' && app.state.scrub - inicioTramo === 200000);
+avanzar(2000); inicioTramo = app.state.scrub; avanzar(1000);
+comprobar('después de once segundos el nivel 30x recorre trescientos segundos por segundo',
+  doc.getElementById('scrub-action').textContent === 'Avanzar 30×' && app.state.scrub - inicioTramo === 300000);
 comprobar('explorar a cualquier velocidad no solicita conversiones ni mueve el video', saltosAvance().length === 0 && tv.posicion === 120);
 app.saveProgress(false); avanzar(100);
 var progresoExploracion = servidor.llamadas.filter(function (call) { return call.url.indexOf('playback/progress') >= 0; }).pop();
 comprobar('el destino explorado nunca reemplaza el progreso real', progresoExploracion.cuerpo.position_ms === 120000);
 soltarTecla(39); var destinoHold = app.state.scrub; avanzar(1400);
 comprobar('soltar detiene inmediatamente el cursor y retira la velocidad',
-  app.state.scrub === destinoHold && !app.state.scrubHold && doc.getElementById('scrub-time').textContent.indexOf('×') < 0);
+  app.state.scrub === destinoHold && !app.state.scrubHold && doc.getElementById('scrub-action').textContent.indexOf('×') < 0);
 tecla(13);
 comprobar('OK realiza un único salto al destino final mediante la ruta existente',
   saltosAvance().length === 1 && saltosAvance()[0].cuerpo.position_ms === destinoHold);
@@ -2378,7 +2404,13 @@ comprobar('invertir el sentido reinicia la aceleración y el keyup anterior no l
   app.state.scrub === antesDeInvertir - 10000 && app.state.scrubHold && app.state.scrubHold.direction === -1);
 avanzar(800);
 comprobar('el retroceso sostenido también muestra el primer nivel con su dirección',
-  doc.getElementById('scrub-time').textContent.indexOf('« 3×') >= 0);
+  doc.getElementById('scrub-action').textContent.indexOf('Retroceder 3×') >= 0);
+avanzar(7500); inicioTramo = app.state.scrub; avanzar(1000);
+comprobar('retroceder también alcanza 20x', inicioTramo - app.state.scrub === 200000 &&
+  doc.getElementById('scrub-action').textContent === 'Retroceder 20×');
+avanzar(2000); inicioTramo = app.state.scrub; avanzar(1000);
+comprobar('retroceder también alcanza 30x sin mover el video', inicioTramo - app.state.scrub === 300000 &&
+  doc.getElementById('scrub-action').textContent === 'Retroceder 30×' && tv.posicion === 3600);
 soltarTecla(37);
 
 prepararAvance(); app.state.playing.total = 150000; tv.posicion = 140;
@@ -2409,6 +2441,11 @@ comprobar('confirmar un avance iniciado en pausa mantiene esa intención durante
   saltosAvance().length === 1 && app.state.salto.paused);
 prepararAvance(); tecla(412);
 comprobar('la tecla multimedia de retroceso también funciona desde el reproductor', app.state.scrub === 110000);
+tecla(13);
+comprobar('al retroceder el destino permanece en la barra sin aviso superior',
+  doc.getElementById('scrub-action').textContent === 'Retrocediendo a' &&
+  doc.getElementById('scrub-time').textContent === '1:50' && doc.getElementById('trabajo').hidden &&
+  doc.getElementById('controls').className.indexOf('atras') >= 0);
 
 console.log('\nPreparación y reloj de subtítulos\n');
 prepararAvance();
@@ -2746,7 +2783,8 @@ tecla(39);
 comprobar('el primer salto después de esperar con foco parte del minuto real', app.state.scrub === 12000);
 tv.posicion = 3; video.disparar('timeupdate');
 comprobar('mover el cursor conserva la previsualización sin adelantar el video',
-  doc.getElementById('elapsed').textContent === '0:12' && tv.posicion === 3 && saltosAvance().length === 0);
+  doc.getElementById('elapsed').textContent === '0:02' && doc.getElementById('scrub-time').textContent === '0:12' &&
+  doc.getElementById('scrub-action').textContent === 'Avanzar 10 s' && tv.posicion === 3 && saltosAvance().length === 0);
 tecla(10009); video.disparar('timeupdate');
 comprobar('cancelar la previsualización restaura de inmediato la posición reproducida',
   doc.getElementById('elapsed').textContent === '0:03' && app.state.zone === 'none');
