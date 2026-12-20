@@ -411,6 +411,15 @@ errores controlados, evitando cuerpos, claves y URLs privadas. PostgreSQL contie
 también el diario de reproducción. `private/`, `cache/`, `logs/`, `dist/` y las
 herramientas locales forman parte de la instalación, no del código público.
 
+### Navegación del catálogo en TV
+
+Los GET de `/api/collections`, `/api/library/continue` y `/api/library/favorites`
+aceptan `?compact=true` para excluir los episodios de cada tarjeta. Sin ese
+parámetro conservan la respuesta completa. La ficha de contenido sigue
+entregando todos los episodios. La TV mantiene la resolución de los afiches,
+prepara los de la fila siguiente y reutiliza la primera página de populares
+del día al entrar en Películas o Series desde Inicio.
+
 ## Operación, actualización y respaldo
 
 Antes de actualizar, conserva `.env`, `private/` y un respaldo de PostgreSQL. Estos

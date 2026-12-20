@@ -933,3 +933,24 @@ def test_spanish_synopsis_across_series_catalog_and_detail(monkeypatch):
         assert data["description"] == es and data["name"] == "Friends"
         items = browser.get("/api/catalog/series", headers=headers).json()["items"]
         assert items[0]["description"] == es
+
+
+def test_tv_compact_lists_are_opt_in_and_authenticated(monkeypatch):
+    def items(_, compact):
+        data = {"id": "tt1234567", "name": "Serie", "poster": "poster"}
+        if not compact:
+            data["episodes"] = [{"id": "tt1234567:1:1"}]
+        return [data]
+
+    monkeypatch.setattr("app.library.Library.favorites", items)
+    monkeypatch.setattr("app.library.Library.continuing", items)
+    monkeypatch.setattr("app.collections.shelves", lambda store, c: [{"items": items(store, c)}])
+    with client() as browser:
+        for path in ("/api/library/favorites", "/api/library/continue", "/api/collections"):
+            assert browser.get(path + "?compact=true").status_code == 401
+            for query in ("", "?compact=true"):
+                row = browser.get(path + query, headers={"X-API-Key": KEY}).json()["items"][0]
+                if path == "/api/collections":
+                    row = row["items"][0]
+                assert ("episodes" in row) == (not query)
+                assert row["poster"] == "poster"

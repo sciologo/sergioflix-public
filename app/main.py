@@ -576,9 +576,9 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         return Response(karaoke.placeholder(title, artist, True), media_type='image/svg+xml')
 
     @app.get('/api/collections',name='collections')
-    async def collections(actor=Depends(authorized)):
+    async def collections(compact: bool = False, actor=Depends(authorized)):
         from app.collections import shelves
-        rows = await run_in_threadpool(shelves,store)
+        rows = await run_in_threadpool(shelves, store, compact)
         return {"items": [{**row, "items": spanish.items(row["items"])} for row in rows]}
 
     @app.get('/api/content/{media_type}/{content_id}',name='content_detail')
@@ -590,8 +590,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         return {**spanish.item(detail),'playback':playback}
 
     @app.get('/api/library/favorites',name='favorites')
-    async def favorites(actor=Depends(authorized)):
-        return {'items':spanish.items(await run_in_threadpool(Library(store).favorites))}
+    async def favorites(compact: bool = False, actor=Depends(authorized)):
+        return {'items':spanish.items(await run_in_threadpool(Library(store).favorites, compact))}
 
     @app.put('/api/library/favorites/{content_id}',name='favorite_set')
     async def favorite_set(content_id:str,data:FavoriteRequest,actor=Depends(authorized)):
@@ -605,8 +605,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         return {'items':await run_in_threadpool(Library(store).progress_map)}
 
     @app.get('/api/library/continue',name='continue_watching')
-    async def continue_watching(actor=Depends(authorized)):
-        return {'items':spanish.items(await run_in_threadpool(Library(store).continuing))}
+    async def continue_watching(compact: bool = False, actor=Depends(authorized)):
+        return {'items':spanish.items(await run_in_threadpool(Library(store).continuing, compact))}
 
     async def prepare_ahead(actor,source_id):
         """Prepara en segundo plano; aprende contradicciones comprobadas del archivo.

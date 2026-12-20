@@ -3167,7 +3167,7 @@ app.state.rows = [{ title: 'Películas', items: [{ id: 'actual', title: 'Actual'
 app.state.row = 0; app.state.column = 0; app.state.homeZone = 'rows'; app.renderHome();
 var ultimosTV = [{ id: 'reciente', name: 'Reciente', progress: 0.4 }];
 servidor.responder = function (url, datos) {
-  if (url === '/api/library/continue') return { status: 200, body: { items: ultimosTV } };
+  if (url === '/api/library/continue?compact=true') return { status: 200, body: { items: ultimosTV } };
   return responderNormal(url, datos);
 };
 app.stopPlayback(true); avanzar(500);
@@ -3295,13 +3295,24 @@ avanzar(400);
 comprobar('la última respuesta abre la portada sin esperar al fin de la animación',
           indicadorMarca['aria-valuenow'] === '100' && indicadorMarca.hidden && marcaTV.hidden &&
           app.state.screen === 'home' && app.state.rows[0].items[0].id === 'tt-marca');
-var filasAntes = app.state.rows;
-app.activarNav(2); avanzar(100); tecla(10009);
+var filasAntes = app.state.rows, previasCine = servidor.llamadas.length;
+app.activarNav(2);
+comprobar('Películas reutiliza la página de Inicio sin solicitarla otra vez ni mostrar la espera',
+  app.state.screen === 'home' && app.state.section === 'movie' && servidor.llamadas.length === previasCine &&
+  app.state.rows[0] !== filasAntes[0] && app.state.rows[0].items[0].id === 'tt-marca');
+// Cambiar de día fuerza la ruta sin caché. Volver sigue cancelando la petición.
+global.Date = function () { return new DateOriginal(DateOriginal.now() + 86400000); };
+Date.UTC = DateOriginal.UTC; Date.now = DateOriginal.now;
+var filasCine = app.state.rows;
+app.activarNav(2); avanzar(100);
+comprobar('la primera consulta de otro día conserva Constelación', app.state.screen === 'brand' && !marcaTV.hidden);
+tecla(10009);
 var puntosAlVolver = puntosMarca;
 avanzar(1100);
 comprobar('Volver cancela las partículas y descarta el catálogo tardío',
           app.state.screen === 'home' && marcaTV.hidden && puntosMarca === puntosAlVolver &&
-          app.state.rows === filasAntes);
+          app.state.rows === filasCine, [app.state.screen, marcaTV.hidden, puntosMarca - puntosAlVolver, app.state.rows === filasCine].join());
+global.Date = DateOriginal;
 // El lanzador de Samsung no tiene conexión al servidor durante su arranque.
 ['marca.svg', 'nombre.svg'].forEach(function (archivo) {
   var local = fs.readFileSync(path.join(__dirname, '..', 'tizen', 'app', archivo), 'utf8');
@@ -3339,7 +3350,7 @@ var historialInicio = [reanudar];
 servidor.responder = function (url) {
   var result = {items: []};
   if (url === '/api/library/progress') result.items = {cine0:1, 'en-curso':0.4};
-  if (url === '/api/library/continue') result.items = historialInicio;
+  if (url === '/api/library/continue?compact=true') result.items = historialInicio;
   if (url.indexOf('/api/catalog/movie') === 0) result = {items:pelisInicio, next_skip:null};
   if (url.indexOf('/api/catalog/series') === 0) result = {items:seriesInicio, next_skip:null};
   if (url.indexOf('/api/content/') === 0) result = titulo(url.split('/').pop(),'movie');
@@ -3349,6 +3360,9 @@ function textoPortada() { return doc.getElementById('hero-title').textContent; }
 function abrirInicioTV() { doc.getElementById('brand-home').onclick(); avanzar(500); }
 var pasosTV = doc.getElementById('hero-steps');
 abrirInicioTV();
+comprobar('Inicio pide listas ligeras y deja los afiches lejanos para después',
+  servidor.llamadas.filter(function (x) { return x.url.indexOf('?compact=true') > 0; }).length === 3 &&
+  !doc.getElementById('card2_3').children[0].children[0].src);
 comprobar('Inicio prioriza cinco destacados sin ver y mezcla películas y series',
   app.state.homeZone === 'hero' && pasosTV.children.length === 5 && textoPortada() === 'Título serie0' &&
   pasosTV.children[1]['aria-label'] === 'Título cine1' && pasosTV.className === 'running');
@@ -3373,7 +3387,25 @@ comprobar('bajar contrae la portada y enseña el episodio y su progreso',
   doc.getElementById('hero-label').textContent === 'Temporada 2 · Episodio 4' &&
   doc.getElementById('card0_0').children[0].children[0].src === reanudar.background &&
   doc.getElementById('card0_0').children[2].textContent === 'T2 · E4');
-tecla(40); tecla(39); tecla(39); avanzar(500);
+comprobar('la siguiente fila prepara los afiches visibles y el vecino, sin cargar toda la lista',
+  doc.getElementById('card1_9').children[0].children[0].src === pelisInicio[9].poster &&
+  !doc.getElementById('card1_11').children[0].children[0].src);
+var heroA = doc.getElementById('hero-art'), heroB = doc.getElementById('hero-alternate');
+var fondoA = heroA.src, fondoB = heroB.src;
+tecla(40); tecla(39); avanzar(100); tecla(39); avanzar(100); tecla(37); avanzar(100); tecla(39);
+comprobar('el texto sigue de inmediato al mando incluso al invertir el sentido',
+  textoPortada() === 'Título cine2' && doc.getElementById('card1_2').className.indexOf('focus') >= 0);
+avanzar(100);
+comprobar('al recorrer títulos se evitan los fondos intermedios', heroA.src === fondoA && heroB.src === fondoB);
+avanzar(100);
+comprobar('al detenerse sólo se pide el fondo del último título',
+  heroA.src === pelisInicio[2].background || heroB.src === pelisInicio[2].background);
+var ultimoFondo = heroA.src === pelisInicio[2].background ? heroA : heroB;
+var mostrarTarde = ultimoFondo.onload;
+tecla(39); mostrarTarde();
+comprobar('un fondo tardío no sustituye la selección que ya se está mostrando',
+  ultimoFondo.className !== 'shown' && textoPortada() === 'Título cine3');
+tecla(37); avanzar(500);
 comprobar('la fila de películas conserva los afiches y el contador de posición',
   textoPortada() === 'Título cine2' && doc.getElementById('contador1').textContent.indexOf('3 / 12') === 0 &&
   doc.getElementById('card1_2').children[0].children[0].src === pelisInicio[2].poster);

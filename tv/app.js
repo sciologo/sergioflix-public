@@ -55,7 +55,7 @@
   var COLUMNAS = 5;
   // La imagen grande espera a que el foco se asiente: cambiarla en cada pulsación
   // dejaba al televisor descargando carátulas que nadie llegaba a ver.
-  var HERO_DELAY = 380;
+  var HERO_DELAY = 200;
   // Cuánto mueve el punto de la barra cada pulsación.
   var PASO_MS = 10000;
   // Cinco niveles de exploración sobre una base de diez segundos por segundo.
@@ -769,8 +769,8 @@
       rows[index] = { title: title, items: [], wide: !!wide, more: null };
       api(path, 'GET', null, function (data) {
         if (moreType) {
-          if (moreType === 'series' && generation === state.detailGeneration) {
-            seriesDiarias = { dia: catalogDay, data: data };
+          if (generation === state.detailGeneration && data.items && data.items.length) {
+            populares[moreType] = { dia: catalogDay, data: data };
           }
           rows[index] = filaPopular(moreType, data);
         } else {
@@ -784,11 +784,11 @@
       });
     }
     function shelves() {
-      collect(0, 'Continuar viendo', 'library/continue');
+      collect(0, 'Continuar viendo', 'library/continue?compact=true');
       collect(1, 'Películas populares', 'catalog/movie?skip=0&daily=true', false, 'movie');
       collect(2, 'Series populares', 'catalog/series?skip=0&daily=true', false, 'series');
       collect(60, 'TV en directo', 'tv/channels?section=nacional', true);
-      api('collections', 'GET', null, function (data) {
+      api('collections?compact=true', 'GET', null, function (data) {
         var list = data.items || [];
         for (var s = 0; s < list.length && s < 40; s++) {
           var shelf = { title: list[s].title || '', items: [], wide: false, more: null };
@@ -806,7 +806,7 @@
         ready();
       }, function () { ready(); });
       // Mi lista, para saber qué títulos ya están guardados.
-      api('library/favorites', 'GET', null, function (data) {
+      api('library/favorites?compact=true', 'GET', null, function (data) {
         var list = data.items || [];
         state.favorites = {};
         for (var f = 0; f < list.length; f++) state.favorites[list[f].id] = true;
@@ -840,7 +840,7 @@
       consultarFila();
     }, function () { if (vigente()) consultarFila(); });
     function consultarFila() {
-      api('library/continue', 'GET', null, actualizarFila, function () { /* conservar la fila */ });
+      api('library/continue?compact=true', 'GET', null, actualizarFila, function () { /* conservar la fila */ });
     }
     function actualizarFila(data) {
       if (!vigente() || !Array.isArray(data.items)) return;
@@ -908,8 +908,8 @@
         box.id = 'card' + r + '_' + c;
         var frame = document.createElement('div'); frame.className = 'art';
         var art = document.createElement('img');
-        // Los fondos panorámicos son pesados para Tizen. Empezar por los visibles.
-        if (!conColecciones() && (!filaInicio(row) || c < 6)) imagenTarjeta(art, item, filaInicio(row));
+        // Inicio, Series y Animación asignan los afiches por ventana al enfocar la fila.
+        if (!conPortada()) imagenTarjeta(art, item, false);
         if (item.saga) box.className += ' saga';
         art.alt = '';
         frame.appendChild(art);
@@ -948,8 +948,9 @@
     // El contenido puede moverse debajo de un puntero inmóvil al rotar o al bajar.
     caja.onmousemove = function () {
       if (state.homeZone === 'rows' && state.row === fila && state.column === columna) return;
+      var horizontal = state.homeZone === 'rows' && state.row === fila;
       state.homeZone = 'rows';
-      state.row = fila; state.column = columna; focusCard();
+      state.row = fila; state.column = columna; focusCard(horizontal);
     };
     caja.onclick = function () {
       state.homeZone = 'rows'; state.row = fila; state.column = columna; focusCard();
@@ -977,8 +978,19 @@
   // Conservar la última imagen hasta que esté lista la nueva. Los eventos de
   // descargas anteriores no deben cambiar la ficha que el usuario tiene delante.
   var imagenVisible = null;
-  function cambiarImagen(url, alternativa) {
+  function cambiarImagen(url, alternativa, diferir) {
     if (url && url === state.heroId) return;
+    if (url && diferir) {
+      // Una descarga anterior ya no corresponde a la selección. Mantener el
+      // último fondo visible hasta que el mando se detenga en un título.
+      state.heroId = imagenVisible ? imagenVisible.src : '';
+      if (url !== state.heroId) {
+        state.heroTimer = window.setTimeout(function () {
+          cambiarImagen(url, alternativa);
+        }, HERO_DELAY);
+      }
+      return;
+    }
     state.heroId = url;
     var principal = el('hero-art'), segunda = el('hero-alternate');
     if (!url) {
@@ -998,7 +1010,7 @@
     art.src = url;
   }
 
-  function updateHero() {
+  function updateHero(diferirFondo) {
     if (state.section === 'list' && !state.rows.length) return;
     var inicio = conPortada(), grande = inicio && portada.visible;
     var row = state.rows[state.row];
@@ -1018,7 +1030,7 @@
       label.textContent = 'Colección'; title.textContent = item.title;
       el('hero-meta').textContent = 'Series · Películas · Especiales';
       el('hero-desc').textContent = 'Pulsa OK para explorar la saga por formato o en orden de estreno.';
-      cambiarImagen(raw.background, raw.poster); return;
+      cambiarImagen(raw.background, raw.poster, diferirFondo); return;
     }
     title.textContent = raw.name || item.title || '';
     if (inicio) {
@@ -1030,15 +1042,14 @@
     }
     el('hero-meta').innerHTML = tags(raw);
     el('hero-desc').textContent = (raw.description || '').slice(0, 260);
-    cambiarImagen(raw.background || raw.poster || item.art || '', raw.poster || item.art);
+    cambiarImagen(raw.background || raw.poster || item.art || '', raw.poster || item.art, diferirFondo);
   }
 
-  function focusCard() {
-    if (state.heroTimer) window.clearTimeout(state.heroTimer);
-    var inicio = conPortada(), antes = portada.visible, colecciones = conColecciones();
+  function actualizarZona() {
+    var inicio = conPortada(), colecciones = conColecciones();
     var atajos = el('universos'), enAtajos = state.homeZone === 'universos';
     portada.visible = inicio && portada.items.length > 0 &&
-      (state.homeZone === 'hero' || enAtajos || (antes && state.homeZone === 'nav'));
+      (state.homeZone === 'hero' || enAtajos || (portada.visible && state.homeZone === 'nav'));
     atajos.hidden = !colecciones || !portada.visible;
     if (!atajos.hidden) {
       for (var u = 0; u < atajos.children.length; u++) {
@@ -1048,13 +1059,20 @@
     el('home').className = 'screen' + (inicio ? ' inicio-tv' : '') + (colecciones ? ' colecciones' : '') + (portada.visible ? ' destacada' : '');
     el('hero-controls').hidden = !portada.visible;
     renderNav();
+  }
+
+  function focusCard(horizontal) {
+    if (state.heroTimer) window.clearTimeout(state.heroTimer);
+    var inicio = conPortada(), antes = portada.visible;
+    // Dentro de la fila sólo cambian el foco, el contador y la tira horizontal.
+    if (!horizontal) actualizarZona();
     var previous = document.querySelector('.card.focus');
     if (previous) previous.className = previous.className.replace(' focus', '');
     if (portada.visible) {
       el('rows').style.transform = 'translateY(0px)';
       var primera = el('strip0');
       if (primera) primera.style.transform = 'translateX(0px)';
-      if (colecciones) cargarAfiches(0, 0);
+      cargarAfiches(0, 0);
       mostrarPortada(); return;
     }
     if (portada.auto) pausarPortada();
@@ -1066,9 +1084,12 @@
       (state.column + 1) + ' / ' + fila.items.length + (fila.more ? ' +' : '') + '   ›' : 'Ver más';
     // Toda la fila activa crece, no solo la tarjeta puntual: así se reconoce de
     // inmediato el nivel vertical sobre el que responderán izquierda y derecha.
-    var rowsHost = el('rows');
-    for (var r = 0; r < rowsHost.children.length; r++) {
-      rowsHost.children[r].className = claseFila(state.rows[r], r === state.row);
+    if (!horizontal) {
+      var rowsHost = el('rows');
+      for (var r = 0; r < rowsHost.children.length; r++) {
+        var clase = claseFila(state.rows[r], r === state.row);
+        if (rowsHost.children[r].className !== clase) rowsHost.children[r].className = clase;
+      }
     }
     box.className += ' focus';
     // Desplazar con `transform` y no con scroll: es lo único que este televisor
@@ -1081,10 +1102,10 @@
       // Distinguir ambos casos evita sumar dos veces el margen de la fila.
       if (inicio) {
         // Dejar una tarjeta de contexto a la izquierda, sin vaciar el final de la fila.
-        var visibles = filaInicio(fila) ? 5 : 8;
-        var primeraVisible = Math.max(0, Math.min(state.column - 1, columnas(fila) - visibles));
-        if (colecciones || filaInicio(fila)) cargarAfiches(state.row, primeraVisible);
-        if (colecciones) cargarAfiches(state.row + 1, 0);
+        var primeraVisible = inicioTira(fila);
+        cargarAfiches(state.row, primeraVisible);
+        var siguiente = state.rows[state.row + 1];
+        if (!horizontal && siguiente) cargarAfiches(state.row + 1, inicioTira(siguiente));
         var paso = filaInicio(fila) ? 18.46 : 11.53;
         strip.style.transform = 'translateX(' + (-primeraVisible * paso) + 'vw)';
       } else {
@@ -1093,16 +1114,20 @@
         strip.style.transform = 'translateX(' + (30 - relativeLeft) + 'px)';
       }
     }
-    var block = box.parentNode.parentNode.parentNode;
-    el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
-    if (antes && inicio) updateHero();
-    else state.heroTimer = window.setTimeout(updateHero, HERO_DELAY);
+    if (!horizontal) {
+      var block = box.parentNode.parentNode.parentNode;
+      el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
+    }
+    // Mostrar el título en la misma pulsación. Sólo se aplaza el fondo al recorrer tarjetas.
+    updateHero(!antes && !!previous);
   }
 
   /* Series y Animación. Cada índice editorial viaja una sola vez al entrar. Las fichas,
      episodios y avances personales siguen pasando por la API habitual. */
   var indices = {}, acceso = 0, origenDragon = null, universos = [];
-  var seriesDiarias = null;
+  // Conservar sólo la primera página del día. El progreso y «Ver más» se
+  // reconstruyen al entrar, sin reutilizar el estado de navegación de otra fila.
+  var populares = {};
   var accesosSeries = [
     { key: 'mine', nombre: 'Mis series', fondo: 'tt0898266' },
     { key: 'recent', nombre: 'Novedades', fondo: 'tt31938062' },
@@ -1259,14 +1284,19 @@
     }
   }
 
-  // Solo se asignan URL a la ventana visible y a la fila que asoma debajo.
+  function inicioTira(fila) {
+    var visibles = filaInicio(fila) ? 5 : 8;
+    return Math.max(0, Math.min((fila.columna || 0) - 1, columnas(fila) - visibles));
+  }
+
+  // Preparar un afiche adicional a cada lado y la ventana de la próxima fila.
   function cargarAfiches(r, inicio) {
     var row = state.rows[r], strip = el('strip' + r);
     if (!row || !strip) return;
     // En portada los afiches son más estrechos que al explorar la fila.
     var visibles = filaInicio(row) ? 6 : portada.visible ? 11 : 9;
-    var fin = Math.min(row.items.length, inicio + visibles);
-    for (var j = inicio; j < fin; j++) {
+    var fin = Math.min(row.items.length, inicio + visibles + (portada.visible ? 0 : 1));
+    for (var j = Math.max(0, inicio - 1); j < fin; j++) {
       var imagen = strip.children[j].children[0].children[0];
       if (!imagen.src) imagenTarjeta(imagen, row.items[j], filaInicio(row));
     }
@@ -1296,10 +1326,10 @@
       }
       if (popular.items.length) rows.push(popular);
     }
-    if (seriesDiarias && seriesDiarias.dia === dia) { aplicar(seriesDiarias.data); return; }
+    if (populares.series && populares.series.dia === dia) { aplicar(populares.series.data); return; }
     api('catalog/series?skip=0&daily=true', 'GET', null, function (data) {
       if (dia !== catalogDay || state.rows !== rows || state.section !== 'series') return;
-      seriesDiarias = { dia: dia, data: data };
+      populares.series = { dia: dia, data: data };
       if (state.screen !== 'home' || state.homeZone !== 'hero' || state.assistantOpen) return;
       aplicar(data); renderHome();
     }, function () { /* Se mantiene la selección local. */ });
@@ -1330,14 +1360,21 @@
   function cargarSeccion(type, volverA) {
     catalogDay = diaCatalogo();
     volverA = volverA || state.screen;
-    state.section = type;
-    state.homeZone = 'rows';
-    var generation = brandLoading(type === 'movie' ? 'Cargando películas…' : 'Cargando series…', volverA);
+    function mostrar(data) {
+      state.section = type; state.homeZone = 'rows';
+      state.rows = [filaPopular(type, data)]; state.row = 0; state.column = 0;
+      show('home'); renderHome();
+    }
+    var cache = populares[type];
+    if (cache && cache.dia === catalogDay) {
+      state.detailGeneration++;
+      mostrar(cache.data); return;
+    }
+    var generation = brandLoading(type === 'movie' ? 'Cargando películas…' : 'Cargando series…', volverA, type);
     api('catalog/' + type + '?skip=0&daily=true', 'GET', null, function (data) {
       if (generation !== state.detailGeneration) return;
-      var row = filaPopular(type, data);
-      state.rows = [row]; state.row = 0; state.column = 0;
-      renderHome(); show('home');
+      if (data.items && data.items.length) populares[type] = { dia: catalogDay, data: data };
+      mostrar(data);
     }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
@@ -1346,7 +1383,7 @@
     state.section = 'list';
     state.homeZone = 'rows';
     var generation = brandLoading('Cargando mi lista…', volverA);
-    api('library/favorites', 'GET', null, function (data) {
+    api('library/favorites?compact=true', 'GET', null, function (data) {
       if (generation !== state.detailGeneration) return;
       var list = data.items || [], row = { title: 'Mi lista', items: [], wide: false, more: null };
       state.favorites = {};
@@ -4987,7 +5024,7 @@
         return;
       }
       else return;
-      focusCard(); event.preventDefault(); return;
+      focusCard(code === KEY_RIGHT || code === KEY_LEFT); event.preventDefault(); return;
     }
     if (state.screen === 'detail') { tecladoFicha(code); event.preventDefault(); return; }
     if (state.screen === 'player') { tecladoReproductor(code); event.preventDefault(); }

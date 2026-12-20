@@ -121,11 +121,14 @@ img { border: 0; }
 .tag.score { background: rgba(229,61,73,.2); color: #ff8f97; }
 
 #rows-view { position: absolute; left: 0; right: 0; top: 414px; bottom: 0; overflow: hidden; }
-#rows { transition: transform 300ms ease; }
+#rows { transition: transform 200ms cubic-bezier(.23,1,.32,1); }
 .row { padding: 0 64px; margin-bottom: 10px; }
 .row h2 { font-size: 26px; margin: 0 0 12px; font-weight: 600; color: #e6e5ea; }
 .strip { overflow: hidden; padding: 18px 18px 28px; margin: -4px -18px 0; }
 .strip-inner { white-space: nowrap; transition: transform 280ms ease; }
+/* Respuesta rápida al mando. El carrusel panorámico mantiene su fundido de 420 ms. */
+#rows .strip-inner { transition: transform 160ms cubic-bezier(.23,1,.32,1); }
+#home:not(.destacada) #hero-art, #home:not(.destacada) #hero-alternate { transition-duration: 200ms; }
 
 .card { display: inline-block; width: 202px; margin-right: 23px; vertical-align: top;
         white-space: normal; opacity: .78;
@@ -264,7 +267,8 @@ img { border: 0; }
 .inicio-tv .row .more-copy { font-size: 1.42vw; }
 .inicio-tv .row .more-plus { width: 4vw; height: 4vw; font-size: 3.2vw; line-height: 3.75vw; }
 @media (prefers-reduced-motion: reduce) {
-  .inicio-tv #hero-art, .inicio-tv #hero-alternate, .inicio-tv #rows-view, .inicio-tv #rows, .inicio-tv .strip-inner { transition: none; }
+  #home #hero-art, #home #hero-alternate, #home #rows-view, #home #rows, #home #rows .strip-inner,
+  #home #rows .card { transition: none; }
 }
 
 

@@ -754,3 +754,24 @@ def test_catalog_es_un_solo_lote_y_resultado_persistente(store):
     view = SpanishCatalog()
     view.reload(store)
     assert view.item({"id": "tt1234567"})["description"] == "Una historia."
+
+
+def test_compact_lists_preserve_art_progress_and_episode_details(store, monkeypatch):
+    from app import collections
+    key = "tt1234567"
+    series = {"id": key, "type": "series", "name": "Serie", "runtime": "50 min",
+              "poster": "poster", "background": "fondo", "description": "Sinopsis",
+              "episodes": [{"id": key + ":1:1", "overview": "Resumen"}]}
+    with store.connect() as conn:
+        conn.execute("UPDATE content SET media_type='series', data=%s::jsonb WHERE id=%s", (json.dumps(series), key))
+    monkeypatch.setattr(collections, "COLLECTIONS", [("Series", "series", [key])])
+    lib = Library(store)
+    lib.favorite(key, True)
+    session = lib.session(key, key + ":1:1", "tv")
+    assert lib.progress(session["session_id"], 1, 750000, 0, False, "tv")["accepted"]
+    assert lib.progress_map() == {key: 0.25}
+    for fetch in (lib.favorites, lib.continuing, lambda compact=False: collections.shelves(store, compact)[0]["items"]):
+        compact, original = fetch(True)[0], fetch()[0]
+        assert original["episodes"] == series["episodes"]
+        assert compact == {k: v for k, v in original.items() if k != "episodes"}
+    assert lib.continuing(True)[0]["progress"] == 0.25
