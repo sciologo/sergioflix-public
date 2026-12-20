@@ -91,6 +91,7 @@ class BeginPlayback(BaseModel):
     # La TV lo activa cuando ignoró currentTime: el equipo debe entregar una lista
     # que empiece físicamente en ese punto, aunque el archivo sea MP4 o HLS directo.
     force_adapted: bool = False
+    live_mode: Literal['direct','audio','video'] = 'direct'
     # Índice real informado por FFprobe. Al elegirlo se adapta también una fuente que
     # normalmente sería directa, porque Chromecast no expone de forma fiable sus pistas.
     audio_stream_index: int | None = Field(default=None, ge=0, le=255)
@@ -832,8 +833,13 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
                 state['stage']='adapting'
                 # Incluye la cola por fuente: el cliente nunca espera indefinidamente.
                 async with asyncio.timeout(115):
-                    result=await tools.cast_path(data.source_id,data.position_ms,
-                        state.get('expected_duration_ms',0),data.force_adapted,data.audio_stream_index)
+                    if state.get('live'):
+                        mode=data.live_mode if settings.live_enabled(actor,adaptation=True) else 'direct'
+                        result=await tools.live_path(data.source_id,mode)
+                        state['live_mode']=mode
+                    else:
+                        result=await tools.cast_path(data.source_id,data.position_ms,
+                            state.get('expected_duration_ms',0),data.force_adapted,data.audio_stream_index)
                 if not state.get('live'):
                     result.update(await app.state.subtitles.prepared(data.source_id,0.15))
                 state['stage']='ready'
@@ -881,6 +887,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         async with app.state.control.operation(source_id) as state:
             app.state.control.touch(source_id);state['stage']='streaming'
             try:
+                if state.get('live'):
+                    return app.state.media_tools.live_segment(source_id, filename)
                 version=generation or (v if filename!='index.m3u8' else None)
                 if version is not None:
                     return await app.state.media_tools.segment(source_id,filename,start,version)
@@ -1007,6 +1015,11 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     @app.api_route('/media/{source_id}',methods=['GET','HEAD'],name='media_delivery')
     async def media_delivery(source_id:str,request:Request):
+        if source_id.endswith('.ts'):
+            source_id=source_id[:-3]
+            control=app.state.control
+            if source_id not in control.children or not control.require(source_id).get('live'):
+                raise ProviderError('not_found','Fragmento no disponible.',404)
         async with app.state.control.operation(source_id) as state:
             if request.client and request.client.host not in ('127.0.0.1','::1'):
                 app.state.control.touch(source_id);state['stage']='streaming'

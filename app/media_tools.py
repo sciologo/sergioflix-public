@@ -5,6 +5,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -535,6 +536,71 @@ class MediaTools:
         await self.segment(source_id,'index.m3u8')
         return offset
 
+    async def live_path(self,source_id,mode):
+        """HLS directo o ventana móvil independiente de las conversiones de películas."""
+        local=self.source_url(source_id)
+        base=f'http://{self.settings.lan_ip}:{self.settings.media_port}'
+        result={'content_type':'application/vnd.apple.mpegurl','offset_ms':0,
+                'adapted':mode!='direct','live_mode':mode,'cast_verified':False}
+        if mode=='direct':
+            return {**result,'stream_url':base+'/media/'+source_id}
+        async with bounded_lock(self.lock):
+            job=self.jobs.get(source_id)
+            if not job:
+                # Reservar capacidad para la videoteca. Nunca desalojar su conversión.
+                if len(self.jobs)>=MAX_JOBS or any(j.get('live') for j in self.jobs.values()):
+                    raise ProviderError('cast_busy','Hay otra adaptación en curso.',409)
+                if shutil.disk_usage(self.root).free<1024**3:
+                    raise ProviderError('disk_full','No hay espacio para adaptar la señal.',507)
+                temp=tempfile.TemporaryDirectory(prefix='directo-',dir=self.root,ignore_cleanup_errors=True)
+                folder=Path(temp.name)
+                video=['-c:v','copy'] if mode=='audio' else [
+                    '-vf','yadif=mode=send_frame:deint=interlaced','-c:v','libx264','-preset','veryfast',
+                    '-threads','2','-crf','18','-pix_fmt','yuv420p','-force_key_frames','expr:gte(t,n_forced*2)']
+                # FFmpeg solo lee el proxy local. La lista nunca crece con las horas de emisión.
+                command=[executable('ffmpeg'),'-nostdin','-hide_banner','-loglevel','error','-progress','pipe:1',
+                         '-protocol_whitelist','http,tcp,crypto','-rw_timeout','6000000',
+                         '-threads','2','-filter_threads','1','-analyzeduration','1500000','-probesize','3000000',
+                         '-i',local,'-map','0:v:0','-map','0:a:0?',*video,
+                         '-c:a','aac','-ac','2','-b:a','160k','-sn','-f','hls','-hls_time','2',
+                         '-hls_list_size','6','-hls_delete_threshold','3',
+                         '-hls_flags','delete_segments+temp_file+omit_endlist',
+                         '-hls_segment_filename',str(folder/'part%06d.ts'),str(folder/'index.m3u8')]
+                process=await asyncio.create_subprocess_exec(*command,stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                job={'process':process,'access':time.monotonic(),'seconds':0,'error':None,'live':temp,'mode':mode}
+                self.jobs[source_id]=job
+                job['monitor']=asyncio.create_task(self.monitor(job,{}))
+            elif job.get('mode')!=mode:
+                raise ProviderError('cast_busy','Vuelve a sintonizar el canal.',409)
+        try:
+            async with asyncio.timeout(7):
+                while not (Path(job['live'].name)/'index.m3u8').is_file():
+                    if job['process'].returncode is not None:
+                        raise ProviderError('cast_conversion_failed','La emisión no se pudo adaptar.',502)
+                    await asyncio.sleep(.08)
+        except BaseException:
+            await self.release(source_id)
+            raise
+        return {**result,'stream_url':base+'/cast/'+source_id+'/index.m3u8'}
+
+    def live_segment(self,source_id,filename):
+        """Una petición atrasada jamás inicia una conversión de archivo."""
+        job=self.jobs.get(source_id)
+        if not job or not job.get('live') or job['process'].returncode is not None:
+            raise ProviderError('cast_expired','La señal ha terminado.',410)
+        if filename!='index.m3u8' and not re.fullmatch(r'part\d{6,9}\.ts',filename):
+            raise ProviderError('not_found','Fragmento no disponible.',404)
+        job['access']=time.monotonic()
+        file=Path(job['live'].name)/filename
+        try:
+            if filename=='index.m3u8':
+                return Response(file.read_bytes(),media_type='application/vnd.apple.mpegurl',
+                                headers={'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'})
+            return FragmentResponse(file)
+        except FileNotFoundError:
+            raise ProviderError('cast_expired','El fragmento ya no está en directo.',410) from None
+
     async def release(self,source_id):
         """Suelta el proceso de una conversión sin borrar lo que ya dejó en disco."""
         job=self.jobs.pop(source_id,None)
@@ -545,6 +611,7 @@ class MediaTools:
             try:await asyncio.wait_for(job['process'].wait(),3)
             except TimeoutError:job['process'].kill();await job['process'].wait()
         if job.get('monitor'):await asyncio.gather(job['monitor'],return_exceptions=True)
+        if job.get('live'):await asyncio.to_thread(job['live'].cleanup)
 
     async def stop_conversion(self,source_id):
         """Detiene solo la conversión: la inspección y la fuente siguen sirviendo."""
@@ -701,6 +768,8 @@ class MediaTools:
         tasks=list(self.probes.values())
         for task in tasks:task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
+        for key in list(self.jobs):
+            if self.jobs[key].get('live'):await self.release(key)
         for job in self.jobs.values():
             if job['process'].returncode is None:job['process'].terminate();await job['process'].wait()
         await asyncio.gather(*(j['monitor'] for j in self.jobs.values() if 'monitor' in j),return_exceptions=True)

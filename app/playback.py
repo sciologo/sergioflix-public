@@ -373,16 +373,24 @@ class Playback:
                     elif 'URI="' in line:
                         targets+=[urljoin(url,match.group(1)) for match in re.finditer(r'URI="([^"]+)"',line)]
                 proxied=await run_in_threadpool(self.child_sources,source_id,source,targets) if targets else {}
+                # FFprobe comprueba la extensión de los segmentos HLS. No tocar las
+                # claves, variantes ni películas. El token opaco sigue siendo obligatorio.
+                live = source.get('provider')=='tv' and self.control and self.control.require(source_id).get('live')
                 lines=[]
                 for line in playlist.splitlines():
                     if line and not line.startswith('#'):
-                        line=proxied.get(urljoin(url,line.strip()),line)
+                        target=urljoin(url,line.strip())
+                        line=proxied[target]
+                        if live and '#EXTINF:' in playlist and urlsplit(target).path.lower().endswith('.ts'):
+                            line+='.ts'
                     elif 'URI="' in line:
                         for match in list(re.finditer(r'URI="([^"]+)"',line)):
                             rewritten=proxied.get(urljoin(url,match.group(1)))
                             if rewritten:line=line.replace(match.group(0),'URI="'+rewritten+'"')
                     lines.append(line)
-                return Response('\n'.join(lines)+'\n',media_type='application/vnd.apple.mpegurl',headers={'Access-Control-Allow-Origin':'*'})
+                headers={'Access-Control-Allow-Origin':'*'}
+                if live:headers['Cache-Control']='no-store'
+                return Response('\n'.join(lines)+'\n',media_type='application/vnd.apple.mpegurl',headers=headers)
             # Punto de partida real y bytes prometidos: permiten reanudar donde se cortó.
             begin=0
             span=response.headers.get('content-range','')

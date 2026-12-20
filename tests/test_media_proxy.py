@@ -158,3 +158,26 @@ def test_oversized_playlist_closes_the_reader_even_before_streaming(monkeypatch)
     with pytest.raises(ProviderError) as caught:
         asyncio.run(playback.http_media(stream,request(),'a'*32,source))
     assert caught.value.code=='playlist_too_large' and body.closed
+
+
+@pytest.mark.parametrize('provider,live,suffix', [('tv',True,'.ts'),('tv',False,''),('movie',True,'')])
+def test_only_tv_segments_keep_a_safe_extension(monkeypatch,provider,live,suffix):
+    playlist=(b'#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.ts"\n'
+              b'#EXTINF:5,\nclip.ts?sig=private\n#EXTINF:4,\nclip.m4s\n')
+    def handler(req):
+        if req.url.path=='/video.mp4':
+            return httpx.Response(302,headers={'Location':'https://cdn.example/live/list.m3u8'})
+        return httpx.Response(200,stream=Chunks(playlist))
+    player,stream,source=play(httpx.MockTransport(handler),monkeypatch)
+    player.control=SimpleNamespace(require=lambda key:{'live':live})
+    source['provider']=provider
+    def children(parent,source,targets):
+        assert targets[1]=='https://cdn.example/live/clip.ts?sig=private'
+        return {t:'http://test/media/'+str(i) for i,t in enumerate(targets)}
+    player.child_sources=children
+    response=asyncio.run(player.http_media(stream,request(),'source',source))
+    text=response.body.decode()
+    assert 'private' not in text and 'cdn.example' not in text
+    assert 'URI="http://test/media/0"' in text
+    assert text.splitlines()[3]=='http://test/media/1'+suffix
+    assert text.splitlines()[5]=='http://test/media/2'
