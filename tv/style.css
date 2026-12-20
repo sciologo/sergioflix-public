@@ -586,7 +586,8 @@ img { border: 0; }
 .bar.focus #bar-dot { transform: scale(1.5); box-shadow: 0 0 0 6px rgba(229,61,73,.3), 0 0 16px rgba(229,61,73,.9); }
 /* El mismo indicador acompaña la exploración y la espera de imagen. */
 .explorando .player-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#scrub-indicator { position: absolute; bottom: 3.7vh; transform: translateX(-50%);
+#scrub-indicator { position: absolute; bottom: 2.405vh; transform-origin: center bottom;
+                   transform: translateX(-50%) scale(.65);
                    background: #111217; border: 1px solid #484850; border-radius: 2.5vh;
                    width: 25%; padding: 1.7vh 0; text-align: center;
                    box-shadow: 0 1vh 3vh rgba(0,0,0,.35); white-space: nowrap; }
@@ -597,8 +598,18 @@ img { border: 0; }
   border-top: .44vh solid #ff5866; border-right: .44vh solid #ff5866;
   box-shadow: .85vh -.85vh #111217, 1.29vh -1.29vh #ff5866; transform: rotate(45deg); }
 .atras #scrub-time:before { transform: rotate(-135deg); margin: 0 2.4vh .2vh 1.2vh; }
+/* Al confirmar, la órbita ocupa el lugar de las flechas sin tapar la imagen. */
+#scrub-orbit { display: none; }
+.esperando #scrub-orbit { display: inline-block; position: relative; font-size: 3.9vh;
+  width: 1em; height: 1em; margin-right: .4em; vertical-align: -.12em; animation: spin 900ms linear infinite; }
+#scrub-orbit:before { content: ''; position: absolute; top: 50%; left: 50%;
+  width: .14em; height: .14em; margin: -.07em; border-radius: 50%;
+  box-shadow: 0 -.4em 0 .035em #ff9aa5, -.283em -.283em 0 .02em #ff6475,
+    -.4em 0 #ff465b, -.283em .283em rgba(255,70,91,.85), 0 .4em rgba(255,70,91,.7),
+    .283em .283em rgba(255,70,91,.55), .4em 0 rgba(255,70,91,.4), .283em -.283em rgba(255,70,91,.25); }
+#scrub-indicator.saliendo { opacity: 0; transition: opacity 160ms ease-out; }
 .explorando .bar { height: 1vh; }
-.explorando .bar #bar-dot { width: 2vh; height: 2vh; margin: -1.6vh; transform: none;
+.explorando .bar #bar-dot { width: 2vh; height: 2vh; margin: -1.6vh; transform: scale(.65);
                         background: white; border: .6vh solid #ff394e; box-shadow: 0 0 2vh #ff394e; }
 /* Puntos de luz en la propia barra. El centro del video queda libre. */
 .adelante #bar-dot:before, .atras #bar-dot:before {
@@ -608,7 +619,11 @@ img { border: 0; }
   animation: estela-barra 740ms ease-in-out infinite alternate; }
 .atras #bar-dot:before { transform: scaleX(-1); }
 @keyframes estela-barra { from { opacity: .4; } to { opacity: 1; } }
-#scrub-help { display: none; height: 60px; font-size: 2.45vh; align-items: center; justify-content: center; }
+@media (prefers-reduced-motion: reduce) {
+  .esperando #scrub-orbit, .adelante #bar-dot:before, .atras #bar-dot:before { animation: none; }
+}
+#scrub-help { transform-origin: center top; transform: scale(.65);
+              display: none; height: 60px; font-size: 2.45vh; align-items: center; justify-content: center; }
 #scrub-help b { border: 1px solid #bbbcc6; border-radius: .9vh; padding: .5vh 1.2vh; margin-right: 1.6vh; }
 #scrub-help span { margin-left: 2vh; color: #babac4; }
 .confirmar #acciones { display: none; }
@@ -656,9 +671,11 @@ img { border: 0; }
 
 /* Panel lateral. Solo se desplaza la lista, las pestañas y el mando quedan fijos. */
 .menu-subtitulos:not([hidden]) ~ #controls { visibility: hidden; }
-.subtitle.con-panel { left: 3%; right: 43.5%; bottom: 14%; font-size: 4.25vh; }
+.subtitle.con-panel { left: 3%; right: 30.34%; bottom: 14%; font-size: 4.25vh; }
 .subtitle.con-panel:empty { display: none; }
 .menu.menu-subtitulos { top: 5.8%; bottom: 5.8%; right: 3.3%; width: 37.6%; min-width: 0;
+  /* Mantiene la geometría de desplazamiento de la lista y el anclaje derecho. */
+  transform-origin: right center; transform: scale(.65);
   max-width: none; max-height: none; box-sizing: border-box; display: flex; flex-direction: column;
   overflow: hidden; padding: 4.2vh 3vh 3.4vh; border: 1px solid #3d3e45;
   border-radius: 3.5vh; background: rgba(15,16,21,.98); }

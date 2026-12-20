@@ -2894,6 +2894,11 @@
     }
     trabajando(''); el('player-brand').hidden = true;
     state.avanceEn = Date.now(); touchControls();
+    if (operation.mostrarDestino && state.zone === 'none' && !el('scrub-indicator').hidden) {
+      // Solo se desvanece al confirmar imagen. Un error o una nueva pulsación tienen prioridad.
+      el('scrub-indicator').className = 'saliendo';
+      salidaDestino = window.setTimeout(ocultarDestino, 160);
+    }
     pintarBarra(); paintSubtitle();
     saveProgress(false);
   }
@@ -3158,7 +3163,16 @@
     trabajando(''); touchControls(); pintarBarra();
   }
 
+  var salidaDestino = null;
+  function cancelarSalidaDestino() {
+    if (!salidaDestino) return;
+    window.clearTimeout(salidaDestino);
+    salidaDestino = null;
+    el('scrub-indicator').className = '';
+  }
+
   function ocultarDestino() {
+    cancelarSalidaDestino();
     if (el('scrub-indicator').hidden) return;
     el('scrub-indicator').hidden = true;
     el('controls').className = 'controls';
@@ -3168,24 +3182,26 @@
   function pintarDestino(shown, percent, preview) {
     var pending = state.salto && state.salto.mostrarDestino;
     var indicator = el('scrub-indicator'), controls = el('controls');
+    if (salidaDestino && !state.salto && state.zone === 'none') return;
     if (state.zone !== 'bar' && !(pending && state.zone === 'none')) { ocultarDestino(); return; }
+    cancelarSalidaDestino();
     indicator.hidden = false;
-    var origin = pending ? state.salto.from : state.scrubOrigen;
-    var delta = Math.round((shown - origin) / 1000), hold = state.scrubHold;
+    var delta = Math.round((shown - state.scrubOrigen) / 1000), hold = state.scrubHold;
     var speed = hold && hold.speed > 1 ? hold.speed : 0;
     var forward = speed ? hold.direction > 0 : delta > 0;
     var action = '';
-    if (pending) action = forward ? 'Avanzando a' : 'Retrocediendo a';
+    if (pending) action = 'Cargando…';
     else if (preview && (delta || speed)) {
       var seconds = Math.abs(delta);
       action = (forward ? 'Avanzar ' : 'Retroceder ') +
         (speed ? speed + '×' : seconds < 60 ? seconds + ' s' : clock(seconds * 1000));
     }
-    controls.className = 'controls explorando' + (action ? forward ? ' adelante' : ' atras' : '') +
+    controls.className = 'controls explorando' + (preview && action ? forward ? ' adelante' : ' atras' : '') +
       (pending ? ' esperando' : preview ? ' confirmar' : '');
-    var left = Math.max(13, Math.min(87, percent));
+    // El indicador ocupa un 16,25 % de la barra tras la reducción visual.
+    var left = Math.max(9, Math.min(91, percent));
     indicator.style.left = left + '%';
-    el('player-title').style.maxWidth = Math.max(0, left - 15) + '%';
+    el('player-title').style.maxWidth = Math.max(0, left - 10) + '%';
     el('scrub-action').textContent = action;
     el('scrub-time').textContent = clock(shown);
   }

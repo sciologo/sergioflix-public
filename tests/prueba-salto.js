@@ -323,7 +323,8 @@ saltar(1200000);                      // minuto 20
 avanzar(400);
 comprobar('mientras comprueba, el destino está en la barra sin aviso encima de la imagen',
           doc.getElementById('trabajo').hidden && !doc.getElementById('scrub-indicator').hidden &&
-          doc.getElementById('scrub-action').textContent === 'Avanzando a' &&
+          doc.getElementById('scrub-action').textContent === 'Cargando…' &&
+          doc.getElementById('controls').className === 'controls explorando esperando' &&
           doc.getElementById('scrub-time').textContent === '20:00');
 avanzar(3000);
 var pedidos = servidor.llamadas.slice(llamadasAntes).filter(function (l) { return l.url.indexOf('playback/cast') >= 0; });
@@ -1852,12 +1853,21 @@ comprobar('un destino aún congelado no reemplaza el progreso guardado',
 avanzar(1500);
 comprobar('un salto local congelado usa el respaldo sin esperar catorce segundos',
           peticionesSalto().length === 1 && peticionesSalto()[0].cuerpo.position_ms === 1820000);
+comprobar('la órbita y el destino siguen en la barra al pasar de la TV al servidor',
+          doc.getElementById('controls').className === 'controls explorando esperando' &&
+          !doc.getElementById('scrub-indicator').hidden && doc.getElementById('scrub-time').textContent === '30:20');
 
 prepararSalto();
 video.paused = true;
 app.saltarA(1810000); avanzar(600);
 comprobar('retroceder o adelantar localmente en pausa confirma el punto sin reproducir',
           video.paused && app.state.salto === null && tv.posicion === 10);
+comprobar('en pausa, la órbita se desvanece al disponer de imagen',
+          doc.getElementById('scrub-indicator').className === 'saliendo');
+tecla(39); avanzar(300);
+comprobar('la salida de la órbita anterior no oculta una nueva selección',
+          !doc.getElementById('scrub-indicator').hidden && doc.getElementById('controls').className.indexOf('adelante') >= 0);
+tecla(10009);
 
 prepararSalto();
 video.paused = true;
@@ -1895,7 +1905,12 @@ servidor.responder = function (url, datos) {
   return { status: 200, body: {} };
 };
 app.saltarA(1790000); var lento = app.state.salto;
-avanzar(91000); app.saltarA(1500000);
+avanzar(91000);
+comprobar('una espera larga mantiene la órbita visible junto al minuto seleccionado',
+          !doc.getElementById('controls').hidden && !doc.getElementById('scrub-indicator').hidden &&
+          doc.getElementById('controls').className.indexOf('esperando') >= 0 &&
+          doc.getElementById('scrub-time').textContent === '29:50');
+app.saltarA(1500000);
 comprobar('a los noventa segundos la petición sigue siendo la misma y no se encadena otra',
           app.state.salto === lento && peticionesSalto().length === 1);
 
@@ -1953,6 +1968,8 @@ servidor.responder = function (url, datos) {
   return { status: 200, body: {} };
 };
 app.saltarA(1500000); avanzar(47000);
+comprobar('un error retira la órbita para dejar paso al aviso de recuperación',
+          doc.getElementById('scrub-indicator').hidden && !doc.getElementById('trabajo').hidden);
 comprobar('un destino sin imagen queda sin confirmar después de fallar su recuperación',
           app.state.salto === null && app.state.playing.posicionSinConfirmar &&
           app.state.playing.ultimaPosicion === 1800000);
@@ -2444,12 +2461,14 @@ tecla(13);
 comprobar('confirmar un avance iniciado en pausa mantiene esa intención durante la preparación',
   saltosAvance().length === 1 && app.state.salto.paused);
 prepararAvance(); tecla(412);
-comprobar('la tecla multimedia de retroceso también funciona desde el reproductor', app.state.scrub === 110000);
+comprobar('la tecla multimedia de retroceso muestra las flechas antes de confirmar',
+  app.state.scrub === 110000 && doc.getElementById('controls').className.indexOf('atras') >= 0 &&
+  doc.getElementById('scrub-action').textContent === 'Retroceder 10 s');
 tecla(13);
-comprobar('al retroceder el destino permanece en la barra sin aviso superior',
-  doc.getElementById('scrub-action').textContent === 'Retrocediendo a' &&
+comprobar('OK reemplaza de inmediato las flechas por la órbita sin perder el destino ni tapar la imagen',
+  doc.getElementById('scrub-action').textContent === 'Cargando…' &&
   doc.getElementById('scrub-time').textContent === '1:50' && doc.getElementById('trabajo').hidden &&
-  doc.getElementById('controls').className.indexOf('atras') >= 0);
+  doc.getElementById('controls').className === 'controls explorando esperando');
 
 console.log('\nPreparación y reloj de subtítulos\n');
 prepararAvance();
