@@ -259,13 +259,19 @@ instalador para preparar un arranque con los permisos de micrófono y captura.
 Sin esa opción se conserva el acceso habitual con teclado. Instalar la variante
 requiere firmar con el mismo autor que la aplicación anterior.
 
-Desde la primera carátula pulsa izquierda para mostrar IA, baja a **Voz** y
-confirma con el botón central. Mantén pulsado el micrófono, espera «Habla ahora»,
-di la consulta y suelta. Con **Continuar** puedes añadir otra frase hasta llegar a 800 caracteres.
+Desde la primera carátula pulsa izquierda para mostrar IA. Baja una o dos
+veces y confirma con el centro del mando.
+
+- **Voz larga** abre el teclado del televisor con un campo vacío. Mantén pulsado
+  el micrófono mientras hablas y suéltalo al terminar. Elige Hecho para revisar.
+- **Voz breve** funciona sin teclado. Mantén pulsado el micrófono, espera
+  «Habla ahora», di la consulta y suelta.
+
+En ambos casos **Continuar** añade otra frase hasta llegar a 800 caracteres.
 Después de continuar, **Repetir última parte** sustituye solo la última toma.
 Si falla la repetición se conserva la consulta. Puedes editar o cancelar con Volver.
-El navegador puede procesar la voz en un servicio externo. El servidor recibe
-la consulta solo al confirmar Buscar. El modo directo usa Web Speech en español
+El televisor puede procesar la voz en un servicio externo. El servidor recibe
+la consulta solo al confirmar Buscar. Voz breve usa Web Speech en español
 de México. No cambia el idioma ni el reconocimiento general del televisor.
 
 Cambiar solo `tv/app.js` o `tv/style.css` se entrega al reabrir la app con el

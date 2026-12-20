@@ -1308,8 +1308,10 @@ servidor.responder = function (url, datos) {
     this.start = function () {};
     this.abort = function () { this.cancelado = true; this.onend(); };
   }
-  function abrirVoz() {
-    app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37); tecla(40); tecla(13);
+  function abrirVoz(larga) {
+    app.state.column = 0; app.state.homeZone = 'rows'; app.show('home'); tecla(37); tecla(40);
+    if (!larga) tecla(40);
+    tecla(13);
     return intentos[intentos.length - 1];
   }
   function dictar(motor, texto, parcial) {
@@ -1320,8 +1322,44 @@ servidor.responder = function (url, datos) {
   window.SpeechRecognition = Motor;
   comprobar('sin permisos de arranque se conserva solo IA', !window.VozTV.disponible());
   window.location.search = '?voz=1';
+  var entrada = doc.getElementById('voice-field');
+  var consultasAntes = consultasIA();
+  abrirVoz(true);
+  comprobar('una bajada abre Voz larga con teclado sin iniciar Web Speech', doc.activeElement === entrada &&
+    !entrada.hidden && !entrada.value && !intentos.length && app.state.assistantZone === 'voz');
+  entrada.value = ejemplo;
+  tecla(8); tecla(37); tecla(39); avanzar(26000);
+  comprobar('el dictado largo permite editar y no tiene el plazo de Web Speech', doc.activeElement === entrada &&
+    window.VozTV.escribiendo() && consultasIA() === consultasAntes);
+  tecla(65376);
+  comprobar('Hecho muestra la frase completa sin buscar', entrada.hidden && !entrada.value &&
+    copia.textContent === ejemplo && doc.activeElement.textContent === 'Buscar' && consultasIA() === consultasAntes);
+  tecla(39); tecla(13);
+  comprobar('Continuar usa el mismo teclado con un campo nuevo', doc.activeElement === entrada && !entrada.value);
+  entrada.value = 'Sin terror.'; tecla(65385);
+  comprobar('cerrar el teclado permite revisar ambas partes sin enviar', copia.textContent === ejemplo + ' Sin terror.' &&
+    consultasIA() === consultasAntes);
+  tecla(39); tecla(39); tecla(13);
+  entrada.value = 'Sin violencia.'; tecla(13);
+  comprobar('Voz larga repite solo el final', copia.textContent === ejemplo + ' Sin violencia.' &&
+    doc.activeElement.textContent === 'Buscar');
+  tecla(39); tecla(13);
+  entrada.value = 'x'.repeat(800); tecla(65376);
+  comprobar('un exceso no borra ni trunca la consulta anterior', copia.textContent === ejemplo + ' Sin violencia.');
+  tecla(39); tecla(13); entrada.value = 'borrador'; tecla(10009);
+  comprobar('Volver descarta el dictado sin tocar la consulta original', !app.state.assistantOpen &&
+    entrada.hidden && !entrada.value && !copia.textContent && campo.value === borrador && !intentos.length &&
+    consultasIA() === consultasAntes);
+  abrirVoz(true);
+  entrada.value = ejemplo; tecla(65376); tecla(13);
+  var solicitudes = servidor.llamadas.slice(antes).filter(function (l) { return l.url.indexOf('assistant/search') >= 0; });
+  comprobar('Buscar envía íntegro el dictado largo una sola vez', solicitudes.length === 1 &&
+    solicitudes[0].cuerpo.prompt === ejemplo);
+  tecla(10009); avanzar(100);
+  servidor.llamadas.splice(antes);
+  campo.value = borrador;
   var primero = abrirVoz();
-  comprobar('Voz se abre con Abajo y centro sin teclado', primero.lang === 'es-MX' &&
+  comprobar('dos bajadas y centro abren Voz breve sin teclado', primero.lang === 'es-MX' &&
     !app.state.assistantEditing && app.state.assistantZone === 'voz' && doc.activeElement !== campo);
   primero.onaudiostart();
   comprobar('espera audio del mando para indicar Habla ahora', doc.getElementById('voice-title').textContent === 'Habla ahora');

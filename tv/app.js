@@ -1550,10 +1550,12 @@
 
   /* ------------------------------------------------------- asistente GPT */
 
-  var vozSeleccionada = false;
+  // Orden del menú lateral. El dictado largo usa el teclado del televisor.
+  var modosIA = ['teclado', 'larga', 'voz'], seleccionIA = 0;
 
   function ocultarGPT() {
-    vozSeleccionada = false;
+    seleccionIA = 0;
+    if (el('voice-long')) el('voice-long').hidden = true;
     if (el('voice-launcher')) el('voice-launcher').hidden = true;
     if (haloIA) haloIA.parar();
     haloIA = null;
@@ -1568,7 +1570,9 @@
     var launcher = el('gpt-launcher');
     launcher.hidden = false; launcher.className = 'gpt-launcher focus';
     if (window.VozTV && window.VozTV.disponible()) {
-      vozSeleccionada = false;
+      seleccionIA = 0;
+      el('voice-long').className = '';
+      el('voice-long').hidden = false;
       el('voice-launcher').className = '';
       el('voice-launcher').hidden = false;
     }
@@ -1590,7 +1594,7 @@
     state.assistantResume = state.screen === 'player' && state.playing && !el('video').paused;
     if (state.assistantResume) try { el('video').pause(); } catch (error) { /* continúa */ }
     // El dictado es explícito. El teclado y las búsquedas anteriores quedan intactos al cancelar.
-    if (modo === 'voz' && window.VozTV && window.VozTV.disponible()) {
+    if ((modo === 'voz' || modo === 'larga') && window.VozTV && window.VozTV.disponible()) {
       state.assistantEditing = false; state.assistantZone = 'voz';
       mostrarEsfera();
       window.VozTV.abrir(function (accion, frase) {
@@ -1599,7 +1603,7 @@
         if (frase) el('assistant-input').value = frase;
         if (accion === 'buscar') enviarAsistente();
         else { ayudaConsulta(); editarAsistente(); }
-      });
+      }, modo === 'larga');
       return;
     }
     // La consulta y su respuesta siguen en el DOM durante esta sesión. Volver desde
@@ -1627,7 +1631,8 @@
     var ancho = (vista && vista.width) || window.innerWidth || 1920;
     var alto = (vista && vista.height) || window.innerHeight || 1080;
     var enBoton = state.assistantZone === 'submit' && !state.assistantBusy;
-    var compacto = state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
+    var compacto = (state.assistantZone === 'voz' && window.VozTV.escribiendo()) ||
+      state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
     var resultados = state.assistantResults.length && !state.assistantEditing;
     var escala = Math.min(ancho / 1920, alto / (compacto ? 506 : 1080));
     var modal = el('assistant-modal');
@@ -1830,7 +1835,14 @@
 
   function tecladoAsistente(code, event) {
     if (state.assistantZone === 'voz') {
-      if (inList(KEY_BACK, code)) cerrarAsistente(true);
+      if (window.VozTV.escribiendo()) {
+        // El teclado conserva el borrado, las flechas y la composición. Hecho solo revisa.
+        if (event.isComposing || code === 8 || code === 229) return;
+        if (code === 65376 || code === 65385 || code === KEY_OK) {
+          if (!event.repeat) window.VozTV.revisar();
+        } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
+        else return;
+      } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
       else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_OK) {
         if (!event.repeat) window.VozTV.tecla(code);
       } else return; // La tecla de micrófono pertenece a Samsung.
@@ -4781,11 +4793,12 @@
         renderNav(); event.preventDefault(); return;
       }
       if (state.homeZone === 'assistant') {
-        if (code === KEY_OK) abrirAsistente(vozSeleccionada ? 'voz' : 'teclado');
+        if (code === KEY_OK) abrirAsistente(modosIA[seleccionIA]);
         else if ((code === KEY_DOWN || code === KEY_UP) && el('voice-launcher') && !el('voice-launcher').hidden) {
-          vozSeleccionada = code === KEY_DOWN;
-          el('voice-launcher').className = vozSeleccionada ? 'focus' : '';
-          el('gpt-launcher').className = vozSeleccionada ? 'gpt-launcher inactive' : 'gpt-launcher focus';
+          seleccionIA = Math.max(0, Math.min(modosIA.length - 1, seleccionIA + (code === KEY_DOWN ? 1 : -1)));
+          el('voice-long').className = seleccionIA === 1 ? 'focus' : '';
+          el('voice-launcher').className = seleccionIA === 2 ? 'focus' : '';
+          el('gpt-launcher').className = seleccionIA ? 'gpt-launcher inactive' : 'gpt-launcher focus';
         } else if (code === KEY_RIGHT || inList(KEY_BACK, code)) {
           ocultarGPT(); focusCard();
         } else return;
@@ -4855,6 +4868,7 @@
     };
     el('search-submit').onclick = buscar;
     el('gpt-launcher').onclick = abrirAsistente;
+    if (el('voice-long')) el('voice-long').onclick = function () { abrirAsistente('larga'); };
     if (el('voice-launcher')) el('voice-launcher').onclick = function () { abrirAsistente('voz'); };
     el('assistant-submit').onclick = enviarAsistente;
     // El puntero solo resalta el botón por CSS. Cambiar de modo al pasar

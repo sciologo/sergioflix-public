@@ -3,6 +3,7 @@
 (function () {
   'use strict';
   var sesion = null, timer, aceptar, botones = [], indice = 0, frase = '', prefijo = '', base = '';
+  var larga = false, campo = null;
   function el(id) { return document.getElementById(id); }
   function disponible() {
     return /[?&]voz=1(?:&|$)/.test(window.location.search || '') &&
@@ -12,6 +13,10 @@
     if (window.console && window.console.info) window.console.info('dictado.tv', evento);
   }
   function detener() {
+    if (campo) {
+      campo.blur(); campo.value = ''; campo.hidden = true; campo = null;
+      el('assistant-modal').className = 'assistant-modal';
+    }
     // Invalidar primero: algunos motores disparan onend dentro de abort().
     var anterior = sesion;
     sesion = null;
@@ -20,7 +25,7 @@
   }
   function cerrar() {
     detener();
-    aceptar = null; botones = []; frase = ''; prefijo = ''; base = '';
+    larga = false; aceptar = null; botones = []; frase = ''; prefijo = ''; base = '';
     el('voice-copy').textContent = '';
     el('voice-actions').innerHTML = '';
     el('voice-panel').hidden = true;
@@ -65,7 +70,8 @@
       opcion('Buscar', 'buscar');
       if (frase.length + 2 <= limite) opcion('Continuar', 'continuar');
     } else {
-      var aviso = 'No recibí una frase. Espera a ver «Habla ahora» antes de hablar.';
+      var aviso = larga ? 'Mantén pulsado el micrófono mientras hablas y suéltalo al terminar.' :
+        'No recibí una frase. Espera a ver «Habla ahora» antes de hablar.';
       if (error === 'largo') aviso = 'La frase es demasiado larga. Prueba con una más corta.';
       if (error === 'network') aviso = 'No se pudo conectar al servicio de voz.';
       if (error === 'not-allowed' || error === 'service-not-allowed' || error === 'language-not-supported')
@@ -84,6 +90,18 @@
     el('voice-panel').hidden = false;
     el('voice-actions').innerHTML = '';
     var pista = continuar ? 'Añade otra frase' : prefijo ? 'Repite solo la última parte' : '';
+    // El teclado nativo recibe la frase entera en una sola inserción en el MU6100.
+    // Mantener una toma separada evita perder el borrador si se cancela o no cabe.
+    if (larga) {
+      campo = el('voice-field');
+      el('assistant-modal').className = 'assistant-modal native-voice';
+      mensaje(pista || 'Mantén pulsado el micrófono mientras hablas',
+        (pista ? 'Mantén pulsado el micrófono mientras hablas. ' : '') +
+        'Suéltalo al terminar y elige Hecho en el teclado para revisar.');
+      registrar('inicio_teclado');
+      campo.value = ''; campo.hidden = false; campo.focus();
+      return;
+    }
     mensaje('Mantén pulsado el micrófono', (pista ? pista + '. ' : '') + 'Espera a que aparezca «Habla ahora».');
     registrar('inicio');
     try {
@@ -120,7 +138,9 @@
   }
   window.VozTV = {
     disponible: disponible, cerrar: cerrar,
-    abrir: function (aplicar) { aceptar = aplicar; iniciar(); },
+    abrir: function (aplicar, usarTeclado) { aceptar = aplicar; larga = !!usarTeclado; iniciar(); },
+    escribiendo: function () { return !!campo; },
+    revisar: function () { if (campo) terminar(campo.value); },
     tecla: function (codigo) {
       if (codigo === 37) enfocar(indice - 1);
       if (codigo === 39) enfocar(indice + 1);
