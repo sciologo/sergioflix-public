@@ -49,11 +49,10 @@
     return sprite;
   }
 
-  function preparar() {
-    if (puntos.length) return;
-    lienzo = el('orbita');
-    ctx = lienzo.getContext && lienzo.getContext('2d');
-    if (!ctx) return;
+  // Constelación comparte solo las texturas y coordenadas. Cada pantalla tiene
+  // su propio lienzo, reloj y estado de carga.
+  function particulas() {
+    if (puntos.length) return { puntos: puntos, luces: luces };
     luces = [luz('255,42,61'), luz('255,91,103'), luz('255,219,213')];
     for (var i = 0; i < 420; i++) {
       var y = Math.random() * 2 - 1, a = Math.random() * -4.625;
@@ -63,6 +62,13 @@
         anillo: i % 3, fase: Math.random(), tam: 10 + 10 * Math.pow(Math.random(), 3),
         sx: cos(a) * radio, sy: sin(a) * radio - (i % 2 ? 34 : -34) });
     }
+    return { puntos: puntos, luces: luces };
+  }
+
+  function preparar() {
+    lienzo = el('orbita');
+    ctx = lienzo.getContext && lienzo.getContext('2d');
+    if (ctx) particulas();
   }
 
   function dibujar(ahora) {
@@ -161,5 +167,5 @@
     paso = -1;
   }
 
-  window.OrbitaTV = { etapa: etapa, cerrar: cerrar };
+  window.OrbitaTV = { etapa: etapa, cerrar: cerrar, particulas: particulas };
 })();

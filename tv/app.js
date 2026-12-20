@@ -124,22 +124,53 @@
 
   function show(name) {
     detenerAvance();
+    if (state.screen === 'brand' && name !== 'brand') detenerMarca();
     state.screen = name;
     for (var i = 0; i < screens.length; i++) el(screens[i]).hidden = screens[i] !== name;
     if (name !== 'home') ocultarGPT();
   }
 
-  /** La pantalla de marca también necesita una salida cuando una carga termina en error. */
-  function brandLoading(texto, volverA) {
+  // La pantalla de marca y el asistente pueden cerrarse de forma independiente.
+  var pararMarca = null, figuraMarca = '', pararAsistente = null;
+
+  function detenerMarca() {
+    if (pararMarca) pararMarca();
+    pararMarca = null; figuraMarca = '';
+    el('brand').className = 'screen';
+    el('brand-art').hidden = true;
+    el('brand-art').removeAttribute('src');
+    el('brand-percent').hidden = true;
+  }
+
+  function brandLoading(texto, volverA, figura, fondo) {
+    figura = figura || state.section;
+    // Conectar y reunir las filas forman una sola animación de inicio.
+    if (figura !== figuraMarca) {
+      detenerMarca();
+      figuraMarca = figura;
+      if (window.ConstelacionTV) pararMarca = window.ConstelacionTV(el('constelacion'), figura);
+      if (pararMarca) el('brand').className = 'screen animada' + (figura === 'home' ? '' : ' figura');
+      if (fondo) {
+        var imagen = el('brand-art');
+        imagen.onerror = function () { imagen.hidden = true; };
+        imagen.src = fondo;
+        imagen.hidden = false;
+      }
+    }
+    el('brand-percent').hidden = figura !== 'home';
+    el('brand-percent').textContent = '';
+    el('brand-percent').removeAttribute('aria-valuenow');
     state.brandReturn = volverA || '';
     el('brand-spinner').hidden = false;
     el('brand-back').hidden = true;
     el('brand-back').textContent = 'Volver';
     el('brand-note').textContent = texto;
     show('brand');
+    return ++state.detailGeneration;
   }
 
   function brandFailure(texto) {
+    detenerMarca();
     if (!state.brandReturn) state.brandReturn = 'exit';
     el('brand-note').textContent = texto;
     el('brand-spinner').hidden = true;
@@ -546,10 +577,16 @@
     catalogDay = diaCatalogo();
     state.section = 'home';
     state.homeZone = 'rows';
-    brandLoading('Cargando tu videoteca…');
-    var rows = [], pending = 6;
+    var generation = brandLoading('Cargando tu videoteca…');
+    var rows = [], total = 6, pending = total;
     function ready() {
-      if (--pending > 0) return;
+      if (generation !== state.detailGeneration || state.screen !== 'brand') return;
+      // Se cuentan las consultas resueltas, incluso si alguna fila vino vacía.
+      pending--;
+      var avance = Math.round(100 * (total - pending) / total);
+      el('brand-percent').textContent = avance + '\u2009%';
+      el('brand-percent').setAttribute('aria-valuenow', String(avance));
+      if (pending > 0) return;
       var kept = [];
       for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].items.length) kept.push(rows[i]);
       state.rows = kept; state.row = 0; state.column = 0;
@@ -569,7 +606,10 @@
           rows[index].more = { type: moreType, skip: data.next_skip, buffered: buffered };
         }
         ready();
-      }, function (message) { if (index === 0) el('brand-note').textContent = message; ready(); });
+      }, function (message) {
+        if (generation === state.detailGeneration && index === 0) el('brand-note').textContent = message;
+        ready();
+      });
     }
     function shelves() {
       collect(0, 'Continuar viendo', 'library/continue');
@@ -800,8 +840,9 @@
     var volverA = state.screen;
     state.section = type;
     state.homeZone = 'rows';
-    brandLoading(type === 'movie' ? 'Cargando películas…' : 'Cargando series…', volverA);
+    var generation = brandLoading(type === 'movie' ? 'Cargando películas…' : 'Cargando series…', volverA);
     api('catalog/' + type + '?skip=0&daily=true', 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
       var list = seleccionDiaria(data.items || []);
       var row = { title: type === 'movie' ? 'Películas populares' : 'Series populares',
                   items: [], wide: false, more: null };
@@ -813,15 +854,16 @@
       }
       state.rows = [row]; state.row = 0; state.column = 0;
       renderHome(); show('home');
-    }, function (message) { brandFailure(message); });
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   function cargarMiLista() {
     var volverA = state.screen;
     state.section = 'list';
     state.homeZone = 'rows';
-    brandLoading('Cargando mi lista…', volverA);
+    var generation = brandLoading('Cargando mi lista…', volverA);
     api('library/favorites', 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
       var list = data.items || [], row = { title: 'Mi lista', items: [], wide: false, more: null };
       state.favorites = {};
       // Todos los guardados, sin límite ni recomendaciones mezcladas.
@@ -839,17 +881,17 @@
         el('hero-desc').textContent = 'Abre una película o serie y pulsa «Mi lista» para guardarla aquí.';
         state.heroId = ''; el('hero-art').removeAttribute('src');
       }
-    }, function (message) { brandFailure(message); });
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   function cargarTelevision() {
     var volverA = state.screen;
     state.section = 'tv';
     state.homeZone = 'rows';
-    brandLoading('Cargando televisión en directo…', volverA);
+    var generation = brandLoading('Cargando televisión en directo…', volverA);
     var rows = [], favorites = [], pending = 3;
     function ready() {
-      if (--pending > 0) return;
+      if (generation !== state.detailGeneration || --pending > 0) return;
       favorites.sort(function (a, b) { return (a.raw.favorite_rank || 0) - (b.raw.favorite_rank || 0); });
       var kept = favorites.length ? [{ title: 'Favoritos', items: favorites, wide: true, more: null }] : [];
       for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].items.length) kept.push(rows[i]);
@@ -881,8 +923,9 @@
     var volverA = state.screen;
     state.section = 'karaoke';
     state.homeZone = 'rows';
-    brandLoading('Leyendo tus karaokes…', volverA);
+    var generation = brandLoading('Leyendo tus karaokes…', volverA);
     api('karaoke', 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
       var shelves = data.items || [], rows = [];
       for (var s = 0; s < shelves.length; s++) {
         var list = shelves[s].items || [];
@@ -898,18 +941,19 @@
       }
       state.rows = rows; state.row = 0; state.column = 0;
       renderHome(); show('home');
-    }, function (message) { brandFailure(message); });
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   function abrirArtista(artist) {
     var volverA = state.screen;
     state.section = 'karaoke';
-    brandLoading('Abriendo las canciones de ' + artist.name + '…', volverA);
+    var generation = brandLoading('Abriendo las canciones de ' + artist.name + '…', volverA);
     api('karaoke/artists/' + encodeURIComponent(artist.id), 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
       state.detailOrigin = 'rows';
       state.item = data;
       renderDetail(); show('detail');
-    }, function (message) { brandFailure(message); });
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   function cargarMas(row) {
@@ -1137,11 +1181,17 @@
     }, 0);
   }
 
+  function detenerEsfera() {
+    if (pararAsistente) pararAsistente();
+    pararAsistente = null;
+    el('assistant-overlay').className = 'assistant-overlay';
+  }
+
   function cerrarAsistente(reanudar) {
     state.assistantGeneration++;
     state.assistantOpen = false; state.assistantEditing = false; state.assistantBusy = false;
     el('assistant-overlay').hidden = true;
-    el('assistant-overlay').className = 'assistant-overlay';
+    detenerEsfera();
     try { el('assistant-input').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     if (reanudar && state.assistantResume && state.screen === 'player' && state.playing)
       try { el('video').play(); } catch (error) { /* algunos Tizen exigen el mando */ }
@@ -1238,6 +1288,7 @@
     }
     state.assistantEditing = false; state.assistantBusy = true;
     el('assistant-overlay').className = 'assistant-overlay thinking';
+    if (window.ConstelacionTV) pararAsistente = window.ConstelacionTV(el('assistant-sphere'), 'assistant');
     // Solo enviar otra consulta reemplaza los resultados de la búsqueda anterior.
     state.assistantResults = []; state.assistantIndex = 0; state.assistantStartMs = null;
     try { input.blur(); } catch (error) { /* DOM mínimo de prueba */ }
@@ -1248,8 +1299,7 @@
     var generation = ++state.assistantGeneration;
     api('assistant/search', 'POST', { prompt: prompt }, function (data) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
-      state.assistantBusy = false;
-      el('assistant-overlay').className = 'assistant-overlay';
+      state.assistantBusy = false; detenerEsfera();
       state.assistantStartMs = data.start_seconds === null || data.start_seconds === undefined
         ? null : Math.max(0, data.start_seconds * 1000);
       state.assistantApproximate = !!data.approximate;
@@ -1271,7 +1321,7 @@
       if (!results.length) editarAsistente();
     }, function (message) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
-      state.assistantBusy = false; el('assistant-overlay').className = 'assistant-overlay';
+      state.assistantBusy = false; detenerEsfera();
       el('assistant-status').textContent = message; editarAsistente();
     });
   }
@@ -1329,8 +1379,8 @@
     var type = raw.type || 'movie';
     var volverA = origin === 'assistant' ? 'assistant' :
       (state.section === 'search' && state.screen === 'home' ? 'search' : state.screen);
-    var generation = ++state.detailGeneration;
-    brandLoading('Abriendo ' + (raw.name || '') + '…', volverA);
+    var generation = brandLoading('Abriendo ' + (raw.name || '') + '…', volverA,
+      'ficha', raw.background || raw.poster || item.art);
     api('content/' + type + '/' + raw.id, 'GET', null, function (data) {
       if (generation !== state.detailGeneration) return;
       state.item = data;
@@ -4192,6 +4242,7 @@
     try { saved = localStorage.getItem(STORE) || ''; } catch (error) { saved = ''; }
     if (!saved) { renderCode(); show('pair'); return; }
     state.key = saved;
+    brandLoading('Conectando con tu videoteca…', '', 'home');
     try { pendingProgress = JSON.parse(localStorage.getItem(PROGRESS_STORE) || '[]'); }
     catch (error) { pendingProgress = []; }
     if (!Array.isArray(pendingProgress)) pendingProgress = [];

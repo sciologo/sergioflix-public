@@ -55,7 +55,11 @@ var creados = 0;
 var doc = {
   readyState: 'complete',
   getElementById: function (id) { return nodos[id] || (nodos[id] = nodo(id)); },
-  createElement: function () { return nodo('nuevo-' + (++creados)); },
+  createElement: function (tipo) {
+    var nuevo = nodo('nuevo-' + (++creados));
+    if (tipo === 'canvas') nuevo.getContext = pincelPrueba;
+    return nuevo;
+  },
   querySelector: function (selector) {
     var pideCard = selector.indexOf('.card.focus') >= 0;
     var pideEp = selector.indexOf('.ep.focus') >= 0;
@@ -204,7 +208,24 @@ codigo = codigo.slice(0, corte) +
   ' activarNav: activarNav, show: show, columnas: columnas, stopPlayback: stopPlayback,' +
   ' tituloReproduccion: tituloReproduccion, whenFinished: whenFinished };' +
   cierre;
+// Solo los lienzos de Constelación admiten dibujo. Órbita sigue probando
+// su ruta de compatibilidad sin Canvas en el resto de este simulador.
+var puntosMarca = 0;
+function pincelPrueba() {
+  return {
+    createRadialGradient: function () { return { addColorStop: function () {} }; },
+    fillRect: function () {}, clearRect: function () {},
+    drawImage: function (luz, x, y) {
+      if (!luz || !isFinite(x) || !isFinite(y)) throw new Error('Partícula inválida');
+      puntosMarca++;
+    }
+  };
+}
+var marcaTV = doc.getElementById('constelacion'), esferaTV = doc.getElementById('assistant-sphere');
+marcaTV.width = 544; marcaTV.height = esferaTV.width = esferaTV.height = 272;
+marcaTV.getContext = esferaTV.getContext = pincelPrueba;
 require('../tv/orbita.js');
+require('../tv/constelacion.js');
 eval(codigo);
 function porcentaje() { return parseInt(doc.getElementById('player-percent').textContent, 10); }
 function muestrasOrbita() { return JSON.parse(guardadoLocal['sergioflix.orbita.v1'] || '[[],[],[]]'); }
@@ -263,6 +284,8 @@ function reposar() {
   doc.getElementById('trabajo').hidden = true;
 }
 
+comprobar('Constelación arranca al conectar y no inventa avance antes de recibir filas',
+          puntosMarca > 0 && !marcaTV.hidden && doc.getElementById('brand-percent').textContent === '');
 avanzar(3000);            // que termine de cargarse la pantalla de inicio
 // Se entra directo al reproductor, saltándose el paseo por el catálogo.
 var arrancar = app.playVideo;
@@ -1217,7 +1240,13 @@ servidor.responder = function (url) {
     return { status: 404, body: { message: 'No se encontró la ficha del título.' } };
   return { status: 200, body: {} };
 };
-app.openItem({ raw: titulo('tt-desaparecida', 'movie') }); avanzar(300);
+app.openItem({ raw: titulo('tt-desaparecida', 'movie') });
+comprobar('la ficha presenta su propio fondo sin el porcentaje de portada',
+          !marcaTV.hidden && !doc.getElementById('brand-art').hidden &&
+          doc.getElementById('brand-art').src === 'http://imagen/tt-desaparecida-fondo.jpg' &&
+          doc.getElementById('brand-percent').hidden);
+avanzar(300);
+comprobar('un error retira la animación y su fondo', marcaTV.hidden && doc.getElementById('brand-art').hidden);
 comprobar('un elemento ausente muestra una salida visible',
           app.state.screen === 'brand' && doc.getElementById('brand-back').hidden === false,
           doc.getElementById('brand-note').textContent);
@@ -1342,7 +1371,10 @@ tecla(10225); avanzar(100);
 // Al reabrir se enfoca la búsqueda anterior; subir dos veces permite editarla.
 tecla(38); tecla(38);
 doc.getElementById('assistant-input').value = 'Muéstrame películas de Robert De Niro';
-tecla(13); avanzar(800);
+tecla(13);
+comprobar('la esfera acompaña la petición del asistente', app.state.assistantBusy && !esferaTV.hidden);
+avanzar(800);
+comprobar('al responder el asistente se retira la esfera', esferaTV.hidden);
 comprobar('GPT muestra las veinte elecciones en el orden recibido',
           app.state.assistantResults.length === 20 &&
           app.state.assistantResults[0].raw.id === 'tt-eleccion-0' &&
@@ -2967,8 +2999,43 @@ comprobar('el diario asocia el rescate con su resultado y el motivo original',
   rescateRoto.length === 2 && rescateRoto[0].cuerpo.event_id.split('-')[0] === rescateRoto[1].cuerpo.event_id.split('-')[0] &&
   rescateRoto[1].cuerpo.error_code === 'upstream_missing');
 
-// Verificación aislada con historial conocido, una muestra atípica y almacenamiento bloqueado.
+// La carga del catálogo avanza con las respuestas y jamás retiene una pantalla.
 app.stopPlayback(false);
+servidor.responder = function (url) {
+  if (url.indexOf('catalog/movie') >= 0)
+    return { status: 200, delay: 900, body: { items: [titulo('tt-marca', 'movie')] } };
+  if (url.indexOf('collections') >= 0) return { status: 502, delay: 500, body: {} };
+  return { status: 200, body: {items: []} };
+};
+doc.getElementById('brand-home').onclick(); avanzar(300);
+var indicadorMarca = doc.getElementById('brand-percent');
+comprobar('cuatro consultas de portada resueltas dan 67 %', !indicadorMarca.hidden &&
+          indicadorMarca['aria-valuenow'] === '67' && !marcaTV.hidden);
+avanzar(300);
+comprobar('una consulta fallida también termina su parte de la espera',
+          indicadorMarca['aria-valuenow'] === '83' && app.state.screen === 'brand');
+avanzar(400);
+comprobar('la última respuesta abre la portada sin esperar al fin de la animación',
+          indicadorMarca['aria-valuenow'] === '100' && indicadorMarca.hidden && marcaTV.hidden &&
+          app.state.screen === 'home' && app.state.rows[0].items[0].id === 'tt-marca');
+var filasAntes = app.state.rows;
+app.activarNav(2); avanzar(100); tecla(10009);
+var puntosAlVolver = puntosMarca;
+avanzar(1100);
+comprobar('Volver cancela las partículas y descarta el catálogo tardío',
+          app.state.screen === 'home' && marcaTV.hidden && puntosMarca === puntosAlVolver &&
+          app.state.rows === filasAntes);
+global.matchMedia = function () { return { matches: true }; };
+var cerrarDibujo = global.ConstelacionTV(marcaTV, 'list');
+var puntosQuietos = puntosMarca;
+avanzar(400);
+comprobar('con movimiento reducido se dibuja el símbolo una sola vez',
+          !marcaTV.hidden && puntosQuietos > puntosAlVolver && puntosQuietos === puntosMarca);
+cerrarDibujo(); delete global.matchMedia;
+comprobar('sin Canvas la carga puede usar la marca estática',
+          global.ConstelacionTV(nodo('sin-canvas'), 'home') === null);
+
+// Verificación aislada con historial conocido, una muestra atípica y almacenamiento bloqueado.
 var relojOrbita, horaOrbita = 0, escriturasOrbita = 0;
 var entornoOrbita = {
   document: doc, Date: { now: function () { return horaOrbita; } },
