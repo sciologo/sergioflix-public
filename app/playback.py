@@ -45,12 +45,34 @@ class ClosingStreamingResponse(StreamingResponse):
                 if self.closer:await self.closer()
 
 
+class _BorrowedTransport(httpx.AsyncBaseTransport):
+    """El cliente cierra su petición. Solo PlaybackControl cierra las conexiones."""
+    def __init__(self, pool):
+        self.pool = pool
+
+    async def handle_async_request(self, request):
+        return await self.pool.handle_async_request(request)
+
+
 class Playback:
     def __init__(self,store,settings,engine,transport=None):
         self.store,self.settings,self.engine=store,settings,engine
         self.control=None
-        # Solo las pruebas sustituyen el transporte; en producción se abre uno real por fuente.
         self.transport=transport
+
+    def _media_client(self, source_id):
+        # FFprobe, FFmpeg y los hijos HLS comparten conexiones solo en esta sesión.
+        # Cada petición conserva su propio cliente para aislar cookies y cabeceras.
+        transport = self.transport
+        if self.control and transport is None:
+            session = self.control.require(source_id)
+            if 'media_pool' not in session:
+                session['media_pool'] = httpx.AsyncHTTPTransport(
+                    trust_env=False, limits=httpx.Limits(max_connections=100, max_keepalive_connections=8,
+                                                        keepalive_expiry=20))
+            transport = _BorrowedTransport(session['media_pool'])
+        return httpx.AsyncClient(timeout=httpx.Timeout(90,connect=15),trust_env=False,
+                                 follow_redirects=False,transport=transport)
 
     def touch_viewer(self,source_id,request):
         client=getattr(request,'client',None)
@@ -290,7 +312,9 @@ class Playback:
             if key.lower() in ('user-agent','referer','origin','authorization') and isinstance(value,str) and '\n' not in value and '\r' not in value:
                 headers[key]=value
         if request.headers.get('range'): headers['Range']=request.headers['range']
-        client=httpx.AsyncClient(timeout=httpx.Timeout(90,connect=15),trust_env=False,follow_redirects=False,transport=self.transport)
+        client=self._media_client(source_id)
+        response=None
+        streaming=False
         try:
             for attempt in range(5):
                 parts=urlsplit(url)
@@ -319,7 +343,6 @@ class Playback:
             output['Access-Control-Allow-Origin']='*'
             output['Access-Control-Expose-Headers']='Content-Length,Content-Range,Accept-Ranges'
             if request.method=='HEAD':
-                await response.aclose();await client.aclose()
                 return Response(status_code=response.status_code,headers=output)
             mime=response.headers.get('content-type','').lower()
             if 'mpegurl' in mime or urlsplit(url).path.lower().endswith('.m3u8'):
@@ -337,7 +360,6 @@ class Playback:
                     size+=len(chunk)
                     if size>2_000_000: raise ProviderError('playlist_too_large','La lista de reproducción es demasiado grande.')
                     chunks.append(chunk)
-                await response.aclose();await client.aclose()
                 playlist=b''.join(chunks).decode('utf-8-sig')
                 if not playlist.lstrip().startswith('#EXTM3U'): raise ProviderError('invalid_playlist','La lista HLS no es válida.')
                 # Primero se reúnen todas las direcciones y se registran juntas: una lista
@@ -440,15 +462,19 @@ class Playback:
             async def close_http():
                 await state['response'].aclose();await client.aclose()
                 await self.remember_speed(host,reading,stream.get('url',''),source.get('provider'))
-            return ClosingStreamingResponse(body(),status_code=response.status_code,headers=output,
+            result=ClosingStreamingResponse(body(),status_code=response.status_code,headers=output,
                 control=self.control,source_id=source_id,closer=close_http)
-        except ProviderError:
-            await client.aclose();raise
+            streaming=True
+            return result
         except httpx.TimeoutException:
             upstream_failure('network_timeout')
-            await client.aclose()
             raise ProviderError('network_timeout','La fuente tardó demasiado en responder. Puedes probar otra.',504) from None
         except (httpx.HTTPError,ValueError):
             upstream_failure('network_error')
-            await client.aclose()
             raise ProviderError('network_error','Se interrumpió la conexión con el video.',502) from None
+        finally:
+            # En errores, cancelaciones, HEAD y listas no hay un consumidor que libere el lector.
+            if not streaming:
+                with anyio.CancelScope(shield=True):
+                    if response is not None:await response.aclose()
+                    await client.aclose()

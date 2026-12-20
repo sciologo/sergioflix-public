@@ -88,6 +88,9 @@ class PlaybackControl:
         for task in tasks:task.cancel()
         await self.media_tools.stop(source_id)
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+        # Una pista de audio o un salto no deben cerrar el transporte de la sesión.
+        pool=state.pop('media_pool',None)
+        if pool is not None:await pool.aclose()
         info_hash=state['hash']
         if info_hash and not any(s['hash']==info_hash for s in self.sources.values()):
             await self.engine.stop(info_hash)

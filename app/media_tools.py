@@ -261,6 +261,7 @@ class MediaTools:
             if task.done() and self.probes.get(source_id) is task:self.probes.pop(source_id,None)
 
     async def _inspect(self,source_id):
+        started=time.monotonic()
         async with bounded_lock(self.limit):
             command=[executable('ffprobe'),'-v','error','-rw_timeout','120000000',
                 '-protocol_whitelist','http,tcp,crypto','-analyzeduration','5000000','-probesize','8000000',
@@ -286,6 +287,8 @@ class MediaTools:
                     raise ProviderError('video_invalid','Esta fuente no contiene un video válido. Se intentará otra.',422)
             except (ValueError,UnicodeError,json.JSONDecodeError):
                 raise ProviderError('video_invalid','Esta fuente no contiene un video válido. Se intentará otra.',422) from None
+            from app.observability import audit
+            audit('playback_probe_ready',elapsed_ms=round((time.monotonic()-started)*1000))
             return info
 
     async def original_stream(self,source_id):
@@ -604,6 +607,7 @@ class MediaTools:
         job['monitor']=asyncio.create_task(self.monitor(job,info))
 
     async def segment(self,source_id,filename,skip_ms=0,version=None):
+        launched=None
         if filename!='index.m3u8' and not re.fullmatch(r'part\d{6}\.ts',filename):
             raise ProviderError('not_found','Fragmento no disponible.',404)
         self.source_url(source_id)
@@ -641,13 +645,18 @@ class MediaTools:
             # minuto— los fragmentos del video que ya se está viendo tienen que salir igual.
             info=await self.inspect(source_id)
             from app.cache_cleanup import cleanup
+            from app.observability import audit
+            checking=time.monotonic()
             await asyncio.to_thread(cleanup,self.root,set(self.jobs)|set(self.offsets)|{source_id},12*1024**3)
+            audit('playback_cache_checked',elapsed_ms=round((time.monotonic()-checking)*1000))
             if shutil.disk_usage(self.root).free<12*1024**3:
                 raise ProviderError('disk_full','No hay espacio suficiente para preparar el video de la TV.',507)
             await self.recycle()
             async with bounded_lock(self.lock):
                 # Otra petición pudo crear el mismo trabajo mientras se inspeccionaba.
-                if source_id not in self.jobs:await self.launch(source_id,folder,info)
+                if source_id not in self.jobs:
+                    launched=time.monotonic()
+                    await self.launch(source_id,folder,info)
         job=self.jobs[source_id];job['access']=time.monotonic()
         file=folder/filename
         try:
@@ -658,6 +667,11 @@ class MediaTools:
                     ready=exists
                     if exists and filename=='index.m3u8':
                         playlist=file.read_text()
+                        # Medir la primera publicación sin reducir la reserva ni añadir esperas.
+                        if launched is not None and '#EXTINF:' in playlist:
+                            audit('playback_first_segment',elapsed_ms=round((time.monotonic()-launched)*1000),
+                                  conversion=self.playlist_version(folder))
+                            launched=None
                         ready=playlist.count('#EXTINF:')>=SEGMENT_WARMUP or '#EXT-X-ENDLIST' in playlist
                     if job['process'].returncode is not None and job.get('monitor'):
                         await job['monitor']
