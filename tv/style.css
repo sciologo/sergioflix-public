@@ -295,9 +295,11 @@ img { border: 0; }
   35% { opacity: 1; }
   to { opacity: 0; transform: translateY(-2.25vw); }
 }
-.animacion.destacada #rows-view { transform: translateY(40.3vh); }
-.animacion:not(.destacada) #hero-title.largo { -webkit-line-clamp: 2; font-size: 2.55vw; }
-.animacion .saga .art:after { content: 'VER COLECCIÓN  ›'; position: absolute; left: 0; right: 0; bottom: 0;
+/* Dejar margen al redondeo de tres líneas en paneles de 720p. */
+.colecciones.destacada #hero-desc { max-height: 4.35em; }
+.colecciones.destacada #rows-view { transform: translateY(40.3vh); }
+.colecciones:not(.destacada) #hero-title.largo { -webkit-line-clamp: 2; font-size: 2.55vw; }
+.colecciones .saga .art:after { content: 'VER COLECCIÓN  ›'; position: absolute; left: 0; right: 0; bottom: 0;
   padding: 1.8vw 0 .72vw; font-size: .88vw; font-weight: 700; text-align: center;
   background: linear-gradient(transparent, #281923 66%); color: #ffbd70; }
 @media (prefers-reduced-motion: reduce) {

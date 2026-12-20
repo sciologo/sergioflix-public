@@ -3478,6 +3478,104 @@ tecla(38); tecla(39); tecla(13); avanzar(500);
 comprobar('Mi lista sigue a la derecha de Animación y se ocultan los accesos',
   app.state.section === 'list' && botonesAnim.hidden);
 
+// Series comparte la portada y el mando con Animación, pero no sus títulos ni la saga.
+var demoraSeries = 0;
+var indiceSeries = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tv', 'series.json'), 'utf8'));
+var gruposSeries = indiceSeries.groups, lecturasSeries = 0, consultasSeries = 0;
+var originales = ['netflix', 'prime', 'hbo', 'disney'], exclusivos = [];
+comprobar('el índice solo referencia series válidas y sin duplicados por fila',
+  Object.keys(gruposSeries).map(function (k) { return gruposSeries[k]; }).concat(indiceSeries.covers).every(function (ids) {
+    return ids.length && ids.every(function (id, i) {
+      return ids.indexOf(id) === i && indiceSeries.titles[id].type === 'series';
+    });
+  }));
+comprobar('los originales se separan por plataforma',
+  originales.every(function (k) {
+    exclusivos = exclusivos.concat(gruposSeries[k]);
+    return gruposSeries[k].length > 12;
+  }) && exclusivos.every(function (id, i) { return exclusivos.indexOf(id) === i; }));
+comprobar('las filas temáticas parten de las referencias elegidas',
+  gruposSeries.future.slice(0, 2).join() === 'tt14688458,tt9359796' &&
+  gruposSeries.friends.slice(0, 2).join() === 'tt0460649,tt0108778' &&
+  gruposSeries.drama.slice(0, 2).join() === 'tt0903747,tt2442560');
+global.Date = function () { return new DateOriginal(fechaDiaria); };
+Date.UTC = DateOriginal.UTC; Date.now = DateOriginal.now;
+fechaDiaria = new DateOriginal(2026, 10, 1).getTime();
+seriesInicio = [];
+for (var is = 0; is < 12; is++) seriesInicio.push(titulo('estreno' + is, 'series'));
+var veterana = titulo('antigua', 'series'); veterana.releaseInfo = '1994–2004';
+seriesInicio.push(veterana, seriesInicio[0], titulo('tt31938062', 'series'));
+historialInicio = [titulo('pelicula', 'movie'), reanudar, animeEnCurso];
+servidor.responder = function (url) {
+  if (url === '/tv/series.json') return {status:200, delay:++lecturasSeries === 1 ? 600 : 0, body:indiceSeries};
+  if (url.indexOf('/api/catalog/series') === 0) {
+    consultasSeries++;
+    return { status: 200, delay: demoraSeries, body: { items: seriesInicio, next_skip: null } };
+  }
+  if (url.indexOf('/api/content/') === 0) return {status:200,body:titulo(url.split('/').pop(),url.split('/')[3])};
+  return responderInicio(url);
+};
+app.activarNav(-1); avanzar(600);
+comprobar('Inicio no descarga el índice de Series', !lecturasSeries && consultasSeries === 1);
+app.activarNav(1); tecla(10009); avanzar(800);
+comprobar('cancelar Series descarta la respuesta tardía', app.state.section === 'home' && app.state.screen === 'home');
+app.activarNav(1); avanzar(600);
+comprobar('Series muestra cinco destacados y seis accesos sin repetir el catálogo de Inicio',
+  app.state.section === 'series' && app.state.homeZone === 'hero' && pasosTV.children.length === 5 &&
+  botonesAnim.children.length === 6 && botonesAnim.children[2].children[0].textContent === 'Netflix' &&
+  consultasSeries === 1 && !doc.getElementById('card9_0').children[0].children[0].src);
+comprobar('Continuar viendo solo muestra series y respeta el avance',
+  app.state.rows[0].title === 'Continuar viendo' && app.state.rows[0].items.length === 2 &&
+  app.state.rows[0].items[0].seen === .4 && app.state.rows[0].items[1].id === animeEnCurso.id);
+comprobar('Mis series conserva los ocho favoritos en orden y sin accesos de Animación',
+  app.state.rows[1].items.map(function (x) { return x.id; }).join() ===
+  'tt0898266,tt0212671,tt0108778,tt0369179,tt0944947,tt0903747,tt3398228,tt0460649');
+var estrenos = app.state.rows[2], primeroHoy = estrenos.items[0].id;
+var idsEstreno = estrenos.items.concat(estrenos.more.buffered).map(function (x) { return x.id; });
+comprobar('Novedades mezcla estrenos del catálogo y selección local sin repeticiones ni clásicos',
+  estrenos.key === 'recent' && idsEstreno.indexOf('estreno0') >= 0 && idsEstreno.indexOf('tt31938062') >= 0 &&
+  idsEstreno.indexOf('antigua') < 0 && idsEstreno.every(function (id, i) { return idsEstreno.indexOf(id) === i; }));
+var portadaSerie = textoPortada(); avanzar(8100);
+comprobar('el carrusel de Series avanza', textoPortada() !== portadaSerie);
+tecla(40); tecla(13); tecla(13); avanzar(450);
+comprobar('Mis series abre la ficha con episodios', app.state.screen === 'detail' &&
+  app.state.item.type === 'series' && app.state.item.id === 'tt0898266');
+tecla(10009); avanzar(500);
+comprobar('volver de la ficha conserva la serie elegida', app.state.rows[app.state.row].key === 'mine' && app.state.column === 0);
+tecla(10009); tecla(39); tecla(13);
+comprobar('Novedades abre su propia fila', app.state.rows[app.state.row].key === 'recent');
+originales.forEach(function (k) {
+  tecla(10009); tecla(39); tecla(13);
+  var fila = app.state.rows[app.state.row];
+  comprobar('el acceso de originales abre ' + k, fila.key === k);
+  for (var c = 0; c < 12; c++) tecla(39);
+  tecla(13);
+  comprobar('Ver más respeta los originales de ' + k, fila.items.map(function (x) { return x.id; }).join() === gruposSeries[k].join());
+});
+fechaDiaria += 86400000; app.tick(); avanzar(500);
+comprobar('el cambio de día no mueve el foco mientras se exploran series', consultasSeries === 1 &&
+  app.state.rows[app.state.row].key === 'disney');
+tecla(10009); tecla(38); app.tick(); avanzar(600);
+comprobar('al regresar a portada se renuevan las novedades sin descargar otro índice',
+  consultasSeries === 2 && lecturasSeries === 2 && app.state.rows[2].items[0].id !== primeroHoy);
+tecla(38);
+comprobar('arriba vuelve al menú de Series', app.state.homeZone === 'nav' && app.state.nav === 1);
+historialInicio = [];
+app.activarNav(1); avanzar(600);
+comprobar('sin historial se empieza con Mis series', app.state.rows[0].key === 'mine' && consultasSeries === 2);
+fechaDiaria += 86400000; demoraSeries = 900;
+app.tick(); avanzar(100); tecla(40); tecla(39); tecla(13);
+var filaLocal = app.state.rows[app.state.row];
+avanzar(1000);
+comprobar('un catálogo lento deja navegar Novedades sin cambiar la selección al llegar',
+  filaLocal.key === 'recent' && filaLocal.items.length && app.state.rows[app.state.row] === filaLocal &&
+  app.state.homeZone === 'rows');
+app.activarNav(3); avanzar(600);
+comprobar('volver a Animación restaura los seis universos y el acceso a la saga',
+  botonesAnim.children.length === 6 && botonesAnim.children[1].children[0].textContent === 'Dragon Ball' &&
+  app.state.rows[0].items[6].saga);
+global.Date = DateOriginal;
+
 // Verificación aislada con historial conocido, una muestra atípica y almacenamiento bloqueado.
 var relojOrbita, horaOrbita = 0, escriturasOrbita = 0;
 var entornoOrbita = {
