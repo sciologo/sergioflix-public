@@ -73,10 +73,6 @@
      se espera mucho, y hacen falta varios fallos seguidos para decir nada. */
   var LATIDO_CADA = 15000, LATIDO_ESPERA = 10000, LATIDO_FRESCO = 10000;
   var FALLOS_AVISO = 3, FALLOS_GRAVES = 6, IMAGEN_PARADA = 30000;
-  // Cinco segundos de elección más la transición de logro dan unos seis segundos
-  // visibles. La preparación real sigue en paralelo y ese tiempo sale de «Cargando».
-  var ELECCION_MINIMA = 5000;
-
   /* Iconos en SVG. Van incrustados porque una tipografía de iconos es un archivo más
      que puede no llegar a tiempo en un televisor. */
   var ICON = {
@@ -113,8 +109,7 @@
     dzone: 'acciones', daction: 0, depisode: 0, dseason: 0,
     dacciones: [], resumePrompt: null, resumeChoice: 0,
     playing: null, sources: [], attempt: 0, dead: false,
-    carga: { activa: false, transicion: false, logro: null,
-             cola: [], version: 0, etapa: '', minimoHasta: 0, iniciarVideo: null },
+    carga: { activa: false, version: 0, etapa: '', logro: null, iniciarVideo: null },
     salto: null, saltoId: 0, posicionamiento: null, generacion: 0, ultimoT: -1, avanceEn: 0, esperando: false,
     notaBase: '', fin: [], finBoton: 0, pidiendo: 0,
     items: [], menuTipo: 'subs', buscandoSubs: false,
@@ -1782,8 +1777,7 @@
       var resume = play.reiniciar ? 0 :
         (play.requestedStart !== null ? play.requestedStart : (progress ? progress.position_ms || 0 : 0));
       play.reiniciar = false; play.requestedStart = null; play.versionId = data.version_id;
-      logroCarga('¡Listo!', 'Cargando…');
-      alCargarVideo(function () {
+      abrirTrasAvisoKaraoke(function () {
         if (gen !== state.generacion || !state.playing) return;
         var video = el('video');
         video.src = data.stream_url; video.load(); startAt(video, resume / 1000);
@@ -1801,19 +1795,15 @@
 
   /* ---------------------------------------------------------- reproductor */
 
-  /* La preparación comunica hitos reales, nunca porcentajes ni segundos inventados.
-     Una rueda serena confirma que hay trabajo en curso sin prometer un tiempo falso. */
-
-  function detenerCarga() {
+  function detenerCarga(reproduciendo) {
     var carga = state.carga;
     carga.version++;
     if (carga.logro) window.clearTimeout(carga.logro);
-    carga.activa = false; carga.transicion = false;
-    carga.logro = null; carga.cola = [];
-    carga.etapa = ''; carga.minimoHasta = 0; carga.iniciarVideo = null;
-    el('player-loading-modal').className = 'loading-modal';
+    carga.activa = false; carga.logro = null;
+    carga.etapa = ''; carga.iniciarVideo = null;
     el('player-loading').hidden = true;
     el('player-success').hidden = true;
+    if (window.OrbitaTV) window.OrbitaTV.cerrar(reproduciendo);
   }
 
   /** La imagen manda: cierra la carga y revoca sus transiciones pendientes. */
@@ -1826,89 +1816,45 @@
       registrarReproduccion('first_frame', { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) });
     }
     play.arrancando = false;
-    detenerCarga();
+    if (state.carga.activa && !play.localKaraoke && state.zone === 'none') touchControls();
+    detenerCarga(true);
     el('player-brand').hidden = true;
     state.esperando = false; state.avanceEn = Date.now();
     if (!state.salto) trabajando('');
   }
 
-  function esperarCarga(texto) {
-    var carga = state.carga;
-    var version = carga.version;
-    carga.activa = true; carga.transicion = false;
-    carga.etapa = texto;
-    carga.minimoHasta = texto === 'Eligiendo la mejor alternativa…' ? Date.now() + ELECCION_MINIMA : 0;
+  function esperarCarga(texto, paso, hito) {
+    // Una versión anterior puede dejar los controles visibles sobre Órbita.
+    if (!state.carga.activa && paso !== undefined) ocultarControles();
+    state.carga.activa = true;
+    state.carga.etapa = texto;
     el('player-brand').hidden = true;
     el('player-success').hidden = true;
-    el('player-loading-modal').className = 'loading-modal';
-    el('player-loading-text').textContent = texto;
     el('player-loading').hidden = false;
-    // Si la fuente quedó lista antes de terminar el segundo hito, se cargó pero no se
-    // abrió: empezar aquí evita que la película avance con sonido detrás del modal.
-    if (texto === 'Cargando…' && carga.iniciarVideo) {
-      var iniciar = carga.iniciarVideo; carga.iniciarVideo = null; iniciar();
+    if (paso !== undefined && window.OrbitaTV) {
+      window.OrbitaTV.etapa(paso, texto, hito);
+    } else {
+      el('player-loading-modal').className = 'loading-modal';
+      el('player-loading-text').textContent = texto;
     }
   }
 
-  function siguienteLogro() {
-    var carga = state.carga;
-    if (!carga.activa || carga.transicion || !carga.cola.length) return;
-    if (carga.minimoHasta && Date.now() < carga.minimoHasta) {
-      var versionMinima = carga.version;
-      if (!carga.logro) carga.logro = window.setTimeout(function () {
-        if (!carga.activa || carga.version !== versionMinima) return;
-        carga.logro = null; siguienteLogro();
-      }, carga.minimoHasta - Date.now());
-      return;
-    }
-    var hito = carga.cola.shift();
-    var version = carga.version;
-    carga.transicion = true;
-    el('player-loading-modal').className = 'loading-modal';
-    // El cambio breve de estado separa dos hitos reales sin simular avance numérico.
+  // El karaoke conserva su aviso y sus tiempos. No alimenta las estimaciones de red.
+  function abrirTrasAvisoKaraoke(iniciar) {
+    var carga = state.carga, version = carga.version;
+    carga.iniciarVideo = iniciar;
     carga.logro = window.setTimeout(function () {
       if (!carga.activa || carga.version !== version) return;
       el('player-loading').hidden = true;
-      el('player-success-text').textContent = hito.texto;
+      el('player-success-text').textContent = '¡Listo!';
       el('player-success').hidden = false;
       carga.logro = window.setTimeout(function () {
         if (!carga.activa || carga.version !== version) return;
-        el('player-success').hidden = true;
-        carga.transicion = false; carga.logro = null;
-        if (hito.siguiente) esperarCarga(hito.siguiente);
-        else carga.activa = false;
-        siguienteLogro();
+        carga.logro = null; carga.iniciarVideo = null;
+        esperarCarga('Cargando…');
+        iniciar();
       }, 1000);
     }, 240);
-  }
-
-  function logroCarga(texto, siguiente) {
-    if (!state.carga.activa) return;
-    state.carga.cola.push({ texto: texto, siguiente: siguiente || '' });
-    siguienteLogro();
-  }
-
-  function alternativaCarga() {
-    detenerCarga();
-    state.carga.activa = true; state.carga.transicion = true;
-    var version = state.carga.version;
-    el('player-brand').hidden = true;
-    el('player-success-text').textContent = 'Espera. ¡Encontramos una alternativa mejor!';
-    el('player-success').hidden = false;
-    state.carga.logro = window.setTimeout(function () {
-      if (!state.carga.activa || state.carga.version !== version) return;
-      el('player-success').hidden = true;
-      state.carga.transicion = false; state.carga.logro = null;
-      esperarCarga('Cargando…');
-      siguienteLogro();
-    }, 1000);
-  }
-
-  /** Abre el archivo al llegar a «Cargando», o inmediatamente si ya no hay flujo visual. */
-  function alCargarVideo(iniciar) {
-    var carga = state.carga;
-    if (!carga.activa || carga.etapa === 'Cargando…') { iniciar(); return; }
-    carga.iniciarVideo = iniciar;
   }
 
   function note(text, conAccion) {
@@ -2039,7 +1985,7 @@
     // Cualquier resto local o respuesta pendiente pierde autoridad antes de pedir el
     // título nuevo. Esto cubre cambio de película, episodio, reintento y versión.
     cerrarIntento(false);
-    show('player'); esperarCarga('Buscando en la red…');
+    show('player'); esperarCarga('Buscando en la red', 0);
     el('player-action').hidden = true;
     // Cambia al pedir el nuevo video, no al terminar su preparación: durante una espera
     // nunca puede seguir rotulado el título anterior.
@@ -2077,7 +2023,7 @@
         if (items[i].source_id !== preferred) state.sources.push(items[i].source_id);
       }
       if (!state.sources.length) { sinContenido(); return; }
-      logroCarga('¡Encontrado!', 'Eligiendo la mejor alternativa…');
+      esperarCarga('Eligiendo la mejor alternativa', 1, '¡Encontrado!');
       begin(state.sources[0], title, videoId, true);
     }, function (mensaje, status) {
       if (gen !== state.generacion) return;
@@ -2155,7 +2101,7 @@
     }
     state.attempt++;
     if (state.attempt >= state.sources.length) { sinContenido(); return; }
-    if (state.carga.activa) alternativaCarga(); else note(etiquetaFuente());
+    if (state.carga.activa) esperarCarga('Probando otra alternativa', 1); else note(etiquetaFuente());
     play.arrancando = true; play.arranqueEn = Date.now(); play.rescates = 0;
     begin(state.sources[state.attempt], play.title, play.video, state.carga.activa);
   }
@@ -2213,7 +2159,8 @@
       // Audio se inspecciona en paralelo con la preparación. `MediaTools.inspect`
       // comparte el mismo FFprobe si la conversión también lo necesita.
       pedirAudio(sourceId);
-      if (conFlujo) logroCarga('¡Listo!', 'Cargando…');
+      if (conFlujo) esperarCarga(pendiente.type === 'series' ?
+        'Cargando el episodio' : 'Cargando la película', 2, '¡Listo!');
       else note(etiquetaFuente());
       var castBody = { source_id: sourceId, position_ms: resume, force_adapted: resume > 0 };
       if (restored && restored.audio_stream_index !== null && restored.audio_stream_index !== undefined) {
@@ -2257,9 +2204,11 @@
           // película ya en marcha y aparecen solos cuando lleguen.
           if (state.subs.serverPending) pedirSubtitulos(false);
           prepararSubtitulos();
-          renderControles(); touchControls();
+          renderControles();
+          if (!conFlujo) touchControls();
         };
-        if (conFlujo) alCargarVideo(abrir); else abrir();
+        // Los hitos de Órbita nunca aplazan la primera imagen.
+        abrir();
       }
       function castFailed(mensaje, status, code, data) {
         if (gen !== state.generacion) return;
@@ -2334,8 +2283,7 @@
     loadSubtitles([]);
     loadAudioTracks([], -1, false);
     show('player');
-    detenerCarga(); esperarCarga('Buscando en la red…');
-    logroCarga('¡Encontrado!', 'Eligiendo la mejor alternativa…');
+    esperarCarga('Preparando esta versión', 1);
     begin(state.sources[0], titulo, videoId, true);
   }
 

@@ -28,6 +28,7 @@ function nodo(id) {
       var lista = self.oyentes[nombre] || [];
       for (var i = 0; i < lista.length; i++) if (lista[i] === fn) { lista.splice(i, 1); return; }
     },
+    setAttribute: function (key, value) { self[key] = value; },
     removeAttribute: function () {},
     focus: function () { doc.activeElement = self; if (self.onfocus) self.onfocus(); },
     blur: function () { if (doc.activeElement === self) doc.activeElement = null; },
@@ -145,9 +146,15 @@ var pendientes = [];
 var ahora = 0;
 var setTimeoutReal = setTimeout;
 global.setTimeout = function (fn, ms) { pendientes.push({ fn: fn, cuando: ahora + (ms || 0) }); return pendientes.length; };
-global.setInterval = function (fn, ms) { pendientes.push({ fn: fn, cuando: ahora + (ms || 0), cada: ms || 1 }); return pendientes.length; };
+global.setInterval = function (fn, ms) {
+  var tarea = { fn: fn, cuando: ahora + (ms || 0), cada: ms || 1 };
+  pendientes.push(tarea); return tarea;
+};
 global.clearTimeout = function () {};
-global.clearInterval = function () {};
+global.clearInterval = function (tarea) {
+  var indice = pendientes.indexOf(tarea);
+  if (indice >= 0) pendientes.splice(indice, 1);
+};
 var fechaReal = Date.now;
 Date.now = function () { return ahora; };
 
@@ -194,11 +201,13 @@ codigo = codigo.slice(0, corte) +
   ' openItem: openItem, seleccionDiaria: seleccionDiaria, diaCatalogo: diaCatalogo, tick: tick,' +
   ' abrirAsistente: abrirAsistente, enviarAsistente: enviarAsistente,' +
   ' api: api, reintentarConexion: reintentarConexion, enviarDiario: enviarDiario,' +
-  ' logroCarga: logroCarga,' +
   ' activarNav: activarNav, show: show, columnas: columnas, stopPlayback: stopPlayback,' +
   ' tituloReproduccion: tituloReproduccion, whenFinished: whenFinished };' +
   cierre;
+require('../tv/orbita.js');
 eval(codigo);
+function porcentaje() { return parseInt(doc.getElementById('player-percent').textContent, 10); }
+function muestrasOrbita() { return JSON.parse(guardadoLocal['sergioflix.orbita.v1'] || '[[],[],[]]'); }
 var app = global.__tv;
 var subtitlePrecisionTick = pendientes.filter(function (task) { return task.cada === 50; })[0];
 var guardarCadaCinco = pendientes.filter(function (task) { return task.cada === 5000; })[0];
@@ -400,10 +409,8 @@ var arranques = servidor.llamadas.filter(function (l) { return l.url.indexOf('pl
 comprobar('un minuto esperando al equipo no descarta la edición',
           arranques.length === 0 && !doc.getElementById('player-action').hidden === false,
           arranques.length + ' arranques, fin=' + !doc.getElementById('player-action').hidden);
-comprobar('la espera sigue visible sin inventar porcentajes ni segundos',
-          doc.getElementById('player-loading').hidden === false &&
-          codigo.indexOf('player-percent') < 0 && codigo.indexOf('notaDesde') < 0,
-          doc.getElementById('player-loading-text').textContent);
+comprobar('una búsqueda muy lenta sigue activa por debajo del 100 %',
+          !doc.getElementById('player-loading').hidden && porcentaje() > 80 && porcentaje() < 100);
 avanzar(120000);                      // que lleguen las tres respuestas
 comprobar('cuando el equipo responde, la edición arranca sin haber cambiado de fuente',
           servidor.llamadas.filter(function (l) { return l.url.indexOf('playback/start') >= 0; }).length === 1,
@@ -429,8 +436,15 @@ servidor.responder = function (url, datos) {
 };
 servidor.llamadas.length = 0;
 app.state.dead = false;
+var eleccionesAntes = muestrasOrbita()[1];
 arrancar('movie', 'peli-3', 'Tres ediciones');
-avanzar(4000);
+avanzar(200);
+comprobar('el reintento conserva la búsqueda y reinicia solo la elección',
+          doc.getElementById('player-loading-text').textContent === 'Probando otra alternativa' &&
+          doc.getElementById('orbita-0').style.transform === 'scaleX(1)' && porcentaje() === 0);
+avanzar(3800);
+comprobar('las dos elecciones fallidas no se registran como muestras de éxito',
+          JSON.stringify(muestrasOrbita()[1]) === JSON.stringify(eleccionesAntes.concat([100]).slice(-9)));
 comprobar('dos ediciones que fallan llevan a la tercera, no al mensaje de rendición',
           fallosStart === 3 && app.state.dead === false,
           fallosStart + ' arranques, rendido=' + app.state.dead);
@@ -522,7 +536,7 @@ app.state.menu = 2;                   // la tercera versión
 app.chooseMenu();
 comprobar('cambiar de versión reinicia la experiencia de carga por hitos',
           app.state.carga.activa && doc.getElementById('player-loading').hidden === false &&
-          doc.getElementById('player-loading-text').textContent === 'Buscando en la red…',
+          doc.getElementById('player-loading-text').textContent === 'Preparando esta versión' && porcentaje() === 0,
           doc.getElementById('player-loading-text').textContent);
 avanzar(3000);
 comprobar('elegir la tercera versión va exactamente a esa',
@@ -811,9 +825,9 @@ comprobar('ver desde el inicio fuerza cero para ese mismo capítulo',
           reinicioFinal.length ? String(reinicioFinal[0].cuerpo.position_ms) : 'sin reproducción');
 
 var css = fs.readFileSync(path.join(__dirname, '..', 'tv', 'style.css'), 'utf8');
-comprobar('el modal usa una rueda simple y no un indicador numérico falso',
-          css.indexOf('.loading-spinner {') >= 0 && css.indexOf('#player-percent') < 0 &&
-          css.indexOf('.loading-progress') < 0, css.slice(css.indexOf('.loading-modal {'), css.indexOf('.controls {')).replace(/\s+/g, ' '));
+comprobar('sin Canvas se mantienen la rueda y los porcentajes',
+          css.indexOf('.orbita.sin-lienzo .loading-spinner') >= 0 &&
+          doc.getElementById('player-loading-modal').className === 'loading-modal orbita sin-lienzo');
 
 // -------------------------------------- 17. cerrar invalida toda preparación anterior
 /* Cada respuesta conserva deliberadamente su propia demora. Así se reproduce el fallo
@@ -827,8 +841,12 @@ servidor.responder = function (url) {
   }
   return { status: 200, body: {} };
 };
+var antesDeCancelar = guardadoLocal['sergioflix.orbita.v1'];
 arrancar('movie', 'peli-abandonada', 'Película abandonada');
 avanzar(500); app.stopPlayback(false); avanzar(6000);
+comprobar('cancelar detiene Órbita sin aprender una duración incompleta',
+          doc.getElementById('player-loading').hidden && guardadoLocal['sergioflix.orbita.v1'] === antesDeCancelar &&
+          !pendientes.some(function (t) { return t.cada === 150 || t.cada === 40; }));
 comprobar('salir durante la búsqueda impide que una respuesta tardía vuelva a arrancar',
           app.state.playing === null && tv.cargas.length === 0 &&
           servidor.llamadas.filter(function (l) { return l.url.indexOf('playback/start') >= 0; }).length === 0);
@@ -877,34 +895,47 @@ comprobar('abrir otra película nunca permite que la anterior llegue después y 
           tv.ultimaUrl.indexOf('/nueva.m3u8') >= 0 && tv.ultimaUrl.indexOf('/anterior.m3u8') < 0,
           tv.ultimaUrl);
 
-// ------------------------------------------ 18. el segundo hito dura unos seis segundos
+// ------------------------------------------ 18. el avance depende de hitos reales
 reposar();
-servidor.llamadas.length = 0; tv.cargas.length = 0; tv.ultimaUrl = '';
-servidor.responder = function (url) {
-  if (url.indexOf('playback/sources') >= 0) {
-    return { status: 200, body: { items: [{ source_id: 'FUENTE-HITOS-000000000001' }] } };
-  }
-  if (url.indexOf('playback/start') >= 0) {
-    return { status: 200, body: { session_id: 'S-HITOS', position_ms: 0, subtitles: [] } };
-  }
-  if (url.indexOf('playback/cast') >= 0) {
-    return { status: 200, delay: 100,
-      body: { stream_url: 'http://equipo/hitos.m3u8', offset_ms: 0,
-              duration_ms: 7200000, seekable_ms: 600000 } };
-  }
-  return { status: 200, body: {} };
+tv.corriendo = false;
+servidor.responder = function (url, datos) {
+  var resp = responderNormal(url, datos);
+  if (url.indexOf('playback/sources') >= 0) resp.delay = 2100;
+  if (url.indexOf('playback/start') >= 0) resp.delay = 1700;
+  if (url.indexOf('playback/cast') >= 0) resp.delay = 1500;
+  return resp;
 };
-arrancar('movie', 'peli-hitos', 'Hitos'); avanzar(2000);
-comprobar('el segundo hito sigue visible después de su antigua espera breve',
-          doc.getElementById('player-loading-text').textContent === 'Eligiendo la mejor alternativa…');
-avanzar(3500);
-comprobar('la elección continúa visible cerca de los seis segundos',
-          doc.getElementById('player-loading-text').textContent === 'Eligiendo la mejor alternativa…');
-avanzar(1500);
-comprobar('después de seis segundos pasa a la carga real del video',
-          doc.getElementById('player-loading-text').textContent === 'Cargando…' ||
-          doc.getElementById('player-success').hidden === false,
-          doc.getElementById('player-loading-text').textContent);
+arrancar('movie', 'peli-hitos', 'Hitos');
+avanzar(700);
+var avanceInicial = porcentaje();
+avanzar(1000);
+comprobar('Órbita avanza en la búsqueda sin adelantarse a las fuentes',
+          avanceInicial > 0 && porcentaje() >= avanceInicial && porcentaje() < 100 &&
+          doc.getElementById('orbita-1').style.transform === 'scaleX(0)');
+avanzar(400);
+comprobar('solo al obtener fuentes se completa el primer tramo',
+          porcentaje() === 100 && doc.getElementById('player-loading-text').textContent === '¡Encontrado!');
+avanzar(900);
+comprobar('la elección avanza por separado y conserva el primer tramo',
+          porcentaje() < 100 && doc.getElementById('orbita-0').style.transform === 'scaleX(1)' &&
+          doc.getElementById('player-loading-text').textContent === 'Eligiendo la mejor alternativa');
+avanzar(800);
+comprobar('el inicio confirmado completa el segundo tramo',
+          porcentaje() === 100 && doc.getElementById('player-loading-text').textContent === '¡Listo!');
+avanzar(1600);
+comprobar('la carga abre el video sin espera visual obligatoria y aguarda la primera imagen',
+          video.src && app.state.playing.arrancando && porcentaje() < 100 && doc.getElementById('controls').hidden &&
+          doc.getElementById('orbita-1').style.transform === 'scaleX(1)' &&
+          doc.getElementById('player-loading-text').textContent === 'Cargando la película');
+video.disparar('playing');
+var historialOrbita = muestrasOrbita();
+comprobar('la primera imagen completa y oculta Órbita en el mismo evento',
+          porcentaje() === 100 && doc.getElementById('player-loading').hidden && !doc.getElementById('controls').hidden);
+comprobar('solo se guardan duraciones reales por etapa, con nueve muestras como máximo',
+          historialOrbita.every(function (lista, i) {
+            return lista.length <= 9 && lista[lista.length - 1] === [2100,1700,1600][i];
+          }));
+tv.corriendo = true;
 
 // --------------------------------------------- 19. navegación completa del catálogo
 console.log('\nNavegación del catálogo de TV\n');
@@ -1556,8 +1587,7 @@ comprobar('con el video quieto se conserva el modal de carga',
 video.disparar('canplay');
 comprobar('canplay no retira la espera antes de que empiece la reproducción',
           !doc.getElementById('player-loading').hidden);
-// Deja una transición pendiente que intentaría volver a mostrar «Cargando».
-app.logroCarga('¡Listo!', 'Cargando…');
+comprobar('canplay tampoco confirma el porcentaje final', porcentaje() < 100);
 video.disparar('playing');
 comprobar('playing retira inmediatamente el modal aunque el audio siga pendiente',
           app.state.audio.loading && !app.state.playing.arrancando &&
@@ -1580,11 +1610,16 @@ comprobar('el vigilante cierra el modal sin playing y con peticiones pendientes'
           doc.getElementById('player-loading').hidden && doc.getElementById('player-success').hidden);
 
 app.state.pidiendo = 0;
+servidor.responder = function (url, datos) {
+  var respuesta = responderNormal(url, datos);
+  if (url.indexOf('playback/cast') >= 0) respuesta.delay = 4000;
+  return respuesta;
+};
 arrancar('movie', 'peli-preparando', 'Preparando'); avanzar(2000);
 video.disparar('playing');
 comprobar('un playing atrasado no cancela la preparación del siguiente título',
           app.state.playing.arrancando && app.state.carga.activa &&
-          app.state.carga.iniciarVideo !== null);
+          !app.state.playing.source && porcentaje() < 100);
 avanzar(32000); servidor.responder = responderNormal;
 
 var salidas = 0;
@@ -2931,6 +2966,30 @@ comprobar('una retirada confirmada va al respaldo sin volver a cargar el enlace 
 comprobar('el diario asocia el rescate con su resultado y el motivo original',
   rescateRoto.length === 2 && rescateRoto[0].cuerpo.event_id.split('-')[0] === rescateRoto[1].cuerpo.event_id.split('-')[0] &&
   rescateRoto[1].cuerpo.error_code === 'upstream_missing');
+
+// Verificación aislada con historial conocido, una muestra atípica y almacenamiento bloqueado.
+app.stopPlayback(false);
+var relojOrbita, horaOrbita = 0, escriturasOrbita = 0;
+var entornoOrbita = {
+  document: doc, Date: { now: function () { return horaOrbita; } },
+  localStorage: {
+    getItem: function () { return '[[1000,2000,60000],[],[]]'; },
+    setItem: function () { escriturasOrbita++; throw new Error('sin espacio'); }
+  },
+  setInterval: function (fn) { relojOrbita = fn; return 1; },
+  clearInterval: function () { relojOrbita = null; }
+};
+entornoOrbita.window = entornoOrbita;
+require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'tv', 'orbita.js'), 'utf8'), entornoOrbita);
+entornoOrbita.OrbitaTV.etapa(0, 'Buscando en la red');
+horaOrbita = 1000; relojOrbita();
+comprobar('el cálculo usa la mediana guardada y resiste una búsqueda atípica', porcentaje() === 40);
+horaOrbita = 2000; relojOrbita();
+comprobar('alcanzar el tiempo habitual no completa una búsqueda todavía pendiente', porcentaje() === 80);
+entornoOrbita.OrbitaTV.etapa(1, 'Eligiendo la mejor alternativa', '¡Encontrado!');
+entornoOrbita.OrbitaTV.cerrar(false);
+comprobar('el almacenamiento lleno no interrumpe los hitos ni deja un temporizador activo',
+          porcentaje() === 100 && escriturasOrbita === 1 && relojOrbita === null);
 
 console.log('\n' + (hechas - fallos) + ' de ' + hechas + ' comprobaciones en verde\n');
 process.exit(fallos ? 1 : 0);

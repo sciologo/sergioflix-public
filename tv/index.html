@@ -197,11 +197,18 @@
     <p id="player-note">Preparando…</p>
     <div id="player-action" class="acciones" hidden></div>
   </div>
-  <!-- La preparación muestra estado, sin porcentajes ni segundos simulados. -->
+  <!-- Órbita no captura el foco. Solo el nombre de la etapa se anuncia en voz alta. -->
   <div id="player-loading" class="loading-overlay" hidden>
-    <div id="player-loading-modal" class="loading-modal" role="status" aria-live="polite">
+    <div id="player-loading-modal" class="loading-modal">
       <div class="spinner loading-spinner" aria-hidden="true"></div>
-      <p id="player-loading-text">Buscando en la red…</p>
+      <canvas id="orbita" width="272" height="272" aria-hidden="true"></canvas>
+      <p id="player-loading-text" role="status" aria-live="polite">Buscando en la red…</p>
+      <div id="orbita-progreso" role="progressbar" aria-label="Progreso estimado de esta etapa">
+        <div id="player-percent"></div>
+        <div class="orbita-tramos" aria-hidden="true">
+          <span><i id="orbita-0"></i></span><span><i id="orbita-1"></i></span><span><i id="orbita-2"></i></span>
+        </div>
+      </div>
     </div>
   </div>
   <!-- El logro no lleva caja: aparece un instante sobre la imagen antes del próximo hito. -->
@@ -235,5 +242,6 @@
   </div>
 </div>
 
+<script src="orbita.js"></script>
 <script src="app.js"></script>
 </body></html>
