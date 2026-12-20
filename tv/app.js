@@ -2579,6 +2579,7 @@
       var timing = { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) };
       if (play.live) {
         window.clearTimeout(play.timer);
+        play.firstMs = timing.elapsed_ms;
         timing.duration_ms = Math.min(86400000, Date.now() - (play.recoveringAt || play.selectedAt));
         if (play.recoveringAt) {
           registrarReproduccion('recovered', { elapsed_ms: timing.duration_ms });
@@ -2746,7 +2747,52 @@
     }
   }
 
-  function abrirDirecto(play, sourceId, mode) {
+  // Memoria de este televisor. Nunca guardar direcciones de emisión ni errores de red local.
+  var saludTV = [];
+  function historialTV(item) {
+    if (!item.route_id) return null;
+    var now = Date.now(), record;
+    for (var i = saludTV.length - 1; i >= 0; i--) {
+      record = saludTV[i];
+      if (now - record.at > 1800000) saludTV.splice(i, 1);
+      else if (record.id === item.route_id) return record;
+    }
+    return null;
+  }
+
+  function aprenderTV(play, success, code) {
+    if (!play.route || !play.route.route_id || code === 'network_error' || code === 'cast_busy') return;
+    var record = historialTV(play.route);
+    if (!record) {
+      if (saludTV.length >= 64) saludTV.shift();
+      record = { id: play.route.route_id, good: 0, bad: 0 };
+      saludTV.push(record);
+    }
+    record.at = Date.now();
+    if (success) {
+      if (record.mode !== play.mode) record.good = 0;
+      record.mode = play.mode; record.good++; record.bad = 0;
+      record.ms = play.firstMs;
+    } else {
+      record.bad++;
+      if (record.bad >= 2) record.good = 0;
+    }
+  }
+
+  function elegirRutaTV(items) {
+    var best = 0, cost = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var history = historialTV(items[i]);
+      var ms = history && history.bad >= 2 ? 30000 :
+        history && history.good >= 2 ? history.ms : 15000;
+      if (ms < cost) { best = i; cost = ms; }
+    }
+    return items.splice(best, 1)[0];
+  }
+
+  function abrirDirecto(play, item, mode) {
+    var sourceId = item.source_id;
+    play.route = item;
     var gen = state.generacion;
     function vigente() { return gen === state.generacion && state.playing === play && !state.dead; }
     play.mode = mode; play.tries++;
@@ -2766,6 +2812,7 @@
         function (data) {
           if (!vigente()) return;
           play.source = sourceId; play.pendingSource = ''; play.request = null;
+          play.mode = data.live_mode || mode;
           play.arrancando = true; play.arranqueEn = state.avanceEn = Date.now();
           state.ultimoT = -1; state.zone = 'none';
           el('player-title').textContent = play.title;
@@ -2820,7 +2867,10 @@
       }
       play.live = true; play.canAdapt = data.can_adapt;
       play.routes = items;
-      abrirDirecto(play, play.routes.shift().source_id, mode || 'direct');
+      var route = refresh ? play.routes.shift() : elegirRutaTV(play.routes);
+      var history = historialTV(route);
+      if (!mode && play.canAdapt && history && history.good >= 2) mode = history.mode;
+      abrirDirecto(play, route, mode || 'direct');
     }, function (message) { if (gen === state.generacion) finDirecto(message); });
   }
 
@@ -2859,6 +2909,7 @@
 
   function cambiarDirecto(play, code) {
     play.checking = false;
+    aprenderTV(play, false, code);
     var exhausted = play.tries >= 3 || Date.now() >= play.deadline;
     registrarReproduccion(exhausted ? 'error' : 'source_switch', {
       error_code: code, switch_reason: exhausted ? null : 'automatic', elapsed_ms: Date.now() - play.trace.started });
@@ -2876,7 +2927,7 @@
       });
       return;
     }
-    if (play.routes.length) { abrirDirecto(play, play.routes.shift().source_id, 'direct'); return; }
+    if (play.routes.length) { abrirDirecto(play, elegirRutaTV(play.routes), 'direct'); return; }
     var mode = 'direct';
     if (play.canAdapt && (code === 'decode_error' || code === 'startup_timeout' ||
         code === 'cast_conversion_failed' || play.mode === 'audio')) {
@@ -4914,6 +4965,7 @@
           play.trace.stableMs += avance * 1000;
           if (play.trace.first && !play.trace.stableSent && play.trace.stableMs >= 60000) {
             play.trace.stableSent = true;
+            if (play.live) aprenderTV(play, true);
             play.rescates = 0;
             registrarReproduccion('stable', { duration_ms: Math.round(play.trace.stableMs) });
           }

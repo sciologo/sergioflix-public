@@ -1414,6 +1414,25 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
   comprobar('Volver y cambiar rápido descartan respuestas de sintonías abandonadas',
     app.state.playing && app.state.playing.title === 'CHV' && !app.state.dead);
   app.stopPlayback(true);
+  var rutas = [];
+  servidor.responder = function (url,datos) {
+    if (url.indexOf('tv/tune') >= 0) return {status:200, body:{live:true, items:[
+      {source_id:'A1',route_id:'a'},{source_id:'B1',route_id:'b'}]}};
+    if (url.indexOf('playback/cast') >= 0) {
+      rutas.push(datos.source_id);
+      if (datos.source_id === 'A1') return {status:422,body:{code:'video_invalid'}};
+    }
+    return normal(url,datos);
+  };
+  for (var t = 0; t < 2; t++) {
+    app.openItem(filas[0].items[1]); avanzar(65000); app.stopPlayback(true);
+  }
+  app.openItem(filas[0].items[1]); avanzar(1500);
+  comprobar('aprende la ruta estable solo después de observaciones repetidas',
+    rutas.join(',') === 'A1,B1,A1,B1,B1' && app.state.playing.source === 'B1');
+  video.pause(); avanzar(18000);
+  comprobar('la pausa voluntaria no dispara recuperaciones',rutas.length === 5 && video.paused);
+  app.stopPlayback(true);
   servidor.responder = anterior;
   app.show('home');
 })();

@@ -6,6 +6,7 @@ resuelven, como cualquier otra fuente, a través del proxy local: el Chromecast 
 el teléfono nunca reciben la URL del emisor.
 """
 import asyncio
+import hashlib
 import json
 import re
 import secrets
@@ -121,6 +122,14 @@ def spanish_channels(feeds):
 
 
 _REFRESHING={}
+# Identidad opaca de una ruta, válida únicamente durante esta ejecución del servidor.
+_ROUTE_KEY=secrets.token_bytes(32)
+
+
+def route_id(channel_id, url):
+    path=urlsplit(url)._replace(query='',fragment='').geturl()
+    return hashlib.blake2s((channel_id+'|'+path).encode(),key=_ROUTE_KEY,digest_size=12).hexdigest()
+
 
 
 def _refreshed(section):
@@ -534,7 +543,7 @@ class Television:
                 conn.execute("""INSERT INTO media_source(id,content_id,video_id,encrypted_data,provider,rank_score)
                     VALUES (%s,%s,%s,%s,'tv',%s)""",
                     (source_id,content_id,content_id,data,100-index))
-                items.append({'source_id':source_id,
+                items.append({'source_id':source_id,'route_id':route_id(content_id,url),
                     'label':channel['name']+('' if index==0 else ' · alternativa '+str(index+1)),
                     'transport':'http','seeders':0,'provider':'tv','provider_name':'TV en directo',
                     'score':100-index,'reasons':['señal en directo'],'size_gb':None,

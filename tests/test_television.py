@@ -297,3 +297,11 @@ def test_expired_cache_is_immediate_and_refresh_is_shared():
             await tv.close()
 
     asyncio.run(run())
+
+
+def test_route_identity_ignores_rotating_tokens_but_separates_channels():
+    from app.television import route_id
+    url='https://example.org/live/stream.m3u8'
+    assert route_id('a',url+'?signature=one')==route_id('a',url+'?signature=two')
+    assert route_id('a',url)!=route_id('b',url)
+    assert route_id('a',url)!=route_id('a',url.replace('live','another'))
