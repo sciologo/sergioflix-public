@@ -13,6 +13,8 @@
   var STORE = 'sergioflix.key';
   var CAPTION_STORE = 'sergioflix.caption-style';
   var JOURNAL_STORE = 'sergioflix.playback-events', journalQueue = [], journalBusy = false;
+  var PROGRESS_STORE = 'sergioflix.pending-progress', pendingProgress = [], revisionInicio = 0;
+  var enviosProgreso = [], bibliotecaPendiente = false;
   var CAPTION_STYLES = [
     { id: 'white-outline', label: 'Blanco con borde' },
     { id: 'yellow-outline', label: 'Amarillo con borde' },
@@ -56,10 +58,9 @@
   // Tres niveles de exploración sobre una base de diez segundos por segundo.
   // Un reloj propio evita que la velocidad dependa de la repetición de cada mando.
   var AVANCE_ESPERA = 600, AVANCE_6X = 2500, AVANCE_10X = 5000, AVANCE_TICK = 100;
-  /* Un salto se da por bueno cuando el reproductor queda a menos de esto del punto
-     pedido. Con pasos de diez segundos, tres es holgado y no confunde el avance
-     natural de la reproduccion con haber obedecido la orden. */
-  var SALTO_TOLERANCIA = 3, SALTO_COMPROBACIONES = 4, SALTO_ESPERA = 500;
+  // La lista HLS del PC puede arrancar en el fragmento contiguo (4 s).
+  // El salto local mantiene su margen menor para detectar órdenes ignoradas.
+  var SALTO_TOLERANCIA = 3, MARGEN_HLS = 4.5, SALTO_COMPROBACIONES = 4, SALTO_ESPERA = 500;
   // Vigilancia: la imagen congelada sin que nadie avise es el peor fallo posible.
   var ATASCO_AVISO = 4000, ATASCO_RESCATE = 14000, RESCATES_MAX = 2;
   // La API vence a los 130 s y el servidor a los 115 s: la UI nunca abandona antes.
@@ -232,7 +233,8 @@
     request.open(method || 'GET', '/api/' + path, true);
     request.setRequestHeader('X-API-Key', state.key);
     if (body) request.setRequestHeader('Content-Type', 'application/json');
-    request.timeout = path === 'playback/subtitles/sync' ? 12000 :
+    request.timeout = path === 'playback/progress' ? 8000 :
+      path === 'playback/subtitles/sync' ? 12000 :
       path.indexOf('playback/subtitles/') === 0 ? 3000 : 130000;
     function finish(networkError) {
       if (finished) return;
@@ -245,7 +247,14 @@
       }
       else if (fail) fail(data && data.message ? data.message : 'No se pudo conectar con tu videoteca.',
                           request.status, data && data.code ? data.code : '', data || {});
-      if (networkError || request.status === 0) conexionFallo();
+      // Los reenvíos de progreso son secundarios. Varios en el mismo instante
+      // no equivalen a varias comprobaciones independientes del PC.
+      if (networkError || request.status === 0) {
+        if (path !== 'playback/progress') conexionFallo();
+        else if (!state.falloProgreso || Date.now() - state.falloProgreso >= LATIDO_CADA) {
+          state.falloProgreso = Date.now(); conexionFallo();
+        }
+      }
     }
     request.onreadystatechange = function () { if (request.readyState === 4) finish(false); };
     request.onerror = function () { finish(true); };
@@ -503,6 +512,7 @@
 
   function forgetKey() {
     journalQueue = []; guardarDiario();
+    pendingProgress = []; persistirProgreso();
     try { localStorage.removeItem(STORE); } catch (error) { /* nada */ }
     state.key = ''; state.code = ''; renderCode(); show('pair');
   }
@@ -529,6 +539,8 @@
   }
 
   function loadHome() {
+    revisionInicio++;
+    bibliotecaPendiente = false;
     catalogDay = diaCatalogo();
     state.section = 'home';
     state.homeZone = 'rows';
@@ -541,6 +553,7 @@
       state.rows = kept; state.row = 0; state.column = 0;
       if (!state.rows.length) { brandFailure('Tu videoteca no devolvió títulos. Comprueba el servicio.'); return; }
       renderHome(); show('home');
+      if (bibliotecaPendiente) refrescarContinuar();
     }
     function collect(index, title, path, wide, moreType) {
       rows[index] = { title: title, items: [], wide: !!wide, more: null };
@@ -592,6 +605,63 @@
       if (status === 401) { forgetKey(); return; }
       state.progress = {}; el('brand-note').textContent = message; shelves();
     });
+  }
+
+  // Al volver de una ficha o de la suspensión, actualizar solo la biblioteca.
+  // La respuesta puede llegar después de cambiar de sección o de abrir otro título.
+  function refrescarContinuar() {
+    bibliotecaPendiente = true;
+    if (state.screen !== 'home' || state.section !== 'home' || state.assistantOpen || document.hidden) return;
+    var revision = ++revisionInicio, rows = state.rows, titulo = 'Continuar viendo';
+    function vigente() {
+      return revision === revisionInicio && state.rows === rows && state.screen === 'home' &&
+        state.section === 'home' && !state.assistantOpen && !document.hidden;
+    }
+    // La fila excluye los títulos terminados. El mapa también actualiza
+    // sus barras en las demás filas. Si falla, usar los datos disponibles.
+    api('library/progress', 'GET', null, function (data) {
+      if (!vigente()) return;
+      if (data.items) state.progress = data.items;
+      consultarFila();
+    }, function () { if (vigente()) consultarFila(); });
+    function consultarFila() {
+      api('library/continue', 'GET', null, actualizarFila, function () { /* conservar la fila */ });
+    }
+    function actualizarFila(data) {
+      if (!vigente() || !Array.isArray(data.items)) return;
+      bibliotecaPendiente = false;
+      var actual = rows[state.row], foco = actual && actual.items[state.column];
+      var anterior = rows[0] && rows[0].title === titulo ? rows[0] : null;
+      var cambios = (anterior ? anterior.items.length : 0) !== Math.min(30, data.items.length);
+      var fila = { title: titulo, items: [], wide: false, more: null };
+      for (var i = 0; i < data.items.length && i < 30; i++) {
+        var ficha = card(data.items[i], false);
+        ficha.seen = data.items[i].progress;
+        var previa = anterior && anterior.items[i];
+        if (!previa || previa.id !== ficha.id || previa.seen !== ficha.seen ||
+            previa.raw.video_id !== ficha.raw.video_id) cambios = true;
+        state.progress[ficha.id] = ficha.seen;
+        fila.items.push(ficha);
+      }
+      for (var r = anterior ? 1 : 0; r < rows.length; r++) {
+        for (var j = 0; j < rows[r].items.length; j++) {
+          var item = rows[r].items[j], visto = state.progress[item.id] || 0;
+          if (item.seen !== visto) { item.seen = visto; cambios = true; }
+        }
+      }
+      if (!cambios) return;
+      if (anterior) rows.shift();
+      if (fila.items.length) rows.unshift(fila);
+      if (!rows.length) { loadHome(); return; }
+      if (actual && actual !== anterior) state.row = rows.indexOf(actual);
+      else {
+        state.row = 0; state.column = 0;
+        for (var c = 0; foco && c < fila.items.length; c++) {
+          if (fila.items[c].id === foco.id) state.column = c;
+        }
+      }
+      renderHome();
+    }
   }
 
   function renderHome() {
@@ -2245,7 +2315,7 @@
       state.searchEditing = false;
       state.homeZone = state.searchResults.length ? 'searchResults' : 'search';
       renderNav(); focusBuscar();
-    } else focusCard();
+    } else { focusCard(); refrescarContinuar(); }
     if (state.detailOrigin === 'assistant' && state.assistantResults.length) abrirAsistente();
   }
 
@@ -2275,14 +2345,72 @@
       subtitle_style: state.subs.style };
   }
 
+  // Una posición por sesión. Nunca persistir claves, enlaces ni preferencias
+  // temporales. El servidor valida dispositivo, sesión y secuencia al reintentar.
+  function persistirProgreso() {
+    try { localStorage.setItem(PROGRESS_STORE, JSON.stringify(pendingProgress)); }
+    catch (error) { /* En Tizen sin espacio queda el respaldo en memoria. */ }
+  }
+
+  function enviarProgreso(body, preferences) {
+    if (enviosProgreso.indexOf(body) >= 0) return;
+    enviosProgreso.push(body);
+    function liberar() {
+      var index = enviosProgreso.indexOf(body);
+      if (index >= 0) enviosProgreso.splice(index, 1);
+    }
+    var payload = body;
+    if (preferences) {
+      payload = JSON.parse(JSON.stringify(body));
+      payload.preferences = preferences;
+    }
+    function retirar() {
+      var index = pendingProgress.indexOf(body);
+      if (index < 0) return; // Una respuesta tardía no borra un punto posterior.
+      pendingProgress.splice(index, 1); persistirProgreso();
+      refrescarContinuar();
+    }
+    try {
+      api('playback/progress', 'PUT', payload, function (result) {
+        liberar();
+        if (pendingProgress.indexOf(body) < 0) return;
+        if (result.accepted === true) retirar();
+        // La fuente puede haber vencido. Reenviar la posición sin preferencias
+        // y con la misma secuencia sigue protegiendo la sesión de la otra TV.
+        else if (result.accepted === false && preferences) enviarProgreso(body);
+        else if (result.accepted === false) retirar();
+      }, function (message, status) {
+        liberar();
+        if (status === 422 && pendingProgress.indexOf(body) >= 0) {
+          if (preferences) enviarProgreso(body); else retirar();
+        }
+      });
+    } catch (error) { liberar(); }
+  }
+
+  function reintentarProgreso() {
+    if (state.key && !document.hidden) pendingProgress.slice().forEach(function (body) { enviarProgreso(body); });
+  }
+
   function saveProgress(completed, positionOverride) {
     var play = state.playing, video = el('video');
-    if (!play) return;
+    if (!play || play.finalizado) return;
+    // Durante el arranque se pueden cambiar preferencias. El reloj nuevo
+    // todavía no es fiable, así que solo acompaña el último punto conocido.
+    if (play.arrancando) {
+      if (!play.source || !play.ultimaPosicion) return;
+      positionOverride = play.ultimaPosicion;
+    }
     // El destino aún no confirmado no puede reemplazar el punto para continuar viendo.
     if ((state.salto || play.posicionSinConfirmar) && positionOverride === undefined) return;
+    if (positionOverride === undefined && !video.currentTime && play.ultimaPosicion > play.offset) {
+      positionOverride = play.ultimaPosicion;
+    }
     var position = Math.round(positionOverride === undefined
       ? play.offset + (video.currentTime || 0) * 1000 : positionOverride);
-    var duration = Math.round(play.total || (video.duration ? video.duration * 1000 : 0));
+    var duration = Math.round(play.total || (isFinite(video.duration) ? video.duration * 1000 : 0));
+    if (!isFinite(position) || position < 0) return;
+    if (completed) play.finalizado = true;
     guardarProgresoLocal(play, position, duration, !!completed);
     if (!play.session) return;
     play.sequence = Math.max(play.sequence + 1, Date.now());
@@ -2291,9 +2419,11 @@
       position_ms: position, duration_ms: duration, completed: !!completed,
       watched_ms: Math.round(play.watchedMs || 0)
     };
-    var preferences = preferenciasReproduccion();
-    if (preferences) body.preferences = preferences;
-    api('playback/progress', 'PUT', body, function () {}, function () {});
+    pendingProgress = pendingProgress.filter(function (entry) { return entry.session_id !== body.session_id; });
+    pendingProgress.push(body);
+    pendingProgress = pendingProgress.slice(-5);
+    persistirProgreso();
+    enviarProgreso(body, preferenciasReproduccion());
   }
 
   function posicion() {
@@ -2386,12 +2516,23 @@
 
   /** El reloj debe avanzar en el destino: un evento o un cambio aislado no bastan.
       Samsung puede conservar waiting/seeking después de recuperar la imagen. */
-  function comprobarSalto() {
+  function comprobarSalto(conImagen) {
     var operation = state.salto, play = state.playing, video = el('video');
     if (!operation || !play || state.dead) return;
     var ahora = Date.now(), t = video.currentTime || 0;
     if (!operation.servidor || operation.respondio !== undefined) {
-      var cerca = Math.abs(t - operation.local) < SALTO_TOLERANCIA;
+      var margen = operation.hls ? MARGEN_HLS : SALTO_TOLERANCIA;
+      var cerca = Math.abs(t - operation.local) < margen;
+      // Algunos Tizen arrancan la lista EVENT en su extremo reciente. Una sola
+      // corrección al recibir imagen, siempre seguida de verificación del reloj.
+      if (conImagen && operation.hls && !operation.inicioRevisado && operation.llegada === undefined &&
+          !operation.paused && !video.paused && !video.seeking && video.readyState >= 2) {
+        operation.inicioRevisado = true;
+        if (!cerca && puedeSaltarLocal(operation.local)) {
+          try { video.currentTime = operation.local; } catch (error) { /* sigue la vigilancia */ }
+          return;
+        }
+      }
       if (operation.paused) {
         // En pausa no hay evidencia de avance: conservar las señales de disponibilidad.
         if (cerca && video.paused && video.readyState >= 2 && !video.seeking && !state.esperando) {
@@ -2401,12 +2542,18 @@
         var lapso = operation.vistoEn === undefined ? 0 : ahora - operation.vistoEn;
         var avance = operation.visto === undefined ? 0 : t - operation.visto;
         var enDestino = operation.llegada === undefined ? cerca :
-          t >= operation.local - SALTO_TOLERANCIA &&
-          t <= operation.local + SALTO_TOLERANCIA + Math.max(0, ahora - operation.llegada) / 1000;
+          t >= operation.local - margen &&
+          t <= operation.local + margen + Math.max(0, ahora - operation.llegada) / 1000;
         if (!video.paused && video.readyState >= 2 && enDestino) {
-          if (operation.llegada === undefined) operation.llegada = ahora;
-          if (lapso > 0) {
+          if (operation.llegada === undefined) {
+            operation.llegada = ahora;
+            operation.visto = t; operation.vistoEn = ahora;
+          } else if (lapso > 0 && avance !== 0) {
+            // timeupdate y tick pueden leer el mismo fotograma. Una lectura
+            // repetida no suma evidencia ni borra la del fotograma anterior.
             var continuo = avance > 0 && avance <= lapso / 1000 * 1.5 + 0.1;
+            operation.visto = t; operation.vistoEn = ahora;
+            if (!continuo) operation.llegada = undefined;
             operation.muestras = continuo ? (operation.muestras || 0) + 1 : 0;
             operation.avance = continuo ? (operation.avance || 0) + avance : 0;
             if (operation.muestras >= 2 && operation.avance >= 0.5) {
@@ -2415,10 +2562,6 @@
           }
         } else {
           operation.llegada = undefined; operation.muestras = 0; operation.avance = 0;
-        }
-        // Dos callbacks en el mismo instante no cuentan como dos muestras.
-        if (operation.vistoEn === undefined || lapso > 0) {
-          operation.visto = t; operation.vistoEn = ahora;
         }
       }
     }
@@ -2444,6 +2587,7 @@
     trabajando(''); el('player-brand').hidden = true;
     state.avanceEn = Date.now(); touchControls();
     paintSubtitle();
+    saveProgress(false);
   }
 
   function falloSalto(operation, mensaje, status, data, reason) {
@@ -2488,14 +2632,19 @@
     try { video.pause(); } catch (error) { /* la operación lógica ya bloquea los rescates */ }
     operation.request = api('playback/cast', 'POST', body, function (moved) {
       if (gen !== state.generacion || state.playing !== play || state.salto !== operation) return;
+      var mismoAudio = (audioIndex === undefined || audioIndex === null) &&
+        (moved.audio_stream_index === undefined || moved.audio_stream_index === state.audio.track);
       if (moved.audio_tracks) loadAudioTracks(moved.audio_tracks, moved.audio_stream_index, true);
-      if (moved.subtitles !== undefined) {
+      // El VTT usa el reloj absoluto de esta fuente. Una lista parcial o vacía
+      // durante el salto no debe desechar una pista que ya estaba funcionando.
+      if (moved.subtitles !== undefined && !(mismoAudio && state.subs.cues.length && state.subs.track >= 0)) {
         var preferences = preferenciasReproduccion();
         if (audioIndex !== undefined && audioIndex !== null && preferences) {
           preferences.subtitle_sync_token = null; preferences.subtitle_offset_ms = 0;
         }
         state.subs.serverPending = !!moved.subtitles_pending;
         loadSubtitles(moved.subtitles, preferences, moved);
+        if (state.subs.serverPending) prepararSubtitulos();
       }
       play.posicionSinConfirmar = true;
       play.offset = moved.offset_ms || 0;
@@ -2504,6 +2653,7 @@
       // La dirección puede repetirse cuando el equipo reaprovecha lo ya convertido, y
       // con la misma cadena el televisor no siempre recarga: hay que distinguirla.
       var url = moved.stream_url;
+      operation.hls = !!moved.adapted || /\.m3u8(?:\?|$)/.test(url);
       video.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'v=' + Date.now();
       video.load();
       startAt(video, (target - play.offset) / 1000);
@@ -3876,9 +4026,15 @@
   function start() {
     document.addEventListener('keydown', onKey, false);
     document.addEventListener('keyup', onKeyUp, false);
+    function suspender() {
+      detenerAvance();
+      if (state.screen === 'player') saveProgress();
+    }
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden || document.visibilityState === 'hidden') detenerAvance();
+      if (document.hidden || document.visibilityState === 'hidden') suspender();
+      else { reintentarProgreso(); refrescarContinuar(); }
     }, false);
+    if (window.addEventListener) window.addEventListener('pagehide', suspender, false);
     if (window.addEventListener) window.addEventListener('blur', detenerAvance, false);
     prepararNav();
     el('search-input').onfocus = function () {
@@ -3926,7 +4082,7 @@
     };
     video.addEventListener('timeupdate', function () {
       // También funciona si el navegador retrasa el intervalo de vigilancia.
-      if (state.screen === 'player' && state.salto) comprobarSalto();
+      if (state.screen === 'player' && state.salto) comprobarSalto(true);
       pintarBarra();
       paintSubtitle();
     }, false);
@@ -3938,7 +4094,10 @@
       resetSubtitleClock(transition && render && render.first ? render.context : 'seek');
     }, false);
     video.addEventListener('seeked', function () { comprobarSalto(); paintSubtitle(); }, false);
-    video.addEventListener('pause', flushSubtitleMeasurement, false);
+    video.addEventListener('pause', function () {
+      flushSubtitleMeasurement();
+      if (state.screen === 'player' && video.paused && !video.ended && state.playing && state.playing.source) saveProgress();
+    }, false);
     // Compatible con Tizen antiguo: el texto consulta el reloj del video cada 50 ms.
     // No depende de la frecuencia variable de timeupdate ni avanza durante una pausa.
     window.setInterval(function () {
@@ -3955,7 +4114,7 @@
       state.esperando = false;
       terminarAtasco();
       if (!state.salto) trabajando('');
-      comprobarSalto();
+      comprobarSalto(true);
     }, false);
     video.addEventListener('canplay', function () { state.esperando = false; comprobarSalto(); }, false);
     video.addEventListener('ended', whenFinished, false);
@@ -3963,7 +4122,14 @@
     video.addEventListener('play', renderControles, false);
     video.addEventListener('pause', renderControles, false);
     window.setInterval(tick, 500);
-    window.setInterval(function () { if (state.screen === 'player') saveProgress(); }, 15000);
+    window.setInterval(function () {
+      var play = state.playing;
+      if (state.screen === 'player' && play && !video.paused && !document.hidden &&
+          play.watchedMs > (play.ultimoGuardado || 0) && !state.salto && !play.posicionSinConfirmar) {
+        saveProgress();
+        play.ultimoGuardado = play.watchedMs;
+      }
+    }, 5000);
     /* Una comprobación de vez en cuando permite avisar aun con la persona quieta en
        el catálogo. No hace falta preguntar si el equipo acaba de contestar, ni
        mientras hay una petición de verdad en vuelo, ni mientras la película avanza
@@ -3985,6 +4151,13 @@
     try { saved = localStorage.getItem(STORE) || ''; } catch (error) { saved = ''; }
     if (!saved) { renderCode(); show('pair'); return; }
     state.key = saved;
+    try { pendingProgress = JSON.parse(localStorage.getItem(PROGRESS_STORE) || '[]'); }
+    catch (error) { pendingProgress = []; }
+    if (!Array.isArray(pendingProgress)) pendingProgress = [];
+    pendingProgress = pendingProgress.slice(-5).filter(function (entry) {
+      return entry && typeof entry.session_id === 'string' && typeof entry.sequence === 'number';
+    });
+    window.setInterval(reintentarProgreso, 15000);
     try { journalQueue = JSON.parse(localStorage.getItem(JOURNAL_STORE) || '[]'); } catch (error) { journalQueue = []; }
     if (!Array.isArray(journalQueue)) journalQueue = [];
     journalQueue = journalQueue.slice(-200);
@@ -3996,7 +4169,7 @@
      clave sigue siendo buena: se avisa y se reintenta solo. Mandar a la pantalla de
      emparejar por un corte de red es perder el televisor por nada. */
   function arrancarSesion() {
-    api('providers', 'GET', null, function () { loadHome(); }, function (mensaje, status) {
+    api('providers', 'GET', null, function () { reintentarProgreso(); loadHome(); }, function (mensaje, status) {
       if (status === 401 || status === 403) { forgetKey(); return; }
       state.connectionFails = FALLOS_GRAVES; pintarConexion();
       window.setTimeout(arrancarSesion, LATIDO_CADA);

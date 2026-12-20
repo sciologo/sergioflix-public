@@ -199,6 +199,7 @@ codigo = codigo.slice(0, corte) +
 eval(codigo);
 var app = global.__tv;
 var subtitlePrecisionTick = pendientes.filter(function (task) { return task.cada === 50; })[0];
+var guardarCadaCinco = pendientes.filter(function (task) { return task.cada === 5000; })[0];
 
 function bajarTecla(code) {
   var event = { keyCode: code, defaultPrevented: false,
@@ -232,7 +233,7 @@ function responderNormal(url, datos) {
                                   offset_ms: datos.position_ms, duration_ms: 7200000,
                                   seekable_ms: tv.convertido * 1000 } };
   }
-  if (url.indexOf('playback/progress') >= 0) return { status: 200, body: {} };
+  if (url.indexOf('playback/progress') >= 0) return { status: 200, body: { accepted: true } };
   if (url.indexOf('playback/status') >= 0) return { status: 200, body: { active: true } };
   return { status: 200, body: {} };
 }
@@ -2718,6 +2719,125 @@ comprobar('una serie con una sola temporada también muestra los capítulos sin 
 tecla(10009);
 comprobar('Volver desde la lista cierra la selección sin detener el video',
   app.state.zone === 'none' && doc.getElementById('player-strip').hidden && app.state.playing.video === 'serie:1:1');
+
+console.log('\nConfirmación HLS y continuidad entre televisores\n');
+function guardadosTV() {
+  return servidor.llamadas.filter(function (call) { return call.url === '/api/playback/progress'; });
+}
+function visibilidadTV(oculta) {
+  doc.hidden = oculta; doc.visibilityState = oculta ? 'hidden' : 'visible';
+  doc.oyentes.visibilitychange.forEach(function (fn) { fn(); });
+}
+function respaldoTV() {
+  return JSON.parse(guardadoLocal['sergioflix.pending-progress'] || '[]').filter(function (p) {
+    return p.session_id === 'SEEK';
+  });
+}
+function simularMuestras(inicio, repetida) {
+  prepararConfirmacionSalto(false, false);
+  pendientes = [];
+  for (var i = 0; i < 8; i++) {
+    ahora += 480; tv.posicion = inicio + i * 0.5; video.disparar('timeupdate');
+    ahora += 20;
+    if (repetida) app.tick();
+  }
+}
+simularMuestras(0, true);
+comprobar('dos lecturas sucesivas del mismo fotograma no anulan la confirmación',
+  !app.state.salto && peticionesSalto().length === 1 && eventosSalto('playback_seek_completed').length === 1);
+comprobar('al confirmar se guarda la posición real y vuelve el subtítulo sin esperar el intervalo',
+  guardadosTV().length === 1 && guardadosTV()[0].cuerpo.position_ms === 1796000 &&
+  doc.getElementById('subtitle').textContent === 'Subtítulo del destino');
+simularMuestras(3.2, false);
+comprobar('una lista HLS que arranca dentro del primer segmento permite confirmar',
+  !app.state.salto && guardadosTV().length === 1 && peticionesSalto().length === 1);
+prepararConfirmacionSalto(false, false);
+tv.posicion = 16; video.disparar('playing'); avanzar(1800);
+comprobar('al arrancar cerca del extremo de la lista se corrige el reloj antes de confirmar',
+  tv.posicion < 3 && !app.state.salto && peticionesSalto().length === 1);
+prepararConfirmacionSalto(false, false);
+tv.obedece = false; tv.posicion = 16; video.disparar('playing'); avanzar(1300);
+tv.obedece = true; video.disparar('playing'); avanzar(800);
+comprobar('si la corrección se ignora, no se repite ni se acepta el minuto equivocado',
+  tv.posicion > 16 && !!app.state.salto && guardadosTV().length === 0);
+
+prepararSalto();
+var respuestaSaltoTV = servidor.responder;
+servidor.responder = function (url, datos) {
+  var result = respuestaSaltoTV(url, datos);
+  if (url.indexOf('playback/cast') >= 0) result.body.subtitles = [];
+  return result;
+};
+app.state.subs.track = 0; app.state.subs.sync = -1200; app.state.subs.manual = true;
+app.state.subs.list = [{ key: 'pista-manual' }];
+app.state.subs.cues = [{ start: 0, end: 7200000, text: 'Texto conservado' }];
+tv.corriendo = true; app.saltarA(1795000); avanzar(1900);
+comprobar('una respuesta sin pistas del mismo audio conserva texto manual y ajuste',
+  app.state.subs.manual && app.state.subs.sync === -1200 &&
+  doc.getElementById('subtitle').textContent === 'Texto conservado');
+app.cambiarAudio(1); avanzar(1900);
+comprobar('al cambiar el audio se descarta el texto de la pista anterior',
+  app.state.audio.track === 1 && !app.state.subs.cues.length);
+
+prepararSalto(); servidor.responder = responderNormal; tv.posicion = 30;
+guardarCadaCinco.fn(); avanzar(100); guardarCadaCinco.fn();
+comprobar('el guardado periódico no vuelve a enviar una posición sin avance', guardadosTV().length === 1);
+video.paused = true; tv.posicion = 31; video.disparar('pause'); avanzar(100);
+comprobar('pausar guarda de inmediato', guardadosTV().length === 2 && guardadosTV()[1].cuerpo.position_ms === 1831000);
+servidor.responder = pcApagado;
+tv.posicion = 34; visibilidadTV(true); avanzar(100);
+var pendienteTV = respaldoTV()[0];
+comprobar('la suspensión deja un respaldo sin preferencias ni enlaces de la fuente',
+  pendienteTV && pendienteTV.position_ms === 1834000 && !pendienteTV.preferences &&
+  JSON.stringify(pendienteTV).indexOf('http') < 0);
+servidor.responder = responderNormal; visibilidadTV(false); avanzar(200);
+comprobar('la reactivación reenvía la misma secuencia y retira solo lo confirmado',
+  pendienteTV && guardadosTV().some(function (call) {
+    return call.cuerpo.sequence === pendienteTV.sequence && !call.cuerpo.preferences;
+  }) && respaldoTV().length === 0);
+
+prepararSalto();
+servidor.responder = function (url, datos) {
+  if (url.indexOf('playback/progress') >= 0) return datos.position_ms === 1810000 ?
+    { status: 200, delay: 900, body: { accepted: true } } : { status: 503 };
+  return responderNormal(url, datos);
+};
+tv.posicion = 10; app.saveProgress(); tv.posicion = 15; app.saveProgress(); avanzar(1100);
+comprobar('una confirmación tardía no elimina el punto más reciente tras un corte',
+  respaldoTV().length === 1 && respaldoTV()[0].position_ms === 1815000);
+servidor.llamadas = [];
+servidor.responder = function (url, datos) {
+  if (url.indexOf('playback/progress') >= 0) return { status: 200, body: { accepted: false } };
+  return responderNormal(url, datos);
+};
+app.saveProgress(); avanzar(400);
+comprobar('una sesión sustituida no insiste ni aumenta la secuencia al descartar preferencias',
+  guardadosTV().length === 2 && !guardadosTV()[1].cuerpo.preferences && !respaldoTV().length &&
+  guardadosTV()[0].cuerpo.sequence === guardadosTV()[1].cuerpo.sequence);
+
+// Aislar la vuelta al inicio del cambio de día simulado en las pruebas anteriores.
+prepararSalto(); pendientes = []; app.state.section = 'home'; app.state.assistantOpen = false;
+app.state.rows = [{ title: 'Películas', items: [{ id: 'actual', title: 'Actual', raw: {} }] }];
+app.state.row = 0; app.state.column = 0; app.state.homeZone = 'rows'; app.renderHome();
+var ultimosTV = [{ id: 'reciente', name: 'Reciente', progress: 0.4 }];
+servidor.responder = function (url, datos) {
+  if (url === '/api/library/continue') return { status: 200, body: { items: ultimosTV } };
+  return responderNormal(url, datos);
+};
+app.stopPlayback(true); avanzar(500);
+comprobar('al volver aparece la fila sin perder el foco de la tarjeta previa',
+  app.state.rows.length === 2 && app.state.rows[0].items[0].seen === 0.4 &&
+  app.state.row === 1 && app.state.rows[1].items[0].id === 'actual');
+app.state.row = 0; ultimosTV = [{ id: 'otra', progress: 0.1 }, { id: 'reciente', progress: 0.7 }];
+visibilidadTV(true); visibilidadTV(false); avanzar(300);
+comprobar('al despertar se actualiza el orden manteniendo el título seleccionado',
+  app.state.column === 1 && app.state.rows[0].items[1].seen === 0.7);
+ultimosTV = []; visibilidadTV(false); app.show('detail'); avanzar(300);
+comprobar('una respuesta de biblioteca tardía no modifica la ficha abierta',
+  app.state.screen === 'detail' && app.state.rows.length === 2);
+app.show('home'); visibilidadTV(false); avanzar(300);
+comprobar('la fila desaparece al terminar el último título y queda un foco válido',
+  app.state.rows.length === 1 && app.state.row === 0 && app.state.column === 0);
 
 console.log('\n' + (hechas - fallos) + ' de ' + hechas + ' comprobaciones en verde\n');
 process.exit(fallos ? 1 : 0);

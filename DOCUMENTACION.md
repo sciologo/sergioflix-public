@@ -273,6 +273,14 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
   la app utiliza los mecanismos de reintento disponibles.
 - Cada cliente conserva autenticación y la biblioteca doméstica comparte favoritos
   e historial. El diseño actual no equivale a perfiles independientes por persona.
+- En Samsung, la TV envía el avance cada cinco segundos si el video ha avanzado,
+  al confirmar un salto, al pausar y al salir. La suspensión permite otro intento
+  si el sistema la notifica. Un corte de corriente puede impedir el último envío.
+  Se conservan hasta cinco posiciones pendientes en el almacenamiento del televisor
+  para reintentarlas mientras las sesiones sigan vigentes. La API exige 30 segundos
+  de visionado efectivo por sesión para actualizar la posición y considera terminado
+  un título al 92 %. La fila se consulta al volver al inicio y al reactivar la TV.
+  Consulta el [plan de mejora y pruebas de reproducción](MEJORAS-TV.md).
 
 ## Configuración
 
