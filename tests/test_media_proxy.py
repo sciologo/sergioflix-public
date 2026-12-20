@@ -181,3 +181,22 @@ def test_only_tv_segments_keep_a_safe_extension(monkeypatch,provider,live,suffix
     assert 'URI="http://test/media/0"' in text
     assert text.splitlines()[3]=='http://test/media/1'+suffix
     assert text.splitlines()[5]=='http://test/media/2'
+
+
+@pytest.mark.parametrize('transient', [502,503,504,'connection'])
+def test_live_playlist_survives_one_transient_failure_before_headers(monkeypatch,transient):
+    calls=[]
+    def handler(req):
+        calls.append(req.url.path)
+        if len(calls)==1:
+            if transient=='connection':
+                raise httpx.RemoteProtocolError('disconnected')
+            return httpx.Response(transient)
+        return httpx.Response(200,headers={'Content-Type':'application/vnd.apple.mpegurl'},
+                              stream=Chunks(b'#EXTM3U\n#EXTINF:5,\nclip.ts\n'))
+    player,stream,source=play(httpx.MockTransport(handler),monkeypatch)
+    player.control=SimpleNamespace(require=lambda key:{'live':True})
+    source['provider']='tv'
+    player.child_sources=lambda parent,source,targets:{targets[0]:'http://test/media/opaque'}
+    response=asyncio.run(player.http_media(stream,request(),'source',source))
+    assert len(calls)==2 and response.body.endswith(b'opaque.ts\n')

@@ -977,3 +977,30 @@ def test_live_device_never_probes_or_seeks_for_an_old_client():
         assert result['adapted'] is False and result['offset_ms']==0
         for op in ('subtitles','audio'):
             assert browser.get('/api/playback/'+op+'/'+'a'*32,headers=headers).status_code==200
+
+
+def test_live_pilot_is_per_device_and_adaptation_needs_its_own_opt_in():
+    settings=Settings(api_key=KEY,encryption_key=Fernet.generate_key().decode(),
+                      database_url='postgresql://unused',_env_file=None,
+                      live_devices='device:a, device:b', live_adaptation='device:b')
+    assert settings.live_enabled('device:a') and not settings.live_enabled('device:a',adaptation=True)
+    assert settings.live_enabled('device:b',adaptation=True)
+    assert not settings.live_enabled('device:c')
+    assert not settings.live_enabled('admin-local')
+
+
+def test_tv_mode_cannot_force_video_adaptation_on_a_movie():
+    with client() as browser:
+        app=browser.app
+        _fake_playback(app,'a'*32)
+        app.state.playback.settings.live_devices='*'
+        app.state.playback.settings.live_adaptation='*'
+        async def movie_path(source,position,duration,force,audio):
+            assert position==30000 and force
+            return {'offset_ms':position,'adapted':True}
+        app.state.media_tools.cast_path=movie_path
+        headers={'X-API-Key':KEY}
+        body={'source_id':'a'*32,'live_mode':'video','position_ms':30000,'force_adapted':True}
+        response=browser.post('/api/playback/start',json=body,headers=headers)
+        assert response.status_code==200 and not response.json().get('live')
+        assert browser.post('/api/playback/cast',json=body,headers=headers).json()['offset_ms']==30000

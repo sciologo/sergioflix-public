@@ -379,6 +379,8 @@
     var payload = { attempt_id: trace.id, event_id: String(++trace.sequence), event: event,
                     stage: 'player', position_ms: Math.round((state.playing && state.playing.ultimaPosicion) || 0),
                     buffer_ms: Math.min(86400000, Math.max(0, bufferedMs)) };
+    // El reloj HLS puede empezar en una marca absoluta ajena al progreso del usuario.
+    if (state.playing && state.playing.live) payload.position_ms = 0;
     // Asociar cada resultado con su recuperación sin cambiar el contrato de la API.
     if (event === 'recovery_started') trace.recoveryId = 'r' + trace.sequence;
     if (trace.recoveryId && (event === 'recovery_started' || event === 'recovered' ||
@@ -2579,6 +2581,7 @@
       var timing = { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) };
       if (play.live) {
         window.clearTimeout(play.timer);
+        play.firstAt = Date.now();
         play.firstMs = timing.elapsed_ms;
         timing.duration_ms = Math.min(86400000, Date.now() - (play.recoveringAt || play.selectedAt));
         if (play.recoveringAt) {
@@ -2795,7 +2798,8 @@
     play.route = item;
     var gen = state.generacion;
     function vigente() { return gen === state.generacion && state.playing === play && !state.dead; }
-    play.mode = mode; play.tries++;
+    play.mode = mode; play.tries++; play.liveClock = null;
+    play.segmentSeconds = item.segment_seconds || 5;
     plazoDirecto(play, mode === 'direct' ? 6000 : 8500, function () {
       falloDirecto(play, 'startup_timeout');
     });
@@ -2813,6 +2817,7 @@
           if (!vigente()) return;
           play.source = sourceId; play.pendingSource = ''; play.request = null;
           play.mode = data.live_mode || mode;
+          if (play.mode !== 'direct') play.segmentSeconds = 2;
           play.arrancando = true; play.arranqueEn = state.avanceEn = Date.now();
           state.ultimoT = -1; state.zone = 'none';
           el('player-title').textContent = play.title;
@@ -2871,7 +2876,14 @@
       var history = historialTV(route);
       if (!mode && play.canAdapt && history && history.good >= 2) mode = history.mode;
       abrirDirecto(play, route, mode || 'direct');
-    }, function (message) { if (gen === state.generacion) finDirecto(message); });
+    }, function (message, status) {
+      if (gen !== state.generacion) return;
+      if (!status && !play.tuneRetried && Date.now() + 900 < play.deadline) {
+        play.tuneRetried = true;
+        note('Esperando conexión con la videoteca…');
+        plazoDirecto(play, 900, function () { pedirCanal(play, refresh, mode); });
+      } else finDirecto(message);
+    });
   }
 
   function tune(channel) {
@@ -2888,7 +2900,11 @@
     if (play !== state.playing || state.dead || play.checking || !play.trace || play.trace.closed) return;
     if (play.trace.first) {
       // Un corte de una señal ya visible recibe su propio margen de recuperación.
-      play.deadline = Date.now() + 15000; play.tries = 0; play.renewed = false;
+      // Varios destellos de imagen seguidos no deben renovar el límite indefinidamente.
+      if (!play.recoveryWindow || Date.now() - play.firstAt >= 15000) {
+        play.deadline = Date.now() + 15000; play.tries = 0; play.renewed = false;
+        play.recoveryWindow = true;
+      }
       play.recoveringAt = Date.now();
       registrarReproduccion('recovery_started', { error_code: code });
     }
@@ -3133,6 +3149,7 @@
         var abrir = function () {
           if (gen !== state.generacion || !state.playing) return;
           state.playing = { title: title, type: pendiente.type, manualVersion: pendiente.manualVersion,
+                            channel: pendiente.channel, origin: pendiente.origin,
                             fallidas: pendiente.fallidas, offset: moved.offset_ms || 0, total: moved.duration_ms || 0,
                             trace: trace, playbackId: pendiente.playbackId,
                             source: sourceId, pendingSource: sourceId,
@@ -4932,6 +4949,14 @@
     if (play.channel && !play.source) return;
     // Todavía preparando: el cartel de marca ya explica la espera.
     if (play.arrancando) {
+      if (play.live) {
+        // En Tizen, playing y una posición HLS no nula pueden preceder al primer avance.
+        var anterior = play.liveClock;
+        play.liveClock = video.currentTime;
+        if (!video.paused && anterior !== null && video.currentTime > anterior &&
+            video.currentTime - anterior < 2) confirmarReproduccion();
+        return;
+      }
       if (video.currentTime > 0.2 && !video.paused) {
         confirmarReproduccion();
         return;
@@ -4939,7 +4964,6 @@
       // Una petición pendiente solo aplaza el rescate; nunca el cierre del modal
       // cuando el televisor ya confirma que está reproduciendo.
       if (state.pidiendo) { play.arranqueEn = ahora; return; }
-      if (play.live) return;
       if (ahora - play.arranqueEn > ARRANQUE_MAX) {
         registrarReproduccion('error', { error_code: 'startup_timeout' });
         play.arrancando = false;
@@ -4992,7 +5016,10 @@
     if (video.paused) { state.avanceEn = ahora; return; }
     var quieto = ahora - state.avanceEn;
     // La pausa voluntaria ya salió arriba. Dar margen a dos segmentos de la señal.
-    if (play.live && quieto > Math.max(6000, Math.min(ATASCO_RESCATE, (play.channel.segment_seconds || 5) * 2000))) { falloDirecto(play, 'playback_stalled'); return; }
+    if (play.live) {
+      var margen = Math.max(6000, Math.min(ATASCO_RESCATE, play.segmentSeconds * 2000));
+      if (quieto > margen) { falloDirecto(play, 'playback_stalled'); return; }
+    }
     if (quieto > ATASCO_RESCATE) {
       if (play.localKaraoke) {
         state.avanceEn = ahora;
@@ -5122,7 +5149,10 @@
       return;
     }
     // Las teclas de reproducción del mando siempre alternan, estés donde estés.
-    if (inList(KEY_PLAY, code) || inList(KEY_PAUSE, code)) { alternar(); return; }
+    if (inList(KEY_PLAY, code) || inList(KEY_PAUSE, code)) {
+      if (!state.playing || !state.playing.channel || state.playing.source) alternar();
+      return;
+    }
     if (inList(KEY_BACK, code)) {
       if (!el('controls').hidden || state.zone !== 'none') ocultarControles();
       else stopPlayback(!state.item);
@@ -5416,7 +5446,7 @@
       if (!state.salto && state.playing && !state.playing.arrancando) trabajando('Cargando…');
     }, false);
     video.addEventListener('playing', function () {
-      if (state.playing && state.playing.arrancando) confirmarReproduccion();
+      if (state.playing && !state.playing.live && state.playing.arrancando) confirmarReproduccion();
       state.esperando = false;
       terminarAtasco();
       if (!state.salto) trabajando('');

@@ -1,4 +1,5 @@
 """Fuentes temporales, sesiones de reproducción y entrega limitada al video elegido."""
+import asyncio
 import json
 import mimetypes
 import time
@@ -316,6 +317,7 @@ class Playback:
                 headers[key]=value
         if request.headers.get('range'): headers['Range']=request.headers['range']
         client=self._media_client(source_id)
+        live = source.get('provider')=='tv' and self.control and self.control.require(source_id).get('live')
         response=None
         streaming=False
         try:
@@ -324,7 +326,17 @@ class Playback:
                 if parts.scheme not in ('http','https') or not parts.hostname or parts.username or parts.password:
                     raise ProviderError('invalid_source','El enlace de video no es válido.')
                 await public_dns(parts.hostname)
-                response=await client.send(client.build_request(request.method,url,headers=headers),stream=True)
+                # Un TCP inactivo puede caducar justo al cambiar de segmento. Reintentar
+                # una vez antes de publicar cabeceras evita cortar el directo con un 502.
+                for retry in range(2):
+                    try:
+                        response=await client.send(client.build_request(request.method,url,headers=headers),stream=True)
+                        if not live or retry or response.status_code not in (502,503,504):break
+                        await response.aclose()
+                    except (httpx.NetworkError,httpx.RemoteProtocolError):
+                        if not live or retry:raise
+                    await asyncio.sleep(.12)
+                    await public_dns(parts.hostname)
                 if response.status_code not in (301,302,303,307,308): break
                 target=urljoin(url,response.headers.get('location',''))
                 await response.aclose()
@@ -375,7 +387,6 @@ class Playback:
                 proxied=await run_in_threadpool(self.child_sources,source_id,source,targets) if targets else {}
                 # FFprobe comprueba la extensión de los segmentos HLS. No tocar las
                 # claves, variantes ni películas. El token opaco sigue siendo obligatorio.
-                live = source.get('provider')=='tv' and self.control and self.control.require(source_id).get('live')
                 lines=[]
                 for line in playlist.splitlines():
                     if line and not line.startswith('#'):

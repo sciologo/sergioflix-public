@@ -1414,6 +1414,23 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
   comprobar('Volver y cambiar rápido descartan respuestas de sintonías abandonadas',
     app.state.playing && app.state.playing.title === 'CHV' && !app.state.dead);
   app.stopPlayback(true);
+  servidor.responder = normal;
+  var rescatesTV = 0;
+  for (var vuelta = 0; vuelta < 10; vuelta++) {
+    app.openItem(filas[0].items[1]); avanzar(1800);
+    app.whenBroken(); avanzar(2400);
+    if (app.state.playing.source === 'CHV2' && app.state.playing.trace.first &&
+        !app.state.dead && !app.state.salto) rescatesTV++;
+    app.stopPlayback(true);
+  }
+  comprobar('diez cortes con ruta alternativa recuperan el directo sin salto', rescatesTV === 10);
+  tv.corriendo = false;
+  app.openItem(filas[0].items[1]); avanzar(1200); tv.posicion = 92;
+  avanzar(1800);
+  comprobar('una marca HLS inmóvil no confirma la primera imagen', !app.state.playing.trace.first);
+  avanzar(4000); tv.corriendo = true; avanzar(1600);
+  comprobar('un arranque congelado cambia a la ruta de respaldo', app.state.playing.source === 'CHV2');
+  app.stopPlayback(true);
   var rutas = [];
   servidor.responder = function (url,datos) {
     if (url.indexOf('tv/tune') >= 0) return {status:200, body:{live:true, items:[
@@ -1433,6 +1450,21 @@ comprobar('Deportes es una subcategoría propia justo después de Favoritos',
   video.pause(); avanzar(18000);
   comprobar('la pausa voluntaria no dispara recuperaciones',rutas.length === 5 && video.paused);
   app.stopPlayback(true);
+  var consultas = 0;
+  servidor.responder = function (url,datos) {
+    if (url.indexOf('tv/tune') >= 0 && ++consultas === 1) return {status:0};
+    return normal(url,datos);
+  };
+  app.openItem(filas[0].items[1]); avanzar(2500);
+  comprobar('un corte breve al pedir el canal no penaliza la emisión',consultas === 2 && app.state.playing.trace.first);
+  app.stopPlayback(true);
+  servidor.responder = function (url,datos) {
+    if (url.indexOf('tv/tune') >= 0) return {status:200,body:{items:[{source_id:'legacy'}]}};
+    return responderNormal(url,datos);
+  };
+  app.openItem(filas[0].items[1]); avanzar(7000); tecla(10009);
+  if (app.state.screen === 'player') tecla(10009);
+  comprobar('un servidor anterior también permite regresar al canal',app.state.screen === 'home' && app.state.column === 1);
   servidor.responder = anterior;
   app.show('home');
 })();

@@ -123,6 +123,9 @@ class PlaybackControl:
 
     def expiry(self,state):
         """Cuánto aguanta una sesión sin que nadie pida nada, según lo que sea."""
+        # Una adaptación continua no puede quedar consumiendo CPU durante dos horas
+        # si el receptor desaparece. Solo los accesos del receptor renuevan su vida.
+        if state.get('live') and state.get('live_mode') in ('audio','video'):return 90
         if state['stage'] in LIVE_STAGES:return STREAMING_TIMEOUT
         return WARM_TIMEOUT if state.get('warm') else IDLE_TIMEOUT
 

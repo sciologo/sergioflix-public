@@ -239,6 +239,7 @@ def normalize(channels,streams,logos=(),feeds=(),section='nacional'):
 class Television:
     def __init__(self,store,client):
         self.store,self.client=store,client
+        self._durations={}
 
     def cached(self,section='nacional'):
         with self.store.connect() as conn:
@@ -451,6 +452,7 @@ class Television:
         master=await self._read_text(url,1_000_000)
         if not master.lstrip().startswith('#EXTM3U'):return False
         if '#EXT-X-STREAM-INF' not in master:
+            self._duration(url,master)
             return not _withdrawn(master) and await self._segment_works(url,master)
         child=next((line.strip() for line in master.splitlines()
                     if line.strip() and not line.lstrip().startswith('#')), '')
@@ -458,8 +460,16 @@ class Television:
         child=urljoin(url,child)
         if not _usable(child):return False
         media=await self._read_text(child,1_000_000)
+        self._duration(url,media)
         return (media.lstrip().startswith('#EXTM3U') and not _withdrawn(media)
                 and await self._segment_works(child,media))
+
+    def _duration(self,url,media):
+        # El receptor adapta su vigilancia a la duración real de cada señal.
+        match=re.search(r'(?m)^#EXT-X-TARGETDURATION:(\d{1,3})\s*$',media)
+        if match:
+            if len(self._durations)>=512:self._durations.pop(next(iter(self._durations)))
+            self._durations[route_id('',url)]=min(30,max(1,int(match[1])))
 
     async def _segment_works(self,url,media):
         """Pide el comienzo del último fragmento: hay listas que responden y videos que no."""
@@ -544,6 +554,7 @@ class Television:
                     VALUES (%s,%s,%s,%s,'tv',%s)""",
                     (source_id,content_id,content_id,data,100-index))
                 items.append({'source_id':source_id,'route_id':route_id(content_id,url),
+                    'segment_seconds':self._durations.get(route_id('',url),5),
                     'label':channel['name']+('' if index==0 else ' · alternativa '+str(index+1)),
                     'transport':'http','seeders':0,'provider':'tv','provider_name':'TV en directo',
                     'score':100-index,'reasons':['señal en directo'],'size_gb':None,

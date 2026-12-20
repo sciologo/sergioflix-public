@@ -561,13 +561,18 @@ class MediaTools:
                 command=[executable('ffmpeg'),'-nostdin','-hide_banner','-loglevel','error','-progress','pipe:1',
                          '-protocol_whitelist','http,tcp,crypto','-rw_timeout','6000000',
                          '-threads','2','-filter_threads','1','-analyzeduration','1500000','-probesize','3000000',
+                         # Una conexión ociosa del proxy puede vencer entre fragmentos de 5-6 s.
+                         # Solo cambia FFmpeg → loopback. El proxy conserva su pool por emisión.
+                         '-http_persistent','0','-live_start_index','-2',
                          '-i',local,'-map','0:v:0','-map','0:a:0?',*video,
                          '-c:a','aac','-ac','2','-b:a','160k','-sn','-f','hls','-hls_time','2',
                          '-hls_list_size','6','-hls_delete_threshold','3',
                          '-hls_flags','delete_segments+temp_file+omit_endlist',
                          '-hls_segment_filename',str(folder/'part%06d.ts'),str(folder/'index.m3u8')]
                 process=await asyncio.create_subprocess_exec(*command,stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                    # En Windows, la videoteca y la interfaz conservan prioridad bajo carga.
+                    stderr=asyncio.subprocess.DEVNULL,creationflags=(
+                        getattr(subprocess,'CREATE_NO_WINDOW',0) | getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)))
                 job={'process':process,'access':time.monotonic(),'seconds':0,'error':None,'live':temp,'mode':mode}
                 self.jobs[source_id]=job
                 job['monitor']=asyncio.create_task(self.monitor(job,{}))

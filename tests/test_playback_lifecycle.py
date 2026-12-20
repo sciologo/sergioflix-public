@@ -223,3 +223,31 @@ def test_unrequested_work_is_released_sooner_than_what_the_viewer_asked_for():
         assert control.expiry(control.sources['adelanto'])==STREAMING_TIMEOUT
         assert WARM_TIMEOUT<IDLE_TIMEOUT<STREAMING_TIMEOUT
     asyncio.run(scenario())
+
+
+def test_live_replacement_and_late_stop_preserve_the_other_screens_movie():
+    async def scenario():
+        engine,media=Engine(),Media()
+        control=PlaybackControl(engine,media)
+        await control.activate('second','movie',source('movie'))
+        movie=control.require('movie')
+        movie['stage']='streaming'
+        channel={'stream':{'url':'https://example.org/live.m3u8'},
+                 'provider':'tv','content_id':'tv:test','video_id':'tv:test'}
+        for i in range(10):
+            key='live'+str(i)
+            await control.activate('first',key,channel)
+            current=control.require(key)
+            current.update(live=True,live_mode='video',stage='streaming')
+            control.children['part'+str(i)]=key
+            assert control.expiry(current)==90 and control.expiry(movie)>90
+            if i:
+                assert not await control.stop('first','live'+str(i-1))
+            assert control.require('movie') is movie
+            assert control.actors=={'first':key,'second':'movie'}
+            assert list(control.children)==['part'+str(i)]
+        await control.stop('first')
+        assert 'movie' not in media.stopped and not control.children
+        assert control.actors=={'second':'movie'}
+        await control.close()
+    asyncio.run(scenario())
