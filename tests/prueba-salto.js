@@ -660,13 +660,48 @@ comprobar('el panel abre en Pistas y separa búsqueda, sincronización y estilos
           app.menuOptions().every(function (o) { return o.pick !== undefined || o.buscar; }) &&
           app.menuOptions().some(function (o) { return o.buscar; }));
 tecla(39); tecla(39);
-comprobar('Estilo solo ofrece los cinco estilos de subtítulos',
-          app.menuOptions().length === 5 && app.menuOptions().every(function (o) { return o.captionStyle; }));
+comprobar('Estilo abre la barra y conserva los cinco estilos junto a Estándar',
+          app.state.menu === 0 && app.menuOptions()[0].size &&
+          app.menuOptions().slice(1).map(function (o) { return o.captionStyle; }).join() ===
+          'standard,white-outline,yellow-outline,black-background,clean,floating');
+var sizeSync = app.state.subs.sync, sizeRevision = app.state.subs.manualRevision;
+var sizeCalls = servidor.llamadas.length, sizeBar = doc.getElementById('caption-range');
+comprobar('100 % mantiene el tamaño original en la muestra y la película',
+          sizeBar.value === '100' && doc.getElementById('subtitle-preview').style.fontSize === '40px' &&
+          doc.getElementById('subtitle').style.fontSize === '40px');
+tecla(13); tecla(39);
+comprobar('una pulsación aumenta un 5 % sin reconstruir el panel ni ajustar la pista',
+          app.state.ajustando && app.state.subs.size === 105 && app.state.seccionSubs === 2 &&
+          doc.getElementById('subtitle-preview').style.fontSize === '42px' &&
+          doc.getElementById('caption-range').value === '105' &&
+          app.state.subs.sync === sizeSync && app.state.subs.manualRevision === sizeRevision);
+for (var zoom = 0; zoom < 12; zoom++) tecla(39);
+comprobar('mantener derecha respeta el máximo y no envía progreso por cada paso',
+          app.state.subs.size === 150 && servidor.llamadas.length === sizeCalls);
+for (zoom = 0; zoom < 22; zoom++) tecla(37);
+comprobar('mantener izquierda respeta el mínimo sin cambiar de sección',
+          app.state.subs.size === 50 && app.state.seccionSubs === 2);
+for (zoom = 0; zoom < 14; zoom++) tecla(39);
+tecla(10009);
+comprobar('Volver termina el ajuste, memoriza el tamaño y deja el foco sobre la barra',
+          !app.state.ajustando && app.state.menu === 0 && guardadoLocal['sergioflix.caption-size'] === '120' &&
+          doc.getElementById('subtitle').style.fontSize === '48px');
 tecla(40);
-comprobar('recorrer los estilos muestra una vista previa sin cambiar la preferencia',
+comprobar('recorrer Estándar no modifica el estilo guardado',
           !doc.getElementById('subtitle-preview').hidden &&
-          doc.getElementById('subtitle-preview').className.indexOf('subtitle-yellow-outline') >= 0 &&
+          doc.getElementById('subtitle-preview').className.indexOf('subtitle-standard') >= 0 &&
           app.state.subs.style === 'white-outline' && !guardadoLocal['sergioflix.caption-style']);
+tecla(13); tecla(38);
+comprobar('la barra conserva el estilo elegido y no el último previsualizado',
+          app.state.subs.style === 'standard' && guardadoLocal['sergioflix.caption-style'] === 'standard' &&
+          doc.getElementById('subtitle-preview').className.indexOf('subtitle-standard') >= 0);
+tecla(13); tecla(37); tecla(13);
+comprobar('OK confirma el nuevo tamaño y sale del modo de ajuste',
+          !app.state.ajustando && guardadoLocal['sergioflix.caption-size'] === '115');
+tecla(40); tecla(40); tecla(40);
+comprobar('recorrer los estilos muestra una vista previa sin cambiar la preferencia',
+          doc.getElementById('subtitle-preview').className.indexOf('subtitle-yellow-outline') >= 0 &&
+          app.state.subs.style === 'standard');
 tecla(13);
 comprobar('el estilo elegido se aplica y queda guardado',
           doc.getElementById('subtitle').className.indexOf('subtitle-yellow-outline') >= 0 &&
@@ -2295,7 +2330,7 @@ var pistaKey = 'cccccccccccccccccccccccccccccccc', otraKey = 'dddddddddddddddddd
 var syncToken = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 var preferenciasResume = { source_fingerprint: huellaB, audio_stream_index: 2,
   subtitle_key: pistaKey, subtitle_offset_ms: -2500, subtitle_manual: true,
-  subtitle_disabled: false, subtitle_style: 'yellow-outline' };
+  subtitle_disabled: false, subtitle_style: 'yellow-outline', subtitle_size: 130 };
 var falloGuardada = '', sinGuardada = false, subsPendientes = false, subsVacias = false, audioDesaparecido = false;
 function responderResume(url, datos) {
   if (url.indexOf('playback/sources') >= 0) return { status: 200, body: {
@@ -2352,13 +2387,15 @@ app.state.audio.inspected = true; app.state.audio.track = 2; avanzar(1400);
 comprobar('una inspección de audio tardía no sobrescribe la pista restaurada por el cast', app.state.audio.track === 2);
 servidor.responder = responderResume;
 comprobar('restaura la pista por identidad y conserva su desfase y estilo',
-          app.state.subs.track === 1 && app.state.subs.sync === -2500 && app.state.subs.style === 'yellow-outline');
+          app.state.subs.track === 1 && app.state.subs.sync === -2500 && app.state.subs.style === 'yellow-outline' &&
+          app.state.subs.size === 130 && doc.getElementById('subtitle').style.fontSize === '52px');
 app.saveProgress(); avanzar(100);
 var progresoResume = servidor.llamadas.filter(function (l) { return l.url.indexOf('playback/progress') >= 0; }).pop();
 comprobar('el progreso envía fuente, pista y desfase para recuperarlos en otra TV',
           progresoResume.cuerpo.preferences.source_id === 'NUEVA-B' &&
           progresoResume.cuerpo.preferences.subtitle_key === pistaKey &&
-          progresoResume.cuerpo.preferences.subtitle_offset_ms === -2500);
+          progresoResume.cuerpo.preferences.subtitle_offset_ms === -2500 &&
+          progresoResume.cuerpo.preferences.subtitle_size === 130);
 falloGuardada = 'cast'; retomarConPreferencias();
 intentosResume = servidor.llamadas.filter(function (l) { return l.url.indexOf('playback/start') >= 0; });
 comprobar('si la edición guardada falla prueba las otras, incluida la primera del ranking',

@@ -277,6 +277,12 @@ del modo desarrollador dependen del modelo y de las herramientas Samsung.
 - El reproductor permite reanudar, buscar otra fuente, cambiar audio y subtítulos
   y avanzar o retroceder. Algunas fuentes requieren preparación y otras fallan;
   la app utiliza los mecanismos de reintento disponibles.
+- En la TV abre **Subtítulos → Estilo**. En **Tamaño**, pulsa **OK** y usa
+  izquierda o derecha para ajustar de 50 % a 150 % en pasos de 5 %. El 100 %
+  conserva el tamaño original. **OK** o **Volver** termina el ajuste. Baja para
+  previsualizar estilos y pulsa **OK** para elegir. **Estándar** usa una sombra
+  fina y **Flotante** adapta el fondo al texto. Al reanudar se recuperan los
+  ajustes guardados con el progreso.
 - Cada cliente conserva autenticación y la biblioteca doméstica comparte favoritos
   e historial. El diseño actual no equivale a perfiles independientes por persona.
 - En Samsung, la TV envía el avance cada cinco segundos si el video ha avanzado,

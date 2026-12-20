@@ -618,14 +618,18 @@ img { border: 0; }
             transition: bottom 200ms ease; font-size: 40px; line-height: 1.3; color: #fff;
             white-space: pre-line; pointer-events: none;
             text-shadow: 0 0 8px #000, 2px 2px 3px #000, -2px 2px 3px #000, 2px -2px 3px #000, -2px -2px 3px #000; }
+.subtitle:empty { display: none; }
 .subtitle.raised { bottom: 320px; }
+.subtitle-standard, .caption-sample.caption-sample-standard {
+  text-shadow: 0 .045em .08em rgba(0,0,0,.94), 0 0 .04em rgba(0,0,0,.85); }
 .subtitle-yellow-outline { color: #ffe45c; }
 .subtitle-black-background { left: 16%; right: 16%; padding: 9px 16px; border-radius: 8px;
                              background: rgba(0,0,0,.88); text-shadow: none; }
 .subtitle-clean { text-shadow: none; }
-.subtitle-floating { left: 18%; right: 18%; padding: 10px 18px; border: 1px solid rgba(255,255,255,.26);
-                     border-radius: 12px; background: rgba(12,12,15,.72);
-                     box-shadow: 0 12px 34px rgba(0,0,0,.58); text-shadow: 0 2px 4px #000; }
+/* El fondo sigue el ancho del diálogo, incluso cuando sólo hay una palabra. */
+.subtitle-floating { width: -webkit-max-content; width: max-content; max-width: 84%; margin: 0 auto;
+  box-sizing: border-box; padding: .1em .38em; border-radius: .2em; background: rgba(12,12,15,.66);
+  text-shadow: 0 .04em .08em #000; word-wrap: break-word; }
 
 .overlay-brand { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #0a0a0b;
                  display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -761,13 +765,12 @@ img { border: 0; }
 .caption-sample-yellow-outline { color: #ffe45c; }
 .caption-sample-black-background { background: #000; text-shadow: none; }
 .caption-sample-clean { background: #2b2a30; text-shadow: none; }
-.caption-sample-floating { border: 1px solid #777680; background: rgba(12,12,15,.78);
-                           box-shadow: 0 4px 10px rgba(0,0,0,.55); }
+.caption-sample-floating { background: rgba(12,12,15,.66); text-shadow: 0 1px 2px #000; }
 
 /* Panel lateral. Solo se desplaza la lista, las pestañas y el mando quedan fijos. */
 .menu-subtitulos:not([hidden]) ~ #controls { visibility: hidden; }
-.subtitle.con-panel { left: 3%; right: 30.34%; bottom: 14%; font-size: 4.25vh; }
-.subtitle.con-panel:empty { display: none; }
+.subtitle.con-panel { left: 3%; right: 30.34%; bottom: 14%; }
+.subtitle-floating.con-panel { max-width: 66.66%; }
 .menu.menu-subtitulos { top: 5.8%; bottom: 5.8%; right: 3.3%; width: 37.6%; min-width: 0;
   /* Mantiene la geometría de desplazamiento de la lista y el anclaje derecho. */
   transform-origin: right center; transform: scale(.65);
@@ -797,6 +800,20 @@ img { border: 0; }
 .menu-subtitulos .icon { width: 3.8vh; height: 3.8vh; margin: 0 0 0 1vh; }
 .menu-subtitulos .icon path { fill: #ff5866; }
 .menu-subtitulos .caption-sample { width: 6.8vh; margin-right: 2.5vh; font-size: 2.65vh; }
+/* La escala y las seis muestras comparten el alto del panel original. */
+.lista-subs.estilos { margin: 2.4vh 0 1.6vh; }
+.estilos .menu-item { padding: .55vh 2.5vh; margin-bottom: .25vh; min-height: 6.1vh; font-size: 2.7vh; }
+.estilos .caption-sample { padding: .34vh 0; }
+.estilos .tamano { display: block; padding: 1.35vh 2.8vh 1.65vh; margin-bottom: 1.3vh; background: #1c1d25; }
+.estilos .tamano.editando { border-color: #ff6472; background: #301c25; }
+.tamano-titulo { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.tamano-titulo strong { color: #ff808c; font-variant-numeric: tabular-nums; }
+#caption-range { display: block; width: 100%; height: .9vh; margin: 1vh 0 .1vh; padding: 1.4vh 0; box-sizing: content-box;
+  -webkit-appearance: none; appearance: none; outline: none; border: none; border-radius: 1vh; cursor: pointer;
+  background: #57535d linear-gradient(to right,#ff4558,#ff7481) left center no-repeat; background-clip: content-box; background-origin: content-box; }
+#caption-range::-webkit-slider-thumb { -webkit-appearance: none; width: 2.8vh; height: 2.8vh;
+  border-radius: 50%; background: white; box-shadow: 0 .18vh .7vh rgba(0,0,0,.45); }
+.editando #caption-range::-webkit-slider-thumb { box-shadow: 0 0 0 .65vh rgba(255,89,107,.38); }
 .menu-subtitulos .buscar-subs { margin-top: 4.2vh; font-size: 2.75vh; }
 .buscar-subs:before { content: ''; position: absolute; left: 1vh; right: 1vh; top: -2vh; border-top: 1px solid #37373f; }
 .buscar-subs .lupa { width: 2vh; height: 2vh; margin: -.5vh 3vh 0 0; position: relative;

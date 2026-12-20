@@ -11,11 +11,13 @@
   // acceso preferente; el botón lateral cubre los modelos que no la entregan a la app.
   var KEY_VOICE = [10225];
   var STORE = 'sergioflix.key';
-  var CAPTION_STORE = 'sergioflix.caption-style';
+  var CAPTION_STORE = 'sergioflix.caption-style', SIZE_STORE = 'sergioflix.caption-size';
+  var SIZE_MIN = 50, SIZE_MAX = 150, SIZE_STEP = 5;
   var JOURNAL_STORE = 'sergioflix.playback-events', journalQueue = [], journalBusy = false;
   var PROGRESS_STORE = 'sergioflix.pending-progress', pendingProgress = [], revisionInicio = 0;
   var enviosProgreso = [], bibliotecaPendiente = false;
   var CAPTION_STYLES = [
+    { id: 'standard', label: 'Estándar' },
     { id: 'white-outline', label: 'Blanco con borde' },
     { id: 'yellow-outline', label: 'Amarillo con borde' },
     { id: 'black-background', label: 'Fondo negro' },
@@ -119,7 +121,7 @@
     chained: 0, notice: null, noticeTimer: null, heroTimer: null, heroId: '',
     subs: { list: [], cues: [], track: -1, sync: 0, status: '', syncing: false,
             requestId: 0, syncRequestId: 0, manualRevision: 0, autoTimer: null, autoAttempts: {},
-            style: 'white-outline', manual: false, disabled: false, restore: null },
+            style: 'white-outline', size: 100, manual: false, disabled: false, restore: null },
     audio: { list: [], track: -1, status: '', loading: false, switching: false,
              inspected: false, error: false }, menu: -1
   };
@@ -3046,7 +3048,7 @@
       subtitle_disabled: restored ? !!restored.subtitle_disabled : state.subs.disabled,
       subtitle_manual: restored ? !!restored.subtitle_manual : state.subs.manual,
       subtitle_verified: restored ? !!restored.subtitle_verified : !!(chosen && chosen.verified),
-      subtitle_style: state.subs.style };
+      subtitle_style: state.subs.style, subtitle_size: state.subs.size };
   }
 
   // Una posición por sesión. Nunca persistir claves, enlaces ni preferencias
@@ -3763,6 +3765,7 @@
     }
     if (preferences) {
       if (preferences.subtitle_style) state.subs.style = preferences.subtitle_style;
+      if (validSize(preferences.subtitle_size)) state.subs.size = preferences.subtitle_size;
       state.subs.disabled = !!preferences.subtitle_disabled;
       if (state.subs.disabled) { state.subs.track = -1; state.subs.restore = null; }
       else if (state.subs.list.length || preferences.subtitle_sync_token) {
@@ -4072,7 +4075,13 @@
     if (render.samples && Date.now() - render.sentAt >= 30000) flushSubtitleMeasurement();
   }
 
+  function validSize(size) {
+    return typeof size === 'number' && size >= SIZE_MIN && size <= SIZE_MAX && size % SIZE_STEP === 0;
+  }
+
   function applySubtitleStyle(raised) {
+    // 100 % conserva los 40 px originales. La muestra usa exactamente la misma escala.
+    el('subtitle').style.fontSize = el('subtitle-preview').style.fontSize = (40 * state.subs.size / 100) + 'px';
     var panel = state.menu >= 0 && state.menuTipo === 'subs';
     el('subtitle').className = 'subtitle subtitle-' + state.subs.style +
       (panel ? ' con-panel' : raised ? ' raised' : '');
@@ -4096,6 +4105,7 @@
       return options;
     }
     if (state.seccionSubs === 2) {
+      options.push({ ajuste: true, size: true });
       for (var s = 0; s < CAPTION_STYLES.length; s++) {
         options.push({ label: CAPTION_STYLES[s].label, captionStyle: CAPTION_STYLES[s].id });
       }
@@ -4251,7 +4261,7 @@
     state.seccionSubs = indice; state.ajustando = false; state.menu = 0;
     var options = menuOptions();
     for (var i = 0; i < options.length; i++) {
-      if (options[i].pick === state.subs.track || options[i].captionStyle === state.subs.style) state.menu = i;
+      if (options[i].pick === state.subs.track) state.menu = i;
     }
     renderMenu();
   }
@@ -4262,6 +4272,37 @@
     tab.textContent = SECCIONES_SUBS[indice];
     tab.onclick = function () { cambiarSeccionSubs(indice); };
     return tab;
+  }
+
+  function pintarTamano() {
+    var size = state.subs.size, bar = el('caption-range');
+    var pct = 100 * (size - SIZE_MIN) / (SIZE_MAX - SIZE_MIN);
+    bar.value = String(size);
+    bar.setAttribute('aria-valuetext', size + ' %');
+    bar.style.backgroundSize = pct + '% 100%';
+    el('caption-percent').textContent = size + ' %';
+  }
+
+  function ajustarTamano(size) {
+    if (!validSize(size) || size === state.subs.size) return;
+    state.subs.size = size;
+    try { localStorage.setItem(SIZE_STORE, String(size)); } catch (error) { /* conservar en memoria */ }
+    // Conservar el elemento mientras se arrastra o se mantiene pulsada una flecha.
+    pintarTamano();
+    applySubtitleStyle(false);
+  }
+
+  function filaTamano(line) {
+    line.className += ' tamano' + (state.ajustando ? ' editando' : '');
+    line.innerHTML = '<div class="tamano-titulo">Tamaño<strong id="caption-percent"></strong></div>';
+    var bar = document.createElement('input');
+    bar.type = 'range'; bar.id = 'caption-range'; bar.tabIndex = -1;
+    bar.min = SIZE_MIN; bar.max = SIZE_MAX; bar.step = SIZE_STEP;
+    bar.setAttribute('aria-label', 'Tamaño de subtítulos');
+    bar.onclick = function (event) { event.stopPropagation(); };
+    bar.oninput = function () { ajustarTamano(Number(bar.value)); };
+    bar.onchange = function () { ajustarTamano(Number(bar.value)); saveProgress(false); };
+    line.appendChild(bar);
   }
 
   function filaAjuste(line) {
@@ -4297,6 +4338,7 @@
       status.className = 'estado-subs'; status.textContent = state.subs.status;
       host.appendChild(status);
     }
+    if (state.seccionSubs === 2) lista.className += ' estilos';
     host.appendChild(lista);
     // Una respuesta tardía puede reducir la lista o dejar la pista sin ajustes.
     state.menu = Math.min(state.menu, options.length - 1);
@@ -4308,7 +4350,8 @@
       line.className = 'menu-item' + (active ? ' on' : '') + (i === state.menu ? ' focus' : '') +
         (option.disabled ? ' inactiva' : '');
       conPunteroMenu(line, i);
-      if (option.ajuste) filaAjuste(line);
+      if (option.size) filaTamano(line);
+      else if (option.ajuste) filaAjuste(line);
       else {
         var prefix = '';
         if (option.captionStyle) prefix = '<span class="caption-sample caption-sample-' +
@@ -4329,7 +4372,10 @@
     // Evitar que la fila se mueva bajo el puntero al recibir el foco.
     lista.scrollTop = Math.min(foco.offsetTop, Math.max(previousTop,
       foco.offsetTop + foco.offsetHeight - lista.clientHeight));
-    if (current.captionStyle) el('subtitle-preview').className = 'subtitle con-panel subtitle-' + current.captionStyle;
+    if (state.seccionSubs === 2) {
+      pintarTamano();
+      el('subtitle-preview').className = 'subtitle con-panel subtitle-' + (current.captionStyle || state.subs.style);
+    }
     applySubtitleStyle(false);
   }
 
@@ -4402,7 +4448,10 @@
       saveProgress(false);
       renderMenu(); return;
     }
-    if (option.ajuste) { state.ajustando = !state.ajustando; renderMenu(); }
+    if (option.ajuste) {
+      if (option.size && state.ajustando) saveProgress(false);
+      state.ajustando = !state.ajustando; renderMenu();
+    }
     if (option.reset) ajustarTexto(0);
   }
 
@@ -4751,11 +4800,13 @@
       if (state.menuTipo === 'subs') {
         if (code === KEY_LEFT || code === KEY_RIGHT) {
           var paso = code === KEY_LEFT ? -1 : 1;
-          if (state.ajustando) ajustarTexto(state.subs.sync - paso * 500);
-          else cambiarSeccionSubs(state.seccionSubs + paso);
+          if (!state.ajustando) cambiarSeccionSubs(state.seccionSubs + paso);
+          else if (state.seccionSubs === 2) ajustarTamano(state.subs.size + paso * SIZE_STEP);
+          else ajustarTexto(state.subs.sync - paso * 500);
           return;
         }
-        if (state.ajustando && inList(KEY_BACK, code)) { state.ajustando = false; renderMenu(); return; }
+        if (state.ajustando && inList(KEY_BACK, code)) { chooseMenu(); return; }
+        if (state.ajustando && state.seccionSubs === 2 && code === KEY_DOWN) saveProgress(false);
       }
       var total = menuOptions().length;
       if (code === KEY_DOWN && state.menu < total - 1) { state.menu++; renderMenu(); }
@@ -5014,6 +5065,8 @@
     var video = el('video');
     try {
       var captionStyle = localStorage.getItem(CAPTION_STORE) || '';
+      var size = Number(localStorage.getItem(SIZE_STORE));
+      if (validSize(size)) state.subs.size = size;
       for (var c = 0; c < CAPTION_STYLES.length; c++) {
         if (CAPTION_STYLES[c].id === captionStyle) state.subs.style = captionStyle;
       }

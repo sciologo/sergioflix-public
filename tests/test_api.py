@@ -896,6 +896,14 @@ def test_progress_preferences_are_authenticated_validated_and_optional(monkeypat
         headers={'X-API-Key':KEY}
         assert browser.put('/api/playback/progress',json=body,headers=headers).json()['accepted']
         assert calls[-1][-1]['subtitle_offset_ms']==-2500
+        assert calls[-1][-1]['subtitle_size'] is None  # Televisores anteriores.
+        for size in (50, 115, 150):
+            prefs = {**body['preferences'], 'subtitle_style': 'standard', 'subtitle_size': size}
+            assert browser.put('/api/playback/progress', json={**body, 'preferences': prefs}, headers=headers).status_code == 200
+            assert calls[-1][-1]['subtitle_size'] == size and calls[-1][-1]['subtitle_style'] == 'standard'
+        for size in (45, 101, 155):
+            prefs = {**body['preferences'], 'subtitle_size': size}
+            assert browser.put('/api/playback/progress', json={**body, 'preferences': prefs}, headers=headers).status_code == 422
         assert browser.put('/api/playback/progress',json=body | {'preferences':body['preferences'] |
             {'subtitle_sync_token':'../private/file'}},headers=headers).status_code==422
         assert browser.put('/api/playback/progress',json=body | {'preferences':body['preferences'] |

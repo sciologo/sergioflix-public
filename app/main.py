@@ -114,7 +114,8 @@ class PlaybackPreferences(BaseModel):
     subtitle_disabled: bool = False
     subtitle_manual: bool = False
     subtitle_verified: bool = False
-    subtitle_style: Literal['white-outline','yellow-outline','black-background','clean','floating'] = 'white-outline'
+    subtitle_style: Literal['white-outline','yellow-outline','black-background','clean','floating','standard'] = 'white-outline'
+    subtitle_size: int | None = Field(default=None, ge=50, le=150, multiple_of=5)
 
 
 class ProgressRequest(BaseModel):
