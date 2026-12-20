@@ -128,7 +128,10 @@
     if (state.screen === 'brand' && name !== 'brand') detenerMarca();
     state.screen = name;
     for (var i = 0; i < screens.length; i++) el(screens[i]).hidden = screens[i] !== name;
-    if (name !== 'home') ocultarGPT();
+    if (name !== 'home') {
+      ocultarGPT(); pausarPortada();
+      if (state.heroTimer) window.clearTimeout(state.heroTimer);
+    }
   }
 
   // La pantalla de marca y el asistente pueden cerrarse de forma independiente.
@@ -192,6 +195,9 @@
   }
 
   function renderNav() {
+    if (state.homeZone === 'nav' && portada.auto) pausarPortada();
+    el('nav-home').className = 'nav-item' + (state.section === 'home' ? ' active' : '') +
+      (state.homeZone === 'nav' && state.nav === -1 ? ' focus' : '');
     for (var i = 0; i < NAV.length; i++) {
       var item = el('nav-' + NAV[i].id);
       if (!item) continue;
@@ -220,6 +226,10 @@
   }
 
   function activarNav(indice) {
+    if (indice === -1) {
+      if (state.section !== 'home' || !portada.items.length) { loadHome(); return; }
+      state.homeZone = 'hero'; focusCard(); return;
+    }
     var item = NAV[indice];
     if (!item) return;
     state.nav = indice;
@@ -232,18 +242,22 @@
   }
 
   function prepararNav() {
-    for (var i = 0; i < NAV.length; i++) enlazarNav(i);
+    for (var i = -1; i < NAV.length; i++) enlazarNav(i);
+    el('hero-open').onclick = abrirPortada;
+    el('hero-pause').onclick = alternarPortada;
+    el('hero-prev').onclick = function () { cambiarPortada(portada.index - 1); };
+    el('hero-next').onclick = function () { cambiarPortada(portada.index + 1); };
     var marca = el('brand-home');
     marca.onclick = function () { loadHome(); };
     marca.onmouseover = function () {
       state.homeZone = 'nav';
-      state.nav = 0;
+      state.nav = -1;
       renderNav();
     };
   }
 
   function enlazarNav(indice) {
-    var item = el('nav-' + NAV[indice].id);
+    var item = el(indice === -1 ? 'nav-home' : 'nav-' + NAV[indice].id);
     item.style.cursor = 'pointer';
     item.onmouseover = function () {
       if (state.section === 'search') limpiarFocoBusqueda();
@@ -557,7 +571,7 @@
     var identifier = item.id || item.source_id || '';
     return { id: identifier, title: item.name || '', meta: item.releaseInfo || '',
              art: item.poster || item.logo || '', wide: !!wide,
-             seen: state.progress[identifier] || 0, raw: item };
+             seen: state.progress[identifier] || item.progress || 0, raw: item };
   }
 
   function columnas(row) {
@@ -570,6 +584,150 @@
       if (type === 'movie' || type === 'series') return type;
     }
     return '';
+  }
+
+  // La selección reutiliza las dos listas diarias. No añade llamadas al arranque
+  // ni interpreta el orden del catálogo como una medición de audiencia.
+  var portada = { items: [], index: 0, visible: false, auto: false, timer: null };
+  var PORTADA_MS = 8000;
+
+  function prepararPortada(peliculas, series) {
+    var films = peliculas ? peliculas.items : [], shows = series ? series.items : [];
+    var lista = [], usados = {};
+    function incluir(item, vuelta) {
+      if (!item || !item.id || usados[item.id] || lista.length >= 5) return;
+      if (!item.raw.background && !item.art) return;
+      if (vuelta === 0 && !item.raw.background) return;
+      if (vuelta < 2 && item.seen > 0) return;
+      usados[item.id] = true;
+      lista.push(item);
+    }
+    for (var vuelta = 0; vuelta < 3 && lista.length < 5; vuelta++) {
+      for (var n = 0; n < Math.max(films.length, shows.length); n++) {
+        incluir(films[n], vuelta); incluir(shows[n], vuelta);
+      }
+    }
+    portada.items = lista; portada.index = 0;
+    portada.visible = lista.length > 0;
+    portada.auto = lista.length > 1 && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    state.homeZone = portada.visible ? 'hero' : 'rows';
+  }
+
+  // Ocultar la app detiene el reloj, pero conserva la intención de reproducción.
+  function detenerRelojPortada() {
+    if (portada.timer !== null) window.clearTimeout(portada.timer);
+    portada.timer = null;
+  }
+
+  function pausarPortada() {
+    detenerRelojPortada();
+    portada.auto = false;
+    el('hero-steps').className = '';
+    el('hero-pause').className = 'paused';
+    el('hero-pause').setAttribute('aria-label', 'Reanudar carrusel');
+  }
+
+  function pasoPortada(indice) {
+    var paso = document.createElement('div');
+    paso.setAttribute('role', 'button');
+    paso.setAttribute('aria-label', portada.items[indice].title);
+    paso.className = indice === portada.index ? 'actual' : '';
+    paso.appendChild(document.createElement('i'));
+    paso.onclick = function () { cambiarPortada(indice); };
+    return paso;
+  }
+
+  function mostrarPortada() {
+    detenerRelojPortada();
+    var pasos = el('hero-steps'), unica = portada.items.length === 1;
+    pasos.innerHTML = '';
+    el('hero-pause').hidden = pasos.hidden = el('hero-next').hidden = el('hero-prev').hidden = unica;
+    for (var i = 0; i < portada.items.length; i++) pasos.appendChild(pasoPortada(i));
+    updateHero();
+    if (document.hidden) return;
+    if (!portada.auto || unica || state.screen !== 'home' ||
+        state.homeZone !== 'hero' || state.assistantOpen) { pausarPortada(); return; }
+    pasos.className = 'running';
+    pasos.children[portada.index].children[0].style.animationDuration = PORTADA_MS + 'ms';
+    el('hero-pause').className = '';
+    el('hero-pause').setAttribute('aria-label', 'Pausar carrusel');
+    portada.timer = window.setTimeout(function () {
+      if (!portada.auto || document.hidden) return;
+      if (state.screen !== 'home' || state.homeZone !== 'hero' || state.assistantOpen) {
+        pausarPortada(); return;
+      }
+      portada.index = (portada.index + 1) % portada.items.length;
+      mostrarPortada();
+    }, PORTADA_MS);
+  }
+
+  function cambiarPortada(indice) {
+    pausarPortada();
+    portada.index = (indice + portada.items.length) % portada.items.length;
+    state.homeZone = 'hero'; renderNav(); mostrarPortada();
+  }
+
+  function alternarPortada() {
+    state.homeZone = 'hero'; renderNav();
+    if (portada.auto) pausarPortada();
+    else { portada.auto = true; mostrarPortada(); }
+  }
+
+  function abrirPortada() {
+    state.homeZone = 'hero'; renderNav();
+    pausarPortada(); openItem(portada.items[portada.index]);
+  }
+
+  function tecladoPortada(code) {
+    if (code === KEY_LEFT || code === KEY_RIGHT) cambiarPortada(portada.index + (code === KEY_RIGHT ? 1 : -1));
+    else if (code === KEY_OK) abrirPortada();
+    else if (code === KEY_DOWN) enfocarFila(0);
+    else if (code === KEY_UP || inList(KEY_BACK, code)) {
+      state.homeZone = 'nav'; state.nav = -1; renderNav();
+    } else if (code === 415) {
+      if (!portada.auto) alternarPortada();
+    } else if (code === 19) pausarPortada();
+    else if (inList(KEY_PLAY, code) || code === 32) alternarPortada();
+    else return false;
+    return true;
+  }
+
+  // Al regresar a una categoría se conserva la tarjeta elegida, incluso tras «Ver más».
+  function enfocarFila(indice) {
+    var fila = state.rows[indice];
+    if (!fila) return;
+    state.homeZone = 'rows'; state.row = indice;
+    state.column = state.section === 'home' ? Math.min(fila.columna || 0, columnas(fila) - 1) : 0;
+    focusCard();
+  }
+
+  function resumenProgreso(item, completo) {
+    var raw = item.raw, episode = /:(\d+):(\d+)$/.exec(raw.video_id || '');
+    if (episode) return completo ? 'Temporada ' + episode[1] + ' · Episodio ' + episode[2] :
+      'T' + episode[1] + ' · E' + episode[2];
+    var minutos = Math.ceil((raw.duration_ms - raw.position_ms) / 60000);
+    if (minutos > 0) return minutos === 1 ? 'Queda 1 min' : 'Quedan ' + minutos + ' min';
+    return item.seen ? Math.round(100 * item.seen) + ' % visto' : (item.meta || 'Continuar viendo');
+  }
+
+  function filaInicio(row) {
+    return state.section === 'home' && row.title === 'Continuar viendo';
+  }
+
+  function claseFila(row, active) {
+    return 'row' + (active ? ' active' : '') + (filaInicio(row) ? ' continuar' : '');
+  }
+
+  function imagenTarjeta(art, item, continuar) {
+    var url = continuar && item.raw.background || item.art || item.raw.background;
+    var otra = url === item.art ? item.raw.background : item.art;
+    if (!url) return;
+    art.onerror = function () {
+      art.onerror = null;
+      if (otra && otra !== url) art.src = otra;
+      else art.removeAttribute('src');
+    };
+    art.src = url;
   }
 
   function loadHome() {
@@ -592,7 +750,8 @@
       for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].items.length) kept.push(rows[i]);
       state.rows = kept; state.row = 0; state.column = 0;
       if (!state.rows.length) { brandFailure('Tu videoteca no devolvió títulos. Comprueba el servicio.'); return; }
-      renderHome(); show('home');
+      prepararPortada(rows[1], rows[2]);
+      show('home'); renderHome();
       if (bibliotecaPendiente) refrescarContinuar();
     }
     function collect(index, title, path, wide, moreType) {
@@ -693,7 +852,13 @@
         }
       }
       if (!cambios) return;
-      if (anterior) rows.shift();
+      if (anterior) {
+        var recordado = anterior.items[anterior.columna || 0];
+        for (var k = 0; recordado && k < fila.items.length; k++) {
+          if (fila.items[k].id === recordado.id) fila.columna = k;
+        }
+        rows.shift();
+      }
       if (fila.items.length) rows.unshift(fila);
       if (!rows.length) { loadHome(); return; }
       if (actual && actual !== anterior) state.row = rows.indexOf(actual);
@@ -712,8 +877,12 @@
     var host = el('rows'); host.innerHTML = '';
     for (var r = 0; r < state.rows.length; r++) {
       var row = state.rows[r];
-      var block = document.createElement('div'); block.className = 'row' + (r === state.row ? ' active' : '');
+      var block = document.createElement('div'); block.className = claseFila(row, r === state.row);
       var heading = document.createElement('h2'); heading.textContent = row.title; block.appendChild(heading);
+      if (state.section === 'home') {
+        var counter = document.createElement('div'); counter.id = 'contador' + r;
+        counter.className = 'contador'; block.appendChild(counter);
+      }
       var strip = document.createElement('div'); strip.className = 'strip';
       var inner = document.createElement('div'); inner.className = 'strip-inner'; inner.id = 'strip' + r;
       for (var c = 0; c < row.items.length; c++) {
@@ -723,7 +892,9 @@
         box.id = 'card' + r + '_' + c;
         var frame = document.createElement('div'); frame.className = 'art';
         var art = document.createElement('img');
-        art.src = item.art || ''; art.alt = '';
+        // Los fondos panorámicos son pesados para Tizen. Empezar por los visibles.
+        if (!filaInicio(row) || c < 6) imagenTarjeta(art, item, filaInicio(row));
+        art.alt = '';
         frame.appendChild(art);
         if (item.seen > 0) {
           var seen = document.createElement('i'); seen.className = 'seen';
@@ -732,7 +903,7 @@
           seen.appendChild(fill); frame.appendChild(seen);
         }
         var name = document.createElement('span'); name.textContent = item.title;
-        var meta = document.createElement('small'); meta.textContent = item.meta;
+        var meta = document.createElement('small'); meta.textContent = filaInicio(row) ? resumenProgreso(item) : item.meta;
         box.appendChild(frame); box.appendChild(name); box.appendChild(meta);
         conPuntero(box, r, c);
         inner.appendChild(box);
@@ -756,12 +927,14 @@
      clic, allí no hay forma de recorrer nada. */
   function conPuntero(caja, fila, columna) {
     caja.style.cursor = 'pointer';
-    caja.onmouseover = function () {
-      if (state.row === fila && state.column === columna) return;
+    // El contenido puede moverse debajo de un puntero inmóvil al rotar o al bajar.
+    caja.onmousemove = function () {
+      if (state.homeZone === 'rows' && state.row === fila && state.column === columna) return;
+      state.homeZone = 'rows';
       state.row = fila; state.column = columna; focusCard();
     };
     caja.onclick = function () {
-      state.row = fila; state.column = columna; focusCard();
+      state.homeZone = 'rows'; state.row = fila; state.column = columna; focusCard();
       activarTarjeta();
     };
   }
@@ -782,40 +955,84 @@
     return out;
   }
 
-  function updateHero() {
-    if (state.section === 'list' && !state.rows.length) return;
-    var row = state.rows[state.row];
-    var item = row && row.items[state.column];
-    if (!item) {
-      el('hero-title').textContent = 'Más de ' + (row ? row.title : 'esta categoría');
-      el('hero-meta').innerHTML = '<span class="tag">30 sugerencias</span>';
-      el('hero-desc').textContent = 'Pulsa OK para añadir más títulos a esta misma fila.';
+  // Conservar la última imagen hasta que esté lista la nueva. Los eventos de
+  // descargas anteriores no deben cambiar la ficha que el usuario tiene delante.
+  var imagenVisible = null;
+  function cambiarImagen(url, alternativa) {
+    if (url && url === state.heroId) return;
+    state.heroId = url;
+    var principal = el('hero-art'), segunda = el('hero-alternate');
+    if (!url) {
+      principal.className = segunda.className = '';
+      imagenVisible = null;
       return;
     }
+    var art = imagenVisible === principal ? segunda : principal;
+    art.onload = function () {
+      if (state.heroId !== url) return;
+      if (imagenVisible && imagenVisible !== art) imagenVisible.className = '';
+      imagenVisible = art; art.className = 'shown';
+    };
+    art.onerror = function () {
+      if (state.heroId === url) cambiarImagen(alternativa && alternativa !== url ? alternativa : '');
+    };
+    art.src = url;
+  }
+
+  function updateHero() {
+    if (state.section === 'list' && !state.rows.length) return;
+    var inicio = state.section === 'home', grande = inicio && portada.visible;
+    var row = state.rows[state.row];
+    var item = grande ? portada.items[portada.index] : row && row.items[state.column];
+    var label = el('hero-label'), title = el('hero-title');
+    label.textContent = ''; title.className = '';
+    if (!item) {
+      title.textContent = 'Más de ' + (row ? row.title : 'esta categoría');
+      el('hero-meta').innerHTML = '<span class="tag">30 sugerencias</span>';
+      el('hero-desc').textContent = 'Pulsa OK para añadir más títulos a esta misma fila.';
+      cambiarImagen(''); return;
+    }
     var raw = item.raw;
-    el('hero-title').textContent = raw.name || item.title || '';
+    title.textContent = raw.name || item.title || '';
+    if (inicio) {
+      label.textContent = grande ? 'Selección de hoy' : filaInicio(row) ? resumenProgreso(item, true) :
+        row.wide ? 'TV en directo' : raw.type === 'series' ? 'Serie' : 'Película';
+      var longitud = title.textContent.length;
+      title.className = longitud > 18 ? 'largo' : longitud > 10 ? 'medio' : '';
+    }
     el('hero-meta').innerHTML = tags(raw);
     el('hero-desc').textContent = (raw.description || '').slice(0, 260);
-    var wanted = raw.background || raw.poster || item.art || '';
-    if (wanted === state.heroId) return;
-    state.heroId = wanted;
-    var art = el('hero-art');
-    art.className = '';
-    if (!wanted) { art.removeAttribute('src'); return; }
-    art.onload = function () { if (state.heroId === wanted) art.className = 'shown'; };
-    art.src = wanted;
+    cambiarImagen(raw.background || raw.poster || item.art || '', raw.poster || item.art);
   }
 
   function focusCard() {
+    if (state.heroTimer) window.clearTimeout(state.heroTimer);
+    var inicio = state.section === 'home', antes = portada.visible;
+    portada.visible = inicio && portada.items.length > 0 &&
+      (state.homeZone === 'hero' || (antes && state.homeZone === 'nav'));
+    el('home').className = 'screen' + (inicio ? ' inicio-tv' : '') + (portada.visible ? ' destacada' : '');
+    el('hero-controls').hidden = !portada.visible;
+    renderNav();
     var previous = document.querySelector('.card.focus');
     if (previous) previous.className = previous.className.replace(' focus', '');
+    if (portada.visible) {
+      el('rows').style.transform = 'translateY(0px)';
+      var primera = el('strip0');
+      if (primera) primera.style.transform = 'translateX(0px)';
+      mostrarPortada(); return;
+    }
+    if (portada.auto) pausarPortada();
     var box = el('card' + state.row + '_' + state.column);
-    if (!box) return;
+    if (!box || !state.rows[state.row]) return;
+    var fila = state.rows[state.row];
+    fila.columna = state.column;
+    if (inicio) el('contador' + state.row).textContent = state.column < fila.items.length ?
+      (state.column + 1) + ' / ' + fila.items.length + (fila.more ? ' +' : '') + '   ›' : 'Ver más';
     // Toda la fila activa crece, no solo la tarjeta puntual: así se reconoce de
     // inmediato el nivel vertical sobre el que responderán izquierda y derecha.
     var rowsHost = el('rows');
     for (var r = 0; r < rowsHost.children.length; r++) {
-      rowsHost.children[r].className = 'row' + (r === state.row ? ' active' : '');
+      rowsHost.children[r].className = claseFila(state.rows[r], r === state.row);
     }
     box.className += ' focus';
     // Desplazar con `transform` y no con scroll: es lo único que este televisor
@@ -826,14 +1043,28 @@
     if (strip) {
       // Al recibir su primer transform, el carrusel pasa a ser offsetParent en Chromium.
       // Distinguir ambos casos evita sumar dos veces el margen de la fila.
-      var relativeLeft = box.offsetLeft;
-      if (box.offsetParent !== strip) relativeLeft -= strip.offsetLeft;
-      strip.style.transform = 'translateX(' + (30 - relativeLeft) + 'px)';
+      if (inicio) {
+        // Dejar una tarjeta de contexto a la izquierda, sin vaciar el final de la fila.
+        var visibles = filaInicio(fila) ? 5 : 8;
+        var primeraVisible = Math.max(0, Math.min(state.column - 1, columnas(fila) - visibles));
+        if (filaInicio(fila)) {
+          for (var j = primeraVisible; j < fila.items.length && j < primeraVisible + 6; j++) {
+            var imagen = strip.children[j].children[0].children[0];
+            if (!imagen.src) imagenTarjeta(imagen, fila.items[j], true);
+          }
+        }
+        var paso = filaInicio(fila) ? 18.46 : 11.53;
+        strip.style.transform = 'translateX(' + (-primeraVisible * paso) + 'vw)';
+      } else {
+        var relativeLeft = box.offsetLeft;
+        if (box.offsetParent !== strip) relativeLeft -= strip.offsetLeft;
+        strip.style.transform = 'translateX(' + (30 - relativeLeft) + 'px)';
+      }
     }
     var block = box.parentNode.parentNode.parentNode;
     el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
-    if (state.heroTimer) window.clearTimeout(state.heroTimer);
-    state.heroTimer = window.setTimeout(updateHero, HERO_DELAY);
+    if (antes && inicio) updateHero();
+    else state.heroTimer = window.setTimeout(updateHero, HERO_DELAY);
   }
 
   function cargarSeccion(type) {
@@ -880,7 +1111,7 @@
         el('hero-title').textContent = 'Tu lista está vacía';
         el('hero-meta').innerHTML = '';
         el('hero-desc').textContent = 'Abre una película o serie y pulsa «Mi lista» para guardarla aquí.';
-        state.heroId = ''; el('hero-art').removeAttribute('src');
+        cambiarImagen('');
       }
     }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
@@ -968,11 +1199,17 @@
     while (more.buffered.length && added.length < MORE_BATCH) add(more.buffered.shift());
     function finish() {
       more.loading = false;
+      // Si el usuario cambió de fila o abrió una ficha, conservar la tanda para
+      // la siguiente pulsación sin mover el foco ni repintar otra pantalla.
+      if (state.screen !== 'home' || state.rows[state.row] !== row || state.homeZone !== 'rows' ||
+          state.column !== before || state.assistantOpen) {
+        more.buffered = added.concat(more.buffered);
+        return;
+      }
       for (var a = 0; a < added.length; a++) row.items.push(added[a]);
       if (!more.buffered.length && more.skip === null) row.more = null;
       state.column = added.length ? before : Math.max(0, columnas(row) - 1);
-      state.homeZone = 'rows';
-      renderHome(); show('home');
+      renderHome();
     }
     if (added.length >= MORE_BATCH || more.skip === null) { finish(); return; }
     more.loading = true;
@@ -1162,6 +1399,7 @@
 
   function abrirAsistente() {
     if (state.screen === 'pair' || state.assistantOpen) return;
+    pausarPortada();
     state.assistantOriginZone = state.homeZone;
     state.assistantOriginSearchEditing = state.searchEditing;
     state.assistantOpen = true; state.assistantBusy = false;
@@ -4228,13 +4466,17 @@
       if (state.section === 'search' && state.homeZone !== 'nav') {
         tecladoBusqueda(code, event); return;
       }
+      if (state.homeZone === 'hero' && state.section === 'home') {
+        if (tecladoPortada(code)) event.preventDefault();
+        return;
+      }
       if (state.homeZone === 'nav') {
         if (code === KEY_RIGHT && state.nav < NAV.length - 1) state.nav++;
-        else if (code === KEY_LEFT && state.nav > 0) state.nav--;
+        else if (code === KEY_LEFT && state.nav > -1) state.nav--;
         else if (code === KEY_DOWN) {
           if (state.section === 'search') { abrirBusqueda(); event.preventDefault(); return; }
           if (!state.rows.length) return;
-          state.homeZone = 'rows'; focusCard(); event.preventDefault(); return;
+          state.homeZone = portada.visible ? 'hero' : 'rows'; focusCard(); event.preventDefault(); return;
         } else if (code === KEY_OK) { activarNav(state.nav); return; }
         else if (inList(KEY_BACK, code) && state.section !== 'home') { loadHome(); return; }
         else return;
@@ -4251,8 +4493,9 @@
       if (code === KEY_RIGHT && row && state.column < columnas(row) - 1) state.column++;
       else if (code === KEY_LEFT && state.column > 0) state.column--;
       else if (code === KEY_LEFT && state.column === 0) { mostrarGPT(); event.preventDefault(); return; }
-      else if (code === KEY_DOWN && state.row < state.rows.length - 1) { state.row++; state.column = 0; }
-      else if (code === KEY_UP && state.row > 0) { state.row--; state.column = 0; }
+      else if (code === KEY_DOWN && state.row < state.rows.length - 1) { enfocarFila(state.row + 1); event.preventDefault(); return; }
+      else if (code === KEY_UP && state.row > 0) { enfocarFila(state.row - 1); event.preventDefault(); return; }
+      else if (code === KEY_UP && state.section === 'home' && portada.items.length) state.homeZone = 'hero';
       else if (code === KEY_UP && state.row === 0) { state.homeZone = 'nav'; renderNav(); event.preventDefault(); return; }
       else if (code === KEY_OK && row) { activarTarjeta(); return; }
       else if (inList(KEY_BACK, code)) {
@@ -4273,12 +4516,15 @@
     document.addEventListener('keydown', onKey, false);
     document.addEventListener('keyup', onKeyUp, false);
     function suspender() {
-      detenerAvance();
+      detenerAvance(); detenerRelojPortada();
       if (state.screen === 'player') saveProgress();
     }
     document.addEventListener('visibilitychange', function () {
       if (document.hidden || document.visibilityState === 'hidden') suspender();
-      else { reintentarProgreso(); refrescarContinuar(); }
+      else {
+        if (portada.auto && portada.visible && state.screen === 'home') mostrarPortada();
+        reintentarProgreso(); refrescarContinuar();
+      }
     }, false);
     if (window.addEventListener) window.addEventListener('pagehide', suspender, false);
     if (window.addEventListener) window.addEventListener('blur', detenerAvance, false);

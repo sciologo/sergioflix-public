@@ -149,12 +149,16 @@ global.location = { reload: function () { recargas++; } };
 var pendientes = [];
 var ahora = 0;
 var setTimeoutReal = setTimeout;
-global.setTimeout = function (fn, ms) { pendientes.push({ fn: fn, cuando: ahora + (ms || 0) }); return pendientes.length; };
+global.setTimeout = function (fn, ms) {
+  var tarea = { fn: fn, cuando: ahora + (ms || 0) };
+  pendientes.push(tarea); return tarea;
+};
 global.setInterval = function (fn, ms) {
   var tarea = { fn: fn, cuando: ahora + (ms || 0), cada: ms || 1 };
   pendientes.push(tarea); return tarea;
 };
-global.clearTimeout = function () {};
+// Los temporizadores cancelados no deben avanzar el carrusel al volver de otra pantalla.
+global.clearTimeout = function (tarea) { if (tarea) tarea.cancelada = true; };
 global.clearInterval = function (tarea) {
   var indice = pendientes.indexOf(tarea);
   if (indice >= 0) pendientes.splice(indice, 1);
@@ -174,7 +178,7 @@ function avanzar(ms) {
       var tarea = listos[j];
       if (tarea.cada) tarea.cuando = ahora + tarea.cada;
       else pendientes.splice(pendientes.indexOf(tarea), 1);
-      tarea.fn();
+      if (!tarea.cancelada) tarea.fn();
     }
   }
 }
@@ -3072,6 +3076,103 @@ comprobar('con movimiento reducido se dibuja el símbolo una sola vez',
 cerrarDibujo(); delete global.matchMedia;
 comprobar('sin Canvas la carga puede usar la marca estática',
           global.ConstelacionTV(nodo('sin-canvas'), 'home') === null);
+
+// La portada debe funcionar con las consultas actuales, sin cargar fichas por adelantado.
+pendientes = []; servidor.llamadas = [];
+var reanudar = titulo('en-curso', 'series');
+reanudar.progress = 0.4; reanudar.video_id = 'en-curso:2:4';
+var pelisInicio = [], seriesInicio = [];
+for (var pi = 0; pi < 12; pi++) pelisInicio.push(titulo('cine' + pi, 'movie'));
+for (var si = 0; si < 6; si++) seriesInicio.push(titulo('serie' + si, 'series'));
+var historialInicio = [reanudar];
+servidor.responder = function (url) {
+  var result = {items: []};
+  if (url === '/api/library/progress') result.items = {cine0:1, 'en-curso':0.4};
+  if (url === '/api/library/continue') result.items = historialInicio;
+  if (url.indexOf('/api/catalog/movie') === 0) result = {items:pelisInicio, next_skip:null};
+  if (url.indexOf('/api/catalog/series') === 0) result = {items:seriesInicio, next_skip:null};
+  if (url.indexOf('/api/content/') === 0) result = titulo(url.split('/').pop(),'movie');
+  return {status:200,body:result};
+};
+function textoPortada() { return doc.getElementById('hero-title').textContent; }
+function abrirInicioTV() { doc.getElementById('brand-home').onclick(); avanzar(500); }
+var pasosTV = doc.getElementById('hero-steps');
+abrirInicioTV();
+comprobar('Inicio prioriza cinco destacados sin ver y mezcla películas y series',
+  app.state.homeZone === 'hero' && pasosTV.children.length === 5 && textoPortada() === 'Título serie0' &&
+  pasosTV.children[1]['aria-label'] === 'Título cine1' && pasosTV.className === 'running');
+comprobar('los destacados comparten el catálogo sin consultas adicionales a las fichas',
+  servidor.llamadas.length === 7 && !servidor.llamadas.some(function (l) { return l.url.indexOf('/content/') >= 0; }));
+avanzar(7400);
+comprobar('la portada da tiempo a leer el primer título', textoPortada() === 'Título serie0');
+avanzar(700);
+comprobar('el siguiente destacado aparece a los ocho segundos', textoPortada() === 'Título cine1');
+tecla(39); avanzar(9000);
+comprobar('recorrer con el mando detiene el cambio automático', textoPortada() === 'Título serie1' &&
+  pasosTV.className === '');
+tecla(10252); avanzar(8100);
+comprobar('la tecla multimedia reanuda la portada', textoPortada() === 'Título cine2');
+visibilidadTV(true); avanzar(9000);
+comprobar('la portada no avanza al suspender la TV', textoPortada() === 'Título cine2');
+visibilidadTV(false); avanzar(8400);
+comprobar('al despertar se recupera la rotación activa', textoPortada() === 'Título serie2');
+tecla(40); avanzar(600);
+comprobar('bajar contrae la portada y enseña el episodio y su progreso',
+  app.state.homeZone === 'rows' && app.state.row === 0 && doc.getElementById('hero-controls').hidden &&
+  doc.getElementById('hero-label').textContent === 'Temporada 2 · Episodio 4' &&
+  doc.getElementById('card0_0').children[0].children[0].src === reanudar.background &&
+  doc.getElementById('card0_0').children[2].textContent === 'T2 · E4');
+tecla(40); tecla(39); tecla(39); avanzar(500);
+comprobar('la fila de películas conserva los afiches y el contador de posición',
+  textoPortada() === 'Título cine2' && doc.getElementById('contador1').textContent.indexOf('3 / 12') === 0 &&
+  doc.getElementById('card1_2').children[0].children[0].src === pelisInicio[2].poster);
+tecla(40); tecla(39); tecla(38); avanzar(8500);
+comprobar('cada fila conserva su propia columna y la portada queda en pausa',
+  app.state.row === 1 && app.state.column === 2 && textoPortada() === 'Título cine2');
+tecla(38); tecla(38); avanzar(8500);
+comprobar('subir desde Continuar vuelve al destacado elegido sin reiniciar el carrusel',
+  app.state.homeZone === 'hero' && textoPortada() === 'Título serie2');
+tecla(39); tecla(13); avanzar(600);
+comprobar('el carrusel vuelve al principio y OK abre la ficha destacada',
+  app.state.screen === 'detail' && app.state.item.id === 'serie0');
+tecla(10009); avanzar(500);
+comprobar('Volver desde la ficha conserva el destacado y permite acceder al menú',
+  app.state.homeZone === 'hero' && textoPortada() === 'Título serie0');
+tecla(38); tecla(39);
+comprobar('Inicio deja Buscar a una pulsación en el menú superior',
+  app.state.homeZone === 'nav' && doc.getElementById('nav-search').className.indexOf('focus') >= 0);
+historialInicio = []; global.matchMedia = function () { return { matches: true }; };
+abrirInicioTV(); avanzar(8500);
+comprobar('el movimiento reducido arranca con los destacados en pausa',
+  pasosTV.className === '' && textoPortada() === 'Título serie0');
+delete global.matchMedia;
+tecla(40); avanzar(500);
+comprobar('sin historial se accede directamente a la primera fila de películas',
+  app.state.row === 0 && app.state.rows[0].title === 'Películas populares' && textoPortada() === 'Título cine0');
+// La paginación tardía tampoco puede devolver el foco al abandonar Películas.
+var filaMasInicio = app.state.rows[0], responderInicio = servidor.responder;
+filaMasInicio.more = {type:'movie', skip:50, buffered:[]};
+servidor.responder = function (url) {
+  if (url.indexOf('/api/catalog/movie?skip=50') === 0)
+    return {status:200, delay:700, body:{items:[titulo('extra','movie')], next_skip:null}};
+  return responderInicio(url);
+};
+app.state.column = 12; app.renderHome(); tecla(13); tecla(40); avanzar(1000);
+comprobar('una tanda tardía no roba el foco ni deja desalineadas las tarjetas al bajar',
+  app.state.row === 1 && app.state.homeZone === 'rows' && filaMasInicio.items.length === 12 &&
+  filaMasInicio.more.buffered.length === 1);
+tecla(38); tecla(13); avanzar(500);
+comprobar('volver a Ver más aprovecha la tanda recibida y abre su primera tarjeta',
+  app.state.row === 0 && app.state.column === 12 && textoPortada() === 'Título extra' && !filaMasInicio.more);
+servidor.responder = responderInicio;
+pelisInicio = [titulo('sin-fondo','movie')]; seriesInicio = []; delete pelisInicio[0].background;
+abrirInicioTV();
+comprobar('un título sin fondo conserva su afiche y oculta los controles de rotación',
+  textoPortada() === 'Título sin-fondo' && pasosTV.hidden && doc.getElementById('hero-next').hidden &&
+  (doc.getElementById('hero-art').src === pelisInicio[0].poster || doc.getElementById('hero-alternate').src === pelisInicio[0].poster));
+pelisInicio = []; historialInicio = [reanudar]; abrirInicioTV(); avanzar(500);
+comprobar('si solo queda la biblioteca sigue existiendo una fila navegable',
+  app.state.homeZone === 'rows' && textoPortada() === reanudar.name && doc.getElementById('hero-controls').hidden);
 
 // Verificación aislada con historial conocido, una muestra atípica y almacenamiento bloqueado.
 var relojOrbita, horaOrbita = 0, escriturasOrbita = 0;
