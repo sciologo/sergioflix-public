@@ -456,3 +456,23 @@ servicio → persistencia/proveedor → respuesta → estado y foco del cliente.
 API-Key, límites, validación DNS, cifrado, trazabilidad y compatibilidad ES5 de TV.
 Verifica los módulos afectados y explica cualquier límite de plataforma o dispositivo.
 Las nuevas integraciones se documentan según el código implementado y probado.
+
+## Aplicación de Windows
+
+Compila con PowerShell 7, .NET Framework 4.8 e Inno Setup 6 instalado para el
+usuario. Ejecuta `./windows/Build.ps1` desde el repositorio. En dist quedan
+SergioFlix.exe y SergioFlix-Setup.exe. Distribuye el instalador, no el ejecutable
+suelto. Cierra el icono antes de reinstalar.
+
+Selecciona la carpeta de una instalación nativa compatible para añadir solo el
+lanzador y los accesos. En una carpeta nueva se requieren Python 3.11 con py,
+PostgreSQL 17 en C:\Program Files\PostgreSQL\17, conexión a Internet para pip y
+FFmpeg/FFprobe en PATH para vídeo. Usa un PC sin otro servidor SergioFlix en
+ejecución. El instalador crea un entorno, configuración local y base nueva.
+Para acceso LAN revisa VIDEO_LAN_IP y la configuración de red y certificados.
+
+El acceso del escritorio y del menú Inicio abre el panel. El de inicio de sesión
+usa --background. El menú de bandeja distingue cerrar el icono de detener el
+servidor. Detenerlo interrumpe la reproducción. Antes de desinstalar, detén el
+servidor y cierra el icono. Se conservan datos, entorno y configuración locales.
+Una tarea programada anterior es independiente del desinstalador.
