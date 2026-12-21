@@ -139,7 +139,7 @@ def main() -> None:
             time.sleep(30)
             continue
         with (logs / "server.log").open("ab") as log:
-            result = _run_logged(["docker", "compose", "up", "-d", "--wait"], log)
+            result = _run_logged([sys.executable, "-m", "app.postgres_start"], log)
             if result:
                 _record("setup_failed", operation="postgres_start", exit_code=result)
                 time.sleep(30)

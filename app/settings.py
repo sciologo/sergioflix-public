@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     api_key: SecretStr
     encryption_key: SecretStr
     database_url: SecretStr
+    pg_bin: str = ""  # Vacío conserva Compose.
     mediafusion_hosts: str = "mediafusion.elfhosted.com,mediafusionfortheweebs.midnightignite.me"
     penguplay_hosts: str = "pengu.uk,www.pengu.uk"
     hdhub_hosts: str = "hdhub.thevolecitor.qzz.io"

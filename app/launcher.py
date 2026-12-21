@@ -31,11 +31,11 @@ def main():
         while time.monotonic()<deadline:
             if healthy():break
             time.sleep(.5)
-        if not healthy(): raise SystemExit('El servicio no pudo iniciar. Revisa Docker Desktop y logs/server.log.')
+        if not healthy(): raise SystemExit('El servicio no pudo iniciar. Revisa PostgreSQL y logs/server.log.')
     if '--no-browser' not in sys.argv:
         token=AdminSession(Store(Settings())).issue()
         webbrowser.open('http://127.0.0.1:8765/#access='+token)
-    print('Aplicación disponible. Mantén el PC y Docker Desktop encendidos.')
+    print('Aplicación disponible. Mantén el PC encendido.')
 
 
 if __name__=='__main__': main()

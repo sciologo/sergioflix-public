@@ -105,6 +105,24 @@ pruebas locales y debe configurarse `VIDEO_LAN_IP` antes de conectar otros equip
 
 ### 3. Preparar PostgreSQL y el certificado
 
+**Alternativa para Windows con PostgreSQL 17 nativo ya preparado**
+
+El supervisor admite una instancia exclusiva en `private/postgres17`, con
+`listen_addresses='127.0.0.1'`, puerto 55440 y autenticación SCRAM. Configura
+`VIDEO_PG_BIN=C:/Program Files/PostgreSQL/17/bin` en .env y apunta
+`VIDEO_DATABASE_URL` a 127.0.0.1 y ese puerto. El usuario de la aplicación
+debe poder consultar `data_directory` (por ejemplo mediante pg_read_all_settings).
+El supervisor ejecuta pg_ctl con la cuenta de Windows que posee la instancia.
+No crea bases vacías ni intenta arrancar Docker si falla el modo nativo.
+
+Para migrar, detén el supervisor y la API, exporta con pg_dump -Fc, restaura
+con pg_restore --exit-on-error --no-owner en una base nueva del mismo propietario
+y compara las tablas antes de detener el contenedor. Conserva .env, claves y volumen.
+En modo nativo usa pg_dump directamente para los respaldos. Para volver a Compose,
+sincroniza primero los cambios posteriores, detén PostgreSQL nativo con pg_ctl,
+retira VIDEO_PG_BIN y recupera la URL anterior. Las indicaciones sobre Docker
+del resto de esta guía se aplican únicamente al modo Compose.
+
 Con Docker Desktop iniciado:
 
 ```powershell
