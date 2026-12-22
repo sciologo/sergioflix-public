@@ -1,5 +1,6 @@
 """Panel opcional de Windows. Recibe la instalación local como argumento."""
 import ctypes
+import local_apps
 import datetime
 import json
 import logging
@@ -136,6 +137,24 @@ def grab(event):
     offset = event.x_root-root.winfo_x(), event.y_root-root.winfo_y()
 
 
+def open_local(btn, title):
+    original = btn["text"]
+    btn.config(state="disabled", text="Comprobando…")
+
+    def task():
+        logging.info("Abrir %s", title)
+        try:
+            url = local_apps.launch(title, lambda msg: root.after(0, lambda: btn.config(text=msg)))
+            os.startfile(url)
+        except Exception as exc:
+            logging.exception("Inicio de %s", title)
+            error = str(exc) if isinstance(exc, RuntimeError) else "No se pudo iniciar. Revisa panel.log."
+            root.after(0, lambda: messagebox.showerror(title, error, parent=root))
+        finally:
+            root.after(0, lambda: btn.config(state="normal", text=original))
+    background(task)
+
+
 def draw_switch(state, placeholder="—"):
     switch.delete("all")
     switch.unbind("<Button-1>")
@@ -193,6 +212,21 @@ if __name__ == "__main__":
             switch.pack(side="right")
             draw_switch(None)
         btn.pack(side="left", fill="x", expand=True)
+    if local_apps.CONFIG.exists():
+        for title, symbol, color in (("Smartpaper", "▤", "#72caff"), ("Portal SAIC", "◈", "#ac98ff")):
+            tk.Frame(root, bg="#343437", height=1).pack(fill="x", padx=15)
+            row = tk.Frame(root, bg=bg)
+            row.pack(fill="x", padx=17, pady=6)
+            icon = tk.Label(row, text=symbol, bg=bg, fg=color, width=2, font=("Segoe UI Symbol", -22))
+            icon.pack(side="left")
+            btn = tk.Button(row, text="   "+title+"  ↗", anchor="w", bg=bg, fg="white",
+                            disabledforeground="#ffca84", activebackground="#29292c",
+                            activeforeground="white", bd=0, cursor="hand2", pady=4,
+                            font=("Segoe UI Semibold", -17))
+            btn.config(command=lambda b=btn, t=title: open_local(b, t))
+            icon.bind("<Button-1>", lambda e, b=btn: b.invoke())
+            icon.config(cursor="hand2")
+            btn.pack(side="left", fill="x", expand=True)
     tick()
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
@@ -205,3 +239,4 @@ if __name__ == "__main__":
     background(climate)
     logging.info("Inicio")
     root.mainloop()
+
