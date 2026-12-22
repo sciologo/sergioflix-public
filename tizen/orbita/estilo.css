@@ -94,6 +94,15 @@ h1 {
   letter-spacing: -2.2px;
   line-height: 1.12;
   margin: 0;
+  white-space: nowrap;
+}
+/* La capa de partículas se centra en el título sin desplazar los accesos. */
+#particulas {
+  width: 1000px;
+  height: 160px;
+  left: 50%;
+  margin-left: -500px;
+  top: -44px;
 }
 section {
   position: absolute;
