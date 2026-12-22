@@ -1,113 +1,136 @@
-/* Las tres rutas de Órbita se prueban sin ejecutar apps ni contactar el servidor. */
+/* Simula el mando, el cambio de aplicación y el buzón HTTP de la misma TV. */
 'use strict';
-var assert = require('assert'),
+const assert = require('node:assert/strict'),
   vm = require('vm'),
   fs = require('fs'),
   path = require('path');
-var nodes = {},
+const html = fs.readFileSync(path.join(__dirname, '../tizen/orbita/index.html'), 'utf8');
+const ids = Array.from(html.matchAll(/data-destino="(\w+)"/g), (m) => m[1]);
+const labels = {
+  home: 'brand-home',
+  movie: 'nav-movie',
+  animation: 'nav-animation',
+  series: 'nav-series',
+  ia: 'gpt-launcher'
+};
+assert.deepEqual(ids, Object.keys(labels));
+const nodes = {},
+  buttons = [],
+  actions = [],
+  confirmed = [],
   events = {},
-  timers = [],
-  opened = [],
-  request = null,
-  clicks = 0;
-function node(id) {
-  if (!nodes[id]) nodes[id] = { style: {}, focus: function () {}, hidden: false };
-  return nodes[id];
+  timers = [];
+let pending = null,
+  opened = 0,
+  offline = false;
+function el(id) {
+  return nodes[id] || (nodes[id] = { hidden: false, style: {}, focus() {} });
 }
-function listen(type, fn) {
-  events[type] = fn;
-}
-var buttons = [node('sf'), node('yt'), node('ia')];
-var context = {
-  document: {
-    getElementById: node,
-    querySelector: node,
-    querySelectorAll: function () {
-      return buttons;
+ids.forEach((value) => {
+  buttons.push({
+    getAttribute() {
+      return value;
+    },
+    textContent: value,
+    focus() {}
+  });
+  el(labels[value]).onclick = () => {
+    actions.push(value);
+    el('nav-' + value).className = 'nav-item active';
+    el('assistant-overlay').hidden = value !== 'ia';
+  };
+});
+function context() {
+  const listen = (key, fn) => (events[key] = fn);
+  const env = {
+    document: {
+      hidden: false,
+      getElementById: el,
+      querySelector: el,
+      querySelectorAll: () => buttons,
+      addEventListener: listen
     },
     addEventListener: listen,
-    hidden: false
-  },
-  console: { info: function () {}, warn: function () {} },
-  innerWidth: 1920,
-  innerHeight: 1080,
-  addEventListener: listen,
-  sessionStorage: {
-    getItem: function () {
-      return null;
+    localStorage: { getItem: () => 'tv' },
+    console: { info() {}, warn() {} },
+    innerWidth: 1280,
+    innerHeight: 720,
+    clearTimeout() {},
+    setTimeout(fn) {
+      timers.push(fn);
     },
-    setItem: function () {}
-  },
-  setTimeout: function (fn) {
-    timers.push(fn);
-    return timers.length;
-  },
-  clearTimeout: function () {},
-  tizen: {
-    ApplicationControlData: function (key, value) {
-      this.key = key;
-      this.value = value;
-    },
-    ApplicationControl: function (op, uri, mime, category, data) {
-      this.data = data;
-    },
-    application: {
-      launch: function (id, ok) {
-        opened.push(id);
-        ok();
-      },
-      launchAppControl: function (control, id, ok) {
-        opened.push(id);
-        request = { callerAppId: 'OrbitaTV01.Orbita', appControl: control };
-        ok();
-      },
-      getCurrentApplication: function () {
-        return {
-          getRequestedAppControl: function () {
-            return request;
+    XMLHttpRequest: function () {
+      this.open = (method, url) => {
+        assert.equal(method, 'POST');
+        this.url = url;
+      };
+      this.setRequestHeader = (k, v) => {
+        assert.equal(k, 'X-API-Key');
+        this.key = v;
+      };
+      this.send = () => {
+        if (offline) return this.onerror();
+        let dest = this.url.split('/').pop();
+        this.status = 204;
+        if (this.url.includes('/abrir/')) {
+          assert.equal(this.key, '__ORBITA_KEY__');
+          pending = dest;
+        } else {
+          assert.equal(this.key, 'tv');
+          if (dest === 'recibir' && pending) {
+            this.status = 200;
+            this.responseText = JSON.stringify({ destination: pending });
+            pending = null;
           }
-        };
+          if (this.url.includes('/visible/')) confirmed.push(dest);
+        }
+        this.onload();
+      };
+    },
+    tizen: {
+      application: {
+        launch(id, ok) {
+          assert.equal(id, 'SergioFlx1.SergioFlix');
+          assert.ok(pending);
+          opened++;
+          ok();
+        }
       }
     }
-  }
-};
-context.window = context;
-function load(name) {
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', name), 'utf8'), context);
+  };
+  env.window = env;
+  return env;
 }
-function press(k) {
-  events.keydown({ keyCode: k, preventDefault: function () {} });
+function load(name) {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', name), 'utf8'), context());
+}
+function press(keyCode) {
+  events.keydown({ keyCode, preventDefault() {} });
 }
 load('tizen/orbita/inicio.js');
-assert.strictEqual(buttons[0].className, 'active');
-[13, 39, 13, 39, 13, 39].forEach(press);
-assert.strictEqual(buttons[0].className, 'active');
-assert.deepStrictEqual(opened, [
-  'SergioFlx1.SergioFlix',
-  '9Ur5IzDKqV.TizenYouTube',
-  'SergioFlx1.SergioFlix'
-]);
-assert.strictEqual(request.appControl.data[0].key, 'orbita.ia');
-node('home').hidden = true;
-node('gpt-launcher').onclick = function () {
-  clicks++;
-};
+el('assistant-overlay').hidden = true;
+el('home').hidden = true;
+press(13);
 load('tv/acceso-orbita.js');
-assert.strictEqual(clicks, 0);
-node('home').hidden = false;
+assert.deepEqual(actions, []);
+el('home').hidden = false;
 timers.pop()();
-assert.strictEqual(clicks, 1);
-events.appcontrol();
 events.visibilitychange();
-assert.strictEqual(clicks, 1);
-request.appControl.data[0].value = [String(Date.now() - 60000)];
-events.appcontrol();
-assert.strictEqual(clicks, 1);
-request.callerAppId = 'otra.app';
-request.appControl.data[0].value = [String(Date.now() - 1000)];
-events.appcontrol();
-assert.strictEqual(clicks, 1);
-request.callerAppId = 'OrbitaTV01.Orbita';
-events.appcontrol();
-assert.strictEqual(clicks, 2);
-console.log('Órbita: navegación, tres accesos y recepción única de la petición IA correctas.');
+for (let i = 1; i < ids.length; i++) {
+  press(39);
+  press(13);
+  events.visibilitychange();
+  events.pageshow();
+}
+assert.deepEqual(actions, ids);
+assert.deepEqual(confirmed, ids);
+pending = 'exit';
+events.visibilitychange();
+assert.deepEqual(actions, ids);
+press(39);
+assert.equal(buttons[0].className, 'active');
+offline = true;
+press(13);
+assert.equal(opened, ids.length);
+assert.match(el('message').textContent, /conectar/);
+console.log('Órbita: cinco accesos, mando, cambio de app, vista confirmada y error de red correctos.');

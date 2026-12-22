@@ -277,6 +277,9 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
         if actor!='admin-local': raise ProviderError('admin_required','Esta operación se realiza desde el panel de administración.',403)
         return actor
 
+    from app.orbita import register as register_orbita
+    register_orbita(app, authorized, key_header, ROOT / "private" / "orbita.key")
+
     @app.middleware("http")
     async def request_audit(request, call_next):
         request_id, started = secrets.token_hex(8), time.monotonic()

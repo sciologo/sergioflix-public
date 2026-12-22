@@ -284,19 +284,20 @@ La aplicación opcional `tizen/orbita/` guarda la animación y el menú en el
 televisor. Lee la fecha y la hora de la TV. Configura el reloj del equipo para
 Chile continental. Para el clima de Temuco consulta [Open-Meteo](https://open-meteo.com/)
 por HTTPS con coordenadas fijas de la ciudad. Conserva datos hasta una hora.
-Sin Internet el menú sigue disponible. YouTube necesita Internet y SergioFlix
-necesita su servidor habitual.
+Sin Internet el menú sigue disponible. Los accesos a SergioFlix necesitan su
+servidor habitual.
 
-1. Verifica los identificadores de YouTube y SergioFlix en `inicio.js` para tu
-   modelo. Si adaptas el identificador de Órbita, ajusta también el emisor
-   permitido en `tv/acceso-orbita.js`.
-2. Copia el contenido de `tizen/orbita/` a una carpeta vacía bajo
-   `private/tizen-app/`. Empaqueta la copia como WGT con tu perfil de firma de
-   Tizen Studio e instálala como aplicación independiente. Conserva SergioFlix.
-3. Sirve `tv/acceso-orbita.js` con la etiqueta incluida en `tv/index.html`.
-   Cierra y vuelve a abrir SergioFlix para cargar el receptor. El tercer acceso
-   solicita la búsqueda con IA por App Control. Reutiliza el botón del catálogo
-   y no envía consultas por sí solo. Requiere que la TV entregue esa petición.
+1. Desde el servidor, ejecuta `.\.venv\Scripts\python.exe -m tizen.preparar_orbita 192.168.1.10`
+   con la IP LAN de tu PC. El comando crea la copia `private/tizen-app/orbita`
+   en una carpeta nueva. Para repetirlo, conserva la salida anterior con otro
+   nombre. Nunca distribuyas la copia preparada ni el WGT firmado.
+2. Reinicia la API una vez creada `private/orbita.key`. Sirve la versión de
+   `tv/index.html` con `tv/acceso-orbita.js` y cierra SergioFlix para que se
+   recargue. Empaqueta la copia privada como WGT con tu perfil de firma e
+   instala Órbita como aplicación independiente. Conserva SergioFlix.
+3. Cada acceso abre una sección de SergioFlix. Inicio, Cine, Animé, Series y
+   Búsqueda con IA reutilizan los controles del catálogo. Animé requiere la
+   sección Animación (`nav-animation`). La búsqueda espera la consulta del usuario.
 4. Con el mando, selecciona mediante flechas y pulsa OK. Volver sale de Órbita.
    Para probar la reapertura, habilita «Ejecución de la última aplicación» y
    apaga con una pulsación breve mientras Órbita esté visible. Abrir otra app
@@ -306,6 +307,15 @@ El monitor de Windows descrito a continuación es independiente. Déjalo apagado
 si quieres conservar Órbita al encender. Para retirar el menú, elimina solo
 Órbita desde Aplicaciones. Verifica los accesos con `node tests/prueba-orbita.js`
 y prueba el mando, la conectividad y el inicio en el modelo físico.
+
+El paquete utiliza una clave exclusiva de selección en `X-API-Key`. Solo
+puede solicitar destinos predefinidos mediante `POST /api/orbita/abrir/{destination}`.
+SergioFlix recoge el último destino en `POST /api/orbita/recibir` con su propia
+autenticación desde la misma dirección LAN y confirma la sección mostrada en
+`POST /api/orbita/visible/{destination}`. La entrega en memoria caduca a los
+30 segundos y se consume una sola vez. Usa un único proceso de API para esta
+instalación doméstica. Ejecuta `python -m pytest tests/test_orbita.py` para
+comprobar permisos, separación de televisores y caducidad.
 
 ### Apertura opcional al volver la TV a la red
 

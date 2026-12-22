@@ -112,7 +112,7 @@ button {
   outline: none;
   position: relative;
   font:
-    600 30px 'Segoe UI',
+    600 29px 'Segoe UI',
     Arial,
     sans-serif;
   letter-spacing: -0.6px;
@@ -126,18 +126,18 @@ button img {
   height: 44px;
   overflow: visible;
 }
-button:nth-child(2) svg {
-  width: 52px;
+button:first-child {
+  width: 270px;
 }
 button {
-  width: 324px;
+  width: 220px;
   height: 104px;
   background: linear-gradient(125deg, rgba(94, 156, 226, 0.13), rgba(46, 76, 123, 0.12));
   border: 1.5px solid rgba(150, 202, 255, 0.26);
   border-radius: 24px;
 }
 button:last-child {
-  width: 384px;
+  width: 345px;
 }
 button.active {
   border: 2px solid #9eeaff;
@@ -195,10 +195,10 @@ button.active:after {
   visibility: hidden;
 }
 button + button {
-  margin-left: 24px;
+  margin-left: 20px;
 }
 button span {
-  margin-left: 19px;
+  margin-left: 14px;
 }
 #credito {
   position: absolute;

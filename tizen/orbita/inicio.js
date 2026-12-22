@@ -8,8 +8,7 @@
     opening = false,
     notice,
     version = 0;
-  var sergio = 'SergioFlx1.SergioFlix',
-    youtube = '9Ur5IzDKqV.TizenYouTube';
+  var sergio = 'SergioFlx1.SergioFlix';
 
   function fit() {
     var s = Math.min(window.innerWidth / 1600, window.innerHeight / 900);
@@ -45,7 +44,7 @@
     select(i);
     opening = true;
     var current = ++version,
-      target = i === 1 ? youtube : sergio;
+      destination = buttons[i].getAttribute('data-destino');
     var api = window.tizen,
       app = api && api.application;
     function finish(err) {
@@ -53,11 +52,7 @@
       opening = false;
       version++;
       if (err) {
-        tell(
-          i === 1
-            ? 'No se pudo abrir YouTube. Revisa si está instalado.'
-            : 'No se pudo abrir SergioFlix. Comprueba la instalación.'
-        );
+        tell('No se pudo abrir SergioFlix. Comprueba la instalación.');
         console.warn('Órbita: apertura fallida', i, err.name);
       } else tell('');
     }
@@ -66,39 +61,45 @@
       return;
     }
     console.info('Órbita: selección', i);
-    tell(['Abriendo SergioFlix…', 'Abriendo YouTube…', 'Abriendo la búsqueda con IA…'][i]);
+    tell('Abriendo ' + buttons[i].textContent.trim() + '…');
     setTimeout(function () {
       finish({ name: 'Tiempo agotado' });
     }, 7000);
-    try {
-      if (i === 2) {
-        // El sello distingue esta petición de una reanudación posterior del mismo proceso.
-        var data = new api.ApplicationControlData('orbita.ia', [String(Date.now())]);
-        var control = new api.ApplicationControl(
-          'http://tizen.org/appcontrol/operation/default',
-          null,
-          null,
-          null,
-          [data]
-        );
-        app.launchAppControl(
-          control,
+    // Esperar la confirmación del PC antes de pasar al catálogo, incluso si ya estaba abierto.
+    var xhr = new XMLHttpRequest();
+    function unavailable() {
+      if (current !== version) return;
+      opening = false;
+      version++;
+      tell('No se pudo conectar con SergioFlix. Comprueba el PC y vuelve a intentarlo.');
+      console.warn('Órbita: destino sin confirmar', destination, xhr.status);
+    }
+    xhr.onerror = xhr.ontimeout = unavailable;
+    xhr.onload = function () {
+      if (current !== version) return;
+      if (xhr.status !== 204) {
+        unavailable();
+        return;
+      }
+      try {
+        app.launch(
           sergio,
           function () {
             finish();
           },
           finish
         );
-      } else
-        app.launch(
-          target,
-          function () {
-            finish();
-          },
-          finish
-        );
+      } catch (error) {
+        finish(error);
+      }
+    };
+    try {
+      xhr.open('POST', 'http://127.0.0.1:8765/api/orbita/abrir/' + destination, true);
+      xhr.setRequestHeader('X-API-Key', '__ORBITA_KEY__');
+      xhr.timeout = 5000;
+      xhr.send();
     } catch (error) {
-      finish(error);
+      unavailable();
     }
   }
   function exit() {
