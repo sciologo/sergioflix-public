@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Órbita · Inicio en TV</title>
+    <link rel="stylesheet" href="estilo.css" />
+  </head>
+  <body>
+    <main aria-label="Órbita">
+      <canvas id="sky" width="1600" height="900"></canvas
+      ><canvas id="motion" width="1024" height="480"></canvas>
+      <header>
+        <div class="stamp">
+          <time>--:--</time>
+          <div class="date" id="date"></div>
+        </div>
+        <div class="weather" aria-live="polite">
+          <svg id="icono" viewBox="0 0 76 68" fill="none" aria-hidden="true">
+            <g id="sol" stroke="#ffcc70" stroke-width="3" stroke-linecap="round">
+              <path d="M43 3v5m13 6 4-4M60 26h6M30 14l-4-4M26 26h-6M57 38l4 4M43 44v5M29 39l-4 4" />
+              <circle cx="43" cy="26" r="12" fill="#ffcb60" />
+            </g>
+            <path id="luna" d="M39 4A20 20 0 1 0 64 30Q37 33 39 4" fill="#f1f6ff" />
+            <path
+              id="nube"
+              d="M15 53a11.2 11.2 0 0 1-1-22.4 17 17 0 0 1 33 3 9.9 9.9 0 1 1 1 19.4z"
+              fill="#c0dcff"
+              stroke="#f6fcff"
+              stroke-width="2.6"
+            />
+            <path id="lluvia" d="M18 58l-4 8m17-8-4 8m17-8-4 8" stroke="#6bdafd" stroke-width="3.2" />
+          </svg>
+          <div class="temp" id="temp"></div>
+          <div class="sky">Temuco<span id="detalle">Consultando clima…</span></div>
+        </div>
+      </header>
+      <section>
+        <h1>¿Qué quieres hacer?</h1>
+        <nav aria-label="Accesos">
+          <button><img src="marca.svg" alt="" /><span>SergioFlix</span></button>
+          <button>
+            <svg viewBox="0 0 60 44" aria-hidden="true">
+              <rect x="1" y="2" width="58" height="40" rx="11" fill="#ff172c" />
+              <path fill="white" d="M25 13l16 9-16 9z" /></svg
+            ><span>YouTube</span>
+          </button>
+          <button aria-label="Búsqueda con IA en SergioFlix">
+            <svg class="spark" viewBox="0 0 48 48" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M19 5C21 20 23 23 37 25C23 27 21 31 19 45C17 31 15 27 1 25C15 23 17 20 19 5ZM37 0Q38 10 47 11Q38 12 37 22Q36 12 27 11Q36 10 37 0ZM38 31Q39 37 45 38Q39 39 38 45Q37 39 31 38Q37 37 38 31Z"
+              /></svg
+            ><span>Búsqueda con IA</span>
+          </button>
+        </nav>
+      </section>
+      <div id="message" role="status"></div>
+      <a id="credito" tabindex="-1" href="https://open-meteo.com/" target="_blank" hidden
+        >Clima · Open-Meteo</a
+      >
+    </main>
+    <script src="inicio.js"></script>
+    <script src="clima.js"></script>
+    <script src="esfera.js"></script>
+  </body>
+</html>

@@ -1,0 +1,213 @@
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #03040a;
+  font-family: 'Segoe UI', Arial, sans-serif;
+  color: #fff;
+}
+main {
+  position: absolute;
+  width: 1600px;
+  height: 900px;
+  overflow: hidden;
+  transform-origin: 0 0;
+  user-select: none;
+}
+main {
+  background:
+    radial-gradient(ellipse 640px 360px at 50% 36%, #073581 0%, #061d48 38%, #030e22 72%, transparent),
+    linear-gradient(164deg, #05152b, #030813 56%, #020712);
+}
+canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+header,
+section,
+nav,
+button,
+.stamp,
+.weather,
+.date,
+.sky {
+  display: -webkit-flex;
+  display: flex;
+  align-items: center;
+}
+header {
+  position: absolute;
+  left: 92px;
+  right: 92px;
+  top: 58px;
+  justify-content: space-between;
+}
+time {
+  font-size: 52px;
+  line-height: 1;
+  font-weight: 300;
+  letter-spacing: -2px;
+  font-variant-numeric: tabular-nums;
+}
+.date,
+.sky {
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.26;
+  font-size: 21px;
+  font-weight: 500;
+}
+.date {
+  border-left: 1px solid rgba(255, 255, 255, 0.26);
+  margin-left: 24px;
+  padding-left: 24px;
+}
+.date span,
+.sky span {
+  font-size: 19px;
+  color: #c2cee2;
+  font-weight: 400;
+}
+.weather > svg {
+  width: 64px;
+  height: 56px;
+  margin-right: 12px;
+}
+.temp {
+  font-size: 43px;
+  line-height: 1;
+  font-weight: 300;
+  letter-spacing: -1.5px;
+  margin-right: 18px;
+}
+h1 {
+  font-size: 65px;
+  font-weight: 400;
+  letter-spacing: -2.2px;
+  line-height: 1.12;
+  margin: 0;
+}
+section {
+  position: absolute;
+  flex-direction: column;
+}
+section {
+  top: 563px;
+  width: 100%;
+}
+nav {
+  margin-top: 59px;
+}
+button {
+  appearance: none;
+  justify-content: center;
+  outline: none;
+  position: relative;
+  font:
+    600 30px 'Segoe UI',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.6px;
+  color: white;
+  cursor: pointer;
+  padding: 0;
+}
+button svg,
+button img {
+  width: 44px;
+  height: 44px;
+  overflow: visible;
+}
+button:nth-child(2) svg {
+  width: 52px;
+}
+button {
+  width: 324px;
+  height: 104px;
+  background: linear-gradient(125deg, rgba(94, 156, 226, 0.13), rgba(46, 76, 123, 0.12));
+  border: 1.5px solid rgba(150, 202, 255, 0.26);
+  border-radius: 24px;
+}
+button:last-child {
+  width: 384px;
+}
+button.active {
+  border: 2px solid #9eeaff;
+  background: linear-gradient(120deg, rgba(19, 86, 142, 0.67), rgba(20, 62, 125, 0.65));
+  box-shadow:
+    0 0 0 4px rgba(90, 200, 255, 0.09),
+    0 0 42px rgba(30, 139, 255, 0.26),
+    inset 0 0 24px rgba(87, 188, 255, 0.17);
+}
+button.active:after {
+  content: '';
+  position: absolute;
+  width: 52%;
+  height: 2px;
+  bottom: -2px;
+  background: linear-gradient(90deg, transparent, #d8ffff, transparent);
+  box-shadow: 0 0 15px rgba(88, 203, 255, 0.44);
+}
+.spark {
+  color: #79e1ff;
+}
+#message {
+  position: absolute;
+  bottom: 41px;
+  left: 0;
+  width: 100%;
+  text-align: center;
+  font-size: 21px;
+  color: #e9efff;
+  opacity: 0;
+  transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+#message.show {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  button:hover {
+    outline: 1.5px solid rgba(255, 255, 255, 0.73);
+    outline-offset: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #message {
+    transition: none;
+  }
+}
+
+#motion {
+  width: 1024px;
+  height: 480px;
+  left: 288px;
+  top: 82px;
+}
+#icono {
+  visibility: hidden;
+}
+button + button {
+  margin-left: 24px;
+}
+button span {
+  margin-left: 19px;
+}
+#credito {
+  position: absolute;
+  right: 92px;
+  bottom: 36px;
+  color: #92a5be;
+  text-decoration: none;
+  font-size: 17px;
+}
+[hidden] {
+  display: none !important;
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://example.invalid/orbita" version="1.0.0" viewmodes="maximized">
+  <tizen:application id="OrbitaTV01.Orbita" package="OrbitaTV01" required_version="2.4"/>
+  <tizen:profile name="tv"/>
+  <name>Órbita</name>
+  <icon src="icon.png"/>
+  <content src="index.html"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" install-location="auto" hwkey-event="enable"/>
+  <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <access origin="https://api.open-meteo.com" subdomains="false"/>
+  <tizen:content-security-policy>default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.open-meteo.com</tizen:content-security-policy>
+</widget>

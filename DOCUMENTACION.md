@@ -278,6 +278,35 @@ servidor disponible. Cambiar la dirección del servidor o el propio arranque exi
 volver a preparar el paquete. La aceptación de certificados y los pasos concretos
 del modo desarrollador dependen del modelo y de las herramientas Samsung.
 
+### Órbita, inicio local para Samsung
+
+La aplicación opcional `tizen/orbita/` guarda la animación y el menú en el
+televisor. Lee la fecha y la hora de la TV. Configura el reloj del equipo para
+Chile continental. Para el clima de Temuco consulta [Open-Meteo](https://open-meteo.com/)
+por HTTPS con coordenadas fijas de la ciudad. Conserva datos hasta una hora.
+Sin Internet el menú sigue disponible. YouTube necesita Internet y SergioFlix
+necesita su servidor habitual.
+
+1. Verifica los identificadores de YouTube y SergioFlix en `inicio.js` para tu
+   modelo. Si adaptas el identificador de Órbita, ajusta también el emisor
+   permitido en `tv/acceso-orbita.js`.
+2. Copia el contenido de `tizen/orbita/` a una carpeta vacía bajo
+   `private/tizen-app/`. Empaqueta la copia como WGT con tu perfil de firma de
+   Tizen Studio e instálala como aplicación independiente. Conserva SergioFlix.
+3. Sirve `tv/acceso-orbita.js` con la etiqueta incluida en `tv/index.html`.
+   Cierra y vuelve a abrir SergioFlix para cargar el receptor. El tercer acceso
+   solicita la búsqueda con IA por App Control. Reutiliza el botón del catálogo
+   y no envía consultas por sí solo. Requiere que la TV entregue esa petición.
+4. Con el mando, selecciona mediante flechas y pulsa OK. Volver sale de Órbita.
+   Para probar la reapertura, habilita «Ejecución de la última aplicación» y
+   apaga con una pulsación breve mientras Órbita esté visible. Abrir otra app
+   puede cambiar cuál se recupera. Un reinicio largo puede volver a la antena.
+
+El monitor de Windows descrito a continuación es independiente. Déjalo apagado
+si quieres conservar Órbita al encender. Para retirar el menú, elimina solo
+Órbita desde Aplicaciones. Verifica los accesos con `node tests/prueba-orbita.js`
+y prueba el mando, la conectividad y el inicio en el modelo físico.
+
 ### Apertura opcional al volver la TV a la red
 
 En Windows, con el usuario conectado y el servidor local en marcha, se puede
