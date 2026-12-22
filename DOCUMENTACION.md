@@ -278,6 +278,24 @@ servidor disponible. Cambiar la dirección del servidor o el propio arranque exi
 volver a preparar el paquete. La aceptación de certificados y los pasos concretos
 del modo desarrollador dependen del modelo y de las herramientas Samsung.
 
+### Apertura opcional al volver la TV a la red
+
+En Windows, con el usuario conectado y el servidor local en marcha, se puede
+solicitar una apertura de SergioFlix al detectar la vuelta del televisor a la
+red. Requiere una TV que admita consultar y abrir la aplicación por HTTP local
+en el puerto 8001. El aviso de antena puede verse mientras arranca la red.
+Una desconexión de al menos 12 segundos también puede activar la apertura.
+Si la TV mantiene la red en espera, el encendido puede pasar inadvertido.
+
+Copia `windows/tv_start.py` y `windows/InicioTV.ps1` a una carpeta local fuera
+del repositorio. Junto a ellos crea un `tv.json` privado con los campos
+`ip` (IPv4 de la TV), `fingerprint` (SHA-256 hexadecimal en minúsculas del
+texto UTF-8 de `device.duid` obtenido de `/api/v2/`) y `python` (directorio
+de Python 3.11 que contiene pythonw.exe). Verifica el modelo antes de usarlo.
+En esa carpeta, `./InicioTV.ps1 Activar` inicia la supervisión y crea un acceso
+en Inicio del usuario. `./InicioTV.ps1 Desactivar` retira el acceso y detiene
+la supervisión en el siguiente ciclo. El registro local es `inicio.log`.
+
 ### Juegos en la red local
 
 La opción **Juegos** del arranque Tizen abre el cliente comunitario
