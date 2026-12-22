@@ -20,7 +20,7 @@ main {
 }
 main {
   background:
-    radial-gradient(ellipse 640px 360px at 50% 36%, #073581 0%, #061d48 38%, #030e22 72%, transparent),
+    radial-gradient(ellipse 640px 360px at 50% 40%, #073581 0%, #061d48 38%, #030e22 72%, transparent),
     linear-gradient(164deg, #05152b, #030813 56%, #020712);
 }
 canvas {
@@ -98,10 +98,10 @@ h1 {
 section {
   position: absolute;
   flex-direction: column;
-}
-section {
-  top: 563px;
+  top: 529px;
   width: 100%;
+  transform-origin: 50% 0;
+  transform: scale(0.7);
 }
 nav {
   margin-top: 59px;
@@ -186,10 +186,10 @@ button.active:after {
 }
 
 #motion {
-  width: 1024px;
-  height: 480px;
-  left: 288px;
-  top: 82px;
+  width: auto;
+  height: auto;
+  left: 442px;
+  top: 192px;
 }
 #icono {
   visibility: hidden;
