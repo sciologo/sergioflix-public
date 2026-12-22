@@ -138,13 +138,13 @@ def grab(event):
 
 
 def open_local(btn, title):
-    original = btn["text"]
-    btn.config(state="disabled", text="Comprobando…")
+    original = title
+    btn.config(state="disabled", text="Revisando…")
 
     def task():
         logging.info("Abrir %s", title)
         try:
-            url = local_apps.launch(title, lambda msg: root.after(0, lambda: btn.config(text=msg)))
+            url = local_apps.launch(title, lambda msg: root.after(0, lambda: btn.config(text=msg.replace("Base de datos", "Base local"))))
             os.startfile(url)
         except Exception as exc:
             logging.exception("Inicio de %s", title)
@@ -156,19 +156,33 @@ def open_local(btn, title):
 
 
 def draw_switch(state, placeholder="—"):
-    switch.delete("all")
-    switch.unbind("<Button-1>")
-    color = "#f43f48" if state else "#48484d"
-    for x in (1, 37):
-        switch.create_oval(x, 1, x+28, 29, fill=color, outline="")
-    switch.create_rectangle(15, 1, 51, 29, fill=color, outline="")
-    if state is not None:
-        x = 40 if state else 4
-        switch.create_oval(x, 4, x+22, 26, fill="white", outline="")
-        switch.bind("<Button-1>", lambda e: activate("stop" if state else "start"))
-    switch.create_text(21 if state else 44 if state is False else 33, 15,
-                       text={True:"ON", False:"OFF", None:placeholder}[state],
-                       fill="white", font=("Segoe UI", -12, "bold"))
+    active = state is True
+    switch.config(text={True:"Flix activo", False:"Flix apagado", None:placeholder}[state],
+                  image=images["on" if active else "off"],
+                  bg="#192b22" if active else "#202125",
+                  state="disabled" if state is None else "normal",
+                  command=lambda: activate("stop" if active else "start"))
+
+
+def tile(index, title, icon, action):
+    # Un marco fijo evita que el texto de progreso cambie el tamaño de la cuadrícula.
+    box = tk.Frame(grid, width=98, height=98, highlightthickness=1,
+                   highlightbackground="#393a3e", bg=bg)
+    box.grid(row=index//3, column=index%3, padx=4, pady=4)
+    box.pack_propagate(False)
+    btn = tk.Button(box, image=images[icon], compound="top", text=title,
+                    bg="#202125", fg="white", activebackground="#36383e",
+                    disabledforeground="#ffca84", activeforeground="white",
+                    bd=0, relief="flat", cursor="hand2", pady=6,
+                    font=("Segoe UI Semibold", -13))
+    if action:
+        btn.config(command=lambda: activate(action))
+    elif index in (3, 4):
+        btn.config(command=lambda: open_local(btn, title))
+    btn.bind("<Enter>", lambda e: box.config(highlightbackground="#85888f"))
+    btn.bind("<Leave>", lambda e: box.config(highlightbackground="#393a3e"))
+    btn.pack(fill="both", expand=True)
+    return btn
 
 
 if __name__ == "__main__":
@@ -181,13 +195,13 @@ if __name__ == "__main__":
     root.config(bg=bg)
     busy, generation = False, 0
     images = {name: tk.PhotoImage(file=str(Path(__file__).with_name(name+".png")))
-              for name in ("araucaria", "play", "docker", "chat")}
-    hero = tk.Canvas(root, width=332, height=298, highlightthickness=0, cursor="fleur")
+              for name in ("araucaria", "play", "docker", "chat", "paper", "saic", "on", "off")}
+    hero = tk.Canvas(root, width=332, height=224, highlightthickness=0, cursor="fleur")
     hero.pack()
-    hero.create_image(0, 0, image=images["araucaria"], anchor="nw")
-    clock = hero.create_text(20, 54, anchor="w", fill="white", font=("Segoe UI", -61, "bold"))
-    day = hero.create_text(25, 101, anchor="w", fill="white", font=("Segoe UI", -18, "bold"))
-    temp = hero.create_text(25, 138, anchor="w", text="Temuco  …", fill="white",
+    hero.create_image(0, -24, image=images["araucaria"], anchor="nw")
+    clock = hero.create_text(18, 41, anchor="w", fill="white", font=("Segoe UI", -52, "bold"))
+    day = hero.create_text(22, 83, anchor="w", fill="white", font=("Segoe UI", -18, "bold"))
+    temp = hero.create_text(22, 115, anchor="w", text="Temuco  …", fill="white",
                             font=("Segoe UI Semibold", -19))
     hero.bind("<Button-1>", grab)
     hero.bind("<B1-Motion>", move)
@@ -196,37 +210,17 @@ if __name__ == "__main__":
     hero.tag_bind(close, "<Enter>", lambda e: hero.config(cursor="hand2"))
     hero.tag_bind(close, "<Leave>", lambda e: hero.config(cursor="fleur"))
 
-    for icon, title, action in (("play","SergioFlix","open"), ("docker","Docker","Docker"),
-                                ("chat","ChatGPT","ChatGPT")):
-        tk.Frame(root, bg="#343437", height=1).pack(fill="x", padx=15)
-        row = tk.Frame(root, bg=bg)
-        row.pack(fill="x", padx=17, pady=6)
-        btn = tk.Button(row, image=images[icon], compound="left", text="   "+title+"  ↗",
-                        command=lambda a=action: activate(a), anchor="w", bg=bg, fg="white",
-                        activebackground="#29292c", activeforeground="white", bd=0,
-                        font=("Segoe UI Semibold", -17), cursor="hand2", pady=4)
-        if action == "open":
-            panel = btn
-            panel.config(state="disabled")
-            switch = tk.Canvas(row, width=66, height=30, bg=bg, highlightthickness=0, cursor="hand2")
-            switch.pack(side="right")
-            draw_switch(None)
-        btn.pack(side="left", fill="x", expand=True)
+    grid = tk.Frame(root, bg=bg)
+    grid.pack(pady=7)
+    panel = tile(0, "SergioFlix", "play", "open")
+    panel.config(state="disabled")
+    tile(1, "Docker", "docker", "Docker")
+    tile(2, "ChatGPT", "chat", "ChatGPT")
     if local_apps.CONFIG.exists():
-        for title, symbol, color in (("Smartpaper", "▤", "#72caff"), ("Portal SAIC", "◈", "#ac98ff")):
-            tk.Frame(root, bg="#343437", height=1).pack(fill="x", padx=15)
-            row = tk.Frame(root, bg=bg)
-            row.pack(fill="x", padx=17, pady=6)
-            icon = tk.Label(row, text=symbol, bg=bg, fg=color, width=2, font=("Segoe UI Symbol", -22))
-            icon.pack(side="left")
-            btn = tk.Button(row, text="   "+title+"  ↗", anchor="w", bg=bg, fg="white",
-                            disabledforeground="#ffca84", activebackground="#29292c",
-                            activeforeground="white", bd=0, cursor="hand2", pady=4,
-                            font=("Segoe UI Semibold", -17))
-            btn.config(command=lambda b=btn, t=title: open_local(b, t))
-            icon.bind("<Button-1>", lambda e, b=btn: b.invoke())
-            icon.config(cursor="hand2")
-            btn.pack(side="left", fill="x", expand=True)
+        tile(3, "Smartpaper", "paper", None)
+        tile(4, "Portal SAIC", "saic", None)
+    switch = tile(5, "…", "off", None)
+    draw_switch(None)
     tick()
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
@@ -239,4 +233,5 @@ if __name__ == "__main__":
     background(climate)
     logging.info("Inicio")
     root.mainloop()
+
 
