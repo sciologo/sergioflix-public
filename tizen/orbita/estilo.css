@@ -105,7 +105,10 @@ section {
 }
 nav {
   margin-top: 59px;
+  position: relative;
+  isolation: isolate;
 }
+/* Cristal Polar usa degradados estáticos para evitar el desenfoque en cada cuadro. */
 button {
   appearance: none;
   justify-content: center;
@@ -115,49 +118,74 @@ button {
     600 29px 'Segoe UI',
     Arial,
     sans-serif;
-  letter-spacing: -0.6px;
+  letter-spacing: -0.55px;
   color: white;
   cursor: pointer;
   padding: 0;
+  width: 220px;
+  height: 104px;
+  border: 2px solid rgba(167, 207, 249, 0.33);
+  border-radius: 24px;
+  background: linear-gradient(
+    153deg,
+    rgba(184, 227, 255, 0.18),
+    rgba(83, 146, 215, 0.09) 55%,
+    rgba(140, 193, 255, 0.1)
+  );
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.094),
+    inset 0 -3px 12px rgba(55, 114, 176, 0.09);
 }
 button svg,
 button img {
-  width: 44px;
-  height: 44px;
+  flex: none;
+  width: 50px;
+  height: 50px;
   overflow: visible;
+}
+button[data-destino="movie"] svg,
+button[data-destino="animation"] svg {
+  width: 56px;
+  height: 56px;
+}
+button[data-destino="series"] svg {
+  color: #c2b1ff;
+}
+button[data-destino="ia"] svg {
+  width: 54px;
+  height: 54px;
+  color: #73f9ff;
+}
+nav button.active svg {
+  color: #9bfaff;
 }
 button:first-child {
   width: 270px;
-}
-button {
-  width: 220px;
-  height: 104px;
-  background: linear-gradient(125deg, rgba(94, 156, 226, 0.13), rgba(46, 76, 123, 0.12));
-  border: 1.5px solid rgba(150, 202, 255, 0.26);
-  border-radius: 24px;
 }
 button:last-child {
   width: 345px;
 }
 button.active {
-  border: 2px solid #9eeaff;
-  background: linear-gradient(120deg, rgba(19, 86, 142, 0.67), rgba(20, 62, 125, 0.65));
+  border-color: #a2eeff;
+  background: linear-gradient(
+    150deg,
+    rgba(70, 142, 174, 0.675),
+    rgba(34, 87, 148, 0.588) 59%,
+    rgba(20, 47, 89, 0.502)
+  );
   box-shadow:
-    0 0 0 4px rgba(90, 200, 255, 0.09),
-    0 0 42px rgba(30, 139, 255, 0.26),
-    inset 0 0 24px rgba(87, 188, 255, 0.17);
+    0 0 29px rgba(26, 186, 255, 0.29),
+    inset 0 2px 3px rgba(255, 255, 255, 0.267),
+    inset 0 0 26px rgba(131, 232, 255, 0.149);
 }
 button.active:after {
   content: '';
   position: absolute;
-  width: 52%;
-  height: 2px;
+  width: 48%;
+  height: 3px;
   bottom: -2px;
   background: linear-gradient(90deg, transparent, #d8ffff, transparent);
   box-shadow: 0 0 15px rgba(88, 203, 255, 0.44);
-}
-.spark {
-  color: #79e1ff;
 }
 #message {
   position: absolute;
@@ -199,6 +227,7 @@ button + button {
 }
 button span {
   margin-left: 14px;
+  white-space: nowrap;
 }
 #credito {
   position: absolute;
