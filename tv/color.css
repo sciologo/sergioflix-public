@@ -1,0 +1,10 @@
+body { margin:0; background:#181818; color:white; font:2vw/1.45 Arial,sans-serif }
+main { margin:9vh 8vw }
+small,footer { color:#ccc; font-size:1.5vw; letter-spacing:.06em }
+h1 { font-size:4.7vw; margin:.3em 0 }
+p { margin:1em 0 }
+button { background:white; color:#111; border:none; padding:.6em 1.3em; border-radius:2em; font:inherit }
+button:focus { outline:2px solid white; outline-offset:5px }
+footer { margin-top:5vh }
+#label { position:fixed; bottom:6%; left:50%; transform:translateX(-50%); background:#181818; padding:.4em 1em; border-radius:2em; white-space:nowrap }
+i { position:fixed; top:0; bottom:0; z-index:-1 }
