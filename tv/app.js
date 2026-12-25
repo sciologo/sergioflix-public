@@ -1056,7 +1056,9 @@
         atajos.children[u].className = enAtajos && u === acceso ? 'focus' : '';
       }
     }
-    el('home').className = 'screen' + (inicio ? ' inicio-tv' : '') + (colecciones ? ' colecciones' : '') + (portada.visible ? ' destacada' : '');
+    var claseInicio = 'screen' + (inicio ? ' inicio-tv' : '') + (colecciones ? ' colecciones' : '') + (portada.visible ? ' destacada' : '');
+    // Evitar invalidar los estilos del catálogo entero en cada pulsación vertical.
+    if (el('home').className !== claseInicio) el('home').className = claseInicio;
     el('hero-controls').hidden = !portada.visible;
     renderNav();
   }
@@ -1068,6 +1070,10 @@
     if (!horizontal) actualizarZona();
     var previous = document.querySelector('.card.focus');
     if (previous) previous.className = previous.className.replace(' focus', '');
+    if (inicio) {
+      window.clearTimeout(limpiezaAfiches);
+      limpiezaAfiches = window.setTimeout(soltarAfichesLejanos, 900);
+    }
     if (portada.visible) {
       el('rows').style.transform = 'translateY(0px)';
       var primera = el('strip0');
@@ -1104,6 +1110,7 @@
         // Dejar una tarjeta de contexto a la izquierda, sin vaciar el final de la fila.
         var primeraVisible = inicioTira(fila);
         cargarAfiches(state.row, primeraVisible);
+        if (!horizontal && state.row > 0) cargarAfiches(state.row - 1, inicioTira(state.rows[state.row - 1]));
         var siguiente = state.rows[state.row + 1];
         if (!horizontal && siguiente) cargarAfiches(state.row + 1, inicioTira(siguiente));
         var paso = filaInicio(fila) ? 18.46 : 11.53;
@@ -1114,12 +1121,12 @@
         strip.style.transform = 'translateX(' + (30 - relativeLeft) + 'px)';
       }
     }
+    // Agrupar los cambios del título y las tarjetas antes de medir la fila.
+    updateHero(!antes && !!previous);
     if (!horizontal) {
       var block = box.parentNode.parentNode.parentNode;
       el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
     }
-    // Mostrar el título en la misma pulsación. Sólo se aplaza el fondo al recorrer tarjetas.
-    updateHero(!antes && !!previous);
   }
 
   /* Series y Animación. Cada índice editorial viaja una sola vez al entrar. Las fichas,
@@ -1289,6 +1296,26 @@
     return Math.max(0, Math.min((fila.columna || 0) - 1, columnas(fila) - visibles));
   }
 
+  // Esperar a que termine el desplazamiento. Mantener las filas vecinas
+  // para poder invertir el sentido sin descargar otra vez las mismas imágenes.
+  var limpiezaAfiches;
+  function soltarAfichesLejanos() {
+    if (!conPortada() || state.screen !== 'home') return;
+    var actual = portada.visible ? 0 : state.row;
+    for (var r = 0; r < state.rows.length; r++) {
+      var strip = el('strip' + r);
+      if (!strip || !strip.afiches) continue;
+      var cerca = Math.abs(r - actual) <= 1;
+      var inicio = portada.visible && r === 0 ? 0 : inicioTira(state.rows[r]);
+      strip.afiches = strip.afiches.filter(function (imagen) {
+        if (cerca && imagen.columna >= inicio - 5 && imagen.columna < inicio + 16) return true;
+        imagen.onerror = null;
+        imagen.removeAttribute('src');
+        return false;
+      });
+    }
+  }
+
   // Preparar un afiche adicional a cada lado y la ventana de la próxima fila.
   function cargarAfiches(r, inicio) {
     var row = state.rows[r], strip = el('strip' + r);
@@ -1298,7 +1325,12 @@
     var fin = Math.min(row.items.length, inicio + visibles + (portada.visible ? 0 : 1));
     for (var j = Math.max(0, inicio - 1); j < fin; j++) {
       var imagen = strip.children[j].children[0].children[0];
-      if (!imagen.src) imagenTarjeta(imagen, row.items[j], filaInicio(row));
+      if (!imagen.src) {
+        imagenTarjeta(imagen, row.items[j], filaInicio(row));
+        if (!strip.afiches) strip.afiches = [];
+        if (strip.afiches.indexOf(imagen) < 0) strip.afiches.push(imagen);
+        imagen.columna = j;
+      }
     }
   }
 
@@ -2316,6 +2348,17 @@
   }
 
   /** Tira horizontal para series; lista musical vertical para karaoke. */
+  // Cada episodio ocupa 329 px. Precargar más de una pantalla y dejar
+  // margen al retroceder sin solicitar las 60 miniaturas al abrir la ficha.
+  function prepararEpisodios(host, indice) {
+    var desde = Math.max(0, indice - 4);
+    var hasta = Math.min(host.children.length, indice + 12);
+    for (var i = desde; i < hasta; i++) {
+      var img = host.children[i].children[0].children[0];
+      if (img && img.miniatura && !img.src) img.src = img.miniatura;
+    }
+  }
+
   function pintarTira(host, lista, activo, prefijo, alPulsar, alPasar) {
     if (esKaraoke()) {
       pintarListaCanciones(host, lista, activo, prefijo, alPulsar, alPasar);
@@ -2328,7 +2371,7 @@
       caja.className = 'ep' + (i === activo ? ' focus' : '');
       caja.id = prefijo + i;
       var marco = document.createElement('div'); marco.className = 'shot';
-      var img = document.createElement('img'); img.src = ep.thumbnail || ''; img.alt = '';
+      var img = document.createElement('img'); img.miniatura = ep.thumbnail; img.alt = '';
       marco.appendChild(img);
       var progreso = progresoVideo(ep.id);
       if (progreso && progreso.progress > 0) {
@@ -2352,6 +2395,8 @@
       conPunteroEpisodio(caja, i, alPulsar, alPasar);
       host.appendChild(caja);
     }
+    host.style.transform = 'translateX(0px)';
+    prepararEpisodios(host, 0);
   }
 
   function conPunteroEpisodio(caja, indice, alPulsar, alPasar) {
@@ -2385,7 +2430,10 @@
       if (caja) {
         caja.className += ' focus';
         if (esKaraoke()) desplazarListaCanciones(el('detail-episodes'), caja);
-        else el('detail-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        else {
+          prepararEpisodios(el('detail-episodes'), state.depisode);
+          el('detail-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        }
       }
     }
   }
@@ -3524,7 +3572,10 @@
       if (caja) {
         caja.className += ' focus';
         if (esKaraoke()) desplazarListaCanciones(el('player-episodes'), caja);
-        else el('player-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        else {
+          prepararEpisodios(el('player-episodes'), state.episode);
+          el('player-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        }
       }
     }
     if (state.zone !== 'none') touchControls();
@@ -4075,6 +4126,16 @@
       cue: null, samples: 0, max: 0, total: 0, sentAt: Date.now(), first: true };
   }
 
+  // Avanzar solo por frases vencidas. Al retroceder se vuelve al origen
+  // para respetar también los solapamientos y los límites inclusivos.
+  function fraseActual(cues, at) {
+    var i = at >= cues.ultimoTiempo ? cues.indice : 0;
+    while (i < cues.length && cues[i].start <= at && cues[i].end < at) i++;
+    cues.indice = i;
+    cues.ultimoTiempo = at;
+    return i < cues.length && cues[i].start <= at && at <= cues[i].end ? cues[i] : null;
+  }
+
   function paintSubtitle() {
     var box = el('subtitle'), play = state.playing;
     if (!play || state.subs.track < 0 || !state.subs.cues.length) {
@@ -4088,12 +4149,8 @@
       return;
     }
     var at = posicion() + state.subs.sync;
-    var text = '', active = null;
-    for (var i = 0; i < state.subs.cues.length; i++) {
-      var cue = state.subs.cues[i];
-      if (cue.start > at) break;
-      if (at <= cue.end) { text = cue.text; active = cue; break; }
-    }
+    var active = fraseActual(state.subs.cues, at);
+    var text = active ? active.text : '';
     if (box.textContent !== text) box.textContent = text;
     if (!state.subs.render) resetSubtitleClock('start');
     var render = state.subs.render;

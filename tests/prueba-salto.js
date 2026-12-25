@@ -29,7 +29,7 @@ function nodo(id) {
       for (var i = 0; i < lista.length; i++) if (lista[i] === fn) { lista.splice(i, 1); return; }
     },
     setAttribute: function (key, value) { self[key] = value; },
-    removeAttribute: function () {},
+    removeAttribute: function (key) { delete self[key]; },
     focus: function () { doc.activeElement = self; if (self.onfocus) self.onfocus(); },
     blur: function () { if (doc.activeElement === self) doc.activeElement = null; },
     disparar: function (nombre) {
@@ -192,7 +192,7 @@ var cierre = '})();';
 var corte = codigo.lastIndexOf(cierre);
 if (corte < 0) throw new Error('no encuentro el cierre de app.js');
 codigo = codigo.slice(0, corte) +
-  'window.__tv = { playVideo: playVideo, saltarA: saltarA, state: state,' +
+  'window.__tv = { fraseActual: fraseActual, prepararEpisodios: prepararEpisodios, playVideo: playVideo, saltarA: saltarA, state: state,' +
   ' cambiarVersion: cambiarVersion, siguienteFuente: siguienteFuente,' +
   ' reiniciarDiario: function () { journalBusy = false; journalQueue = []; },' +
   ' activarBoton: activarBoton, botonesReproductor: botonesReproductor,' +
@@ -3390,6 +3390,15 @@ comprobar('bajar contrae la portada y enseña el episodio y su progreso',
 comprobar('la siguiente fila prepara los afiches visibles y el vecino, sin cargar toda la lista',
   doc.getElementById('card1_9').children[0].children[0].src === pelisInicio[9].poster &&
   !doc.getElementById('card1_11').children[0].children[0].src);
+// Tras pasar dos filas se suelta la primera. Al volver se precarga antes del foco.
+var primeraMini = doc.getElementById('card0_0').children[0].children[0];
+tecla(40); tecla(40); avanzar(950);
+comprobar('se libera el afiche lejano sin tocar el de la fila vecina',
+  !primeraMini.src && doc.getElementById('card1_0').children[0].children[0].src === pelisInicio[0].poster);
+tecla(38);
+comprobar('al invertir el sentido vuelve la imagen original antes de llegar',
+  primeraMini.src === reanudar.background);
+tecla(38);
 var heroA = doc.getElementById('hero-art'), heroB = doc.getElementById('hero-alternate');
 var fondoA = heroA.src, fondoB = heroB.src;
 tecla(40); tecla(39); avanzar(100); tecla(39); avanzar(100); tecla(37); avanzar(100); tecla(39);
@@ -3671,6 +3680,25 @@ entornoOrbita.OrbitaTV.etapa(1, 'Eligiendo la mejor alternativa', '¡Encontrado!
 entornoOrbita.OrbitaTV.cerrar(false);
 comprobar('el almacenamiento lleno no interrumpe los hitos ni deja un temporizador activo',
           porcentaje() === 100 && escriturasOrbita === 1 && relojOrbita === null);
+
+var pistaPrueba = [{ start: 20, end: 80 }, { start: 60, end: 100 }, { start: 150, end: 180 }];
+comprobar('el cursor conserva extremos, solapamientos, silencios y retrocesos',
+  app.fraseActual(pistaPrueba, 80) === pistaPrueba[0] &&
+  app.fraseActual(pistaPrueba, 81) === pistaPrueba[1] &&
+  app.fraseActual(pistaPrueba, 110) === null &&
+  app.fraseActual(pistaPrueba, 150) === pistaPrueba[2] &&
+  app.fraseActual(pistaPrueba, 20) === pistaPrueba[0]);
+var temporadaLarga = {children: []}, fotosPrueba = [];
+for (var nFoto = 0; nFoto < 60; nFoto++) {
+  fotosPrueba.push({miniatura: 'episodio-' + nFoto});
+  temporadaLarga.children.push({children: [{children: [fotosPrueba[nFoto]]}]});
+}
+app.prepararEpisodios(temporadaLarga, 0);
+comprobar('las miniaturas iniciales se preparan sin pedir toda la temporada',
+  fotosPrueba[11].src === 'episodio-11' && !fotosPrueba[12].src);
+app.prepararEpisodios(temporadaLarga, 59);
+comprobar('un salto al final carga el episodio y permite retroceder',
+  fotosPrueba[59].src === 'episodio-59' && fotosPrueba[55].src === 'episodio-55');
 
 console.log('\n' + (hechas - fallos) + ' de ' + hechas + ' comprobaciones en verde\n');
 process.exit(fallos ? 1 : 0);
