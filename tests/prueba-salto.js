@@ -1600,6 +1600,7 @@ servidor.responder = function (url, datos) {
     if (!datos.enabled) favoritosPrueba.shift();
     return { status: 200, body: { favorite: datos.enabled } };
   }
+  if (url.indexOf('library/progress') >= 0) return { status: 200, body: { items: { 'tt-fav-0': 1, 'tt-fav-1': 0.3 } } };
   if (url.indexOf('library/favorites') >= 0) return { status: 200, body: { items: favoritosPrueba } };
   if (url.indexOf('content/') >= 0) return { status: 200, body: favoritosPrueba[0] };
   return responderNormal(url, datos);
@@ -1608,6 +1609,18 @@ app.activarNav(3); avanzar(800);
 comprobar('Mi lista permite acceder a todos los guardados, incluidas películas y series',
           app.state.section === 'list' && app.state.rows[0].items.length === 35 &&
           app.state.rows[0].items[1].raw.type === 'series' && !app.state.rows[0].more);
+tecla(40);
+comprobar('Bajar actualiza la vista panorámica', doc.getElementById('hero-title').textContent === favoritosPrueba[1].name);
+tecla(39);
+comprobar('Derecha enfoca Reproducir', app.state.homeZone === 'savedPlay');
+tecla(37); tecla(38); tecla(38); tecla(39); tecla(13);
+comprobar('Series solo muestra series', app.state.rows[0].items.length === 17 && app.state.rows[0].items[0].raw.type === 'series');
+tecla(38); tecla(39); tecla(13);
+comprobar('Películas solo muestra películas', app.state.rows[0].items.length === 18 && app.state.rows[0].items[0].raw.type === 'movie');
+tecla(38); tecla(39); tecla(13);
+comprobar('Sin empezar excluye títulos terminados y en curso', app.state.rows[0].items.length === 33 &&
+          app.state.rows[0].items[0].id === 'tt-fav-2');
+tecla(38); tecla(37); tecla(37); tecla(37); tecla(13);
 tecla(13); avanzar(800);
 comprobar('un título guardado abre su ficha desde Mi lista', app.state.screen === 'detail' && app.state.item.id === 'tt-fav-0');
 var accionLista = -1;
@@ -1615,6 +1628,14 @@ for (var al = 0; al < app.state.dacciones.length; al++) if (app.state.dacciones[
 app.activarDetalle(accionLista); avanzar(500); tecla(10009); avanzar(800);
 comprobar('quitar un título actualiza Mi lista al volver desde la ficha',
           app.state.screen === 'home' && app.state.rows[0].items.length === 34 && !app.state.favorites['tt-fav-0']);
+favoritosPrueba = [favoritosPrueba[0]]; app.activarNav(3); avanzar(800);
+tecla(38); tecla(39); tecla(39); tecla(13);
+comprobar('Un filtro sin coincidencias conserva el foco en los filtros',
+          app.state.homeZone === 'filters' && !app.state.rows.length && doc.getElementById('saved-play').hidden);
+tecla(37); tecla(13);
+comprobar('Desde un filtro vacío se puede volver a Series', app.state.rows.length && app.state.rows[0].items.length === 1);
+app.abrirBusqueda();
+comprobar('Buscar oculta el panel vertical de Mi lista', doc.getElementById('saved').hidden);
 favoritosPrueba = []; app.activarNav(3); avanzar(800);
 comprobar('Mi lista vacía explica cómo guardar y deja el mando en el menú',
           app.state.screen === 'home' && !app.state.rows.length && app.state.homeZone === 'nav' &&

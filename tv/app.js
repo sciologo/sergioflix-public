@@ -160,6 +160,10 @@
     if (destino === 'exit') { salir(); return; }
     if (destino === 'detail' && state.item) { renderDetail(); show('detail'); return; }
     if (destino === 'assistant' || destino === 'search') { volverAlOrigen(); return; }
+    // Si se canceló otra sección, el panel que sigue montado es Mi lista.
+    if (!el('saved').hidden && el('hero').className === 'saved-hero' && state.section !== 'list') {
+      state.section = 'list'; state.homeZone = 'nav';
+    }
     show('home'); focusCard();
   }
 
@@ -176,6 +180,8 @@
   function mostrarCatalogo() {
     el('hero').hidden = false;
     el('rows-view').hidden = false;
+    el('saved').hidden = el('saved-play').hidden = true;
+    el('hero').className = '';
     el('search-panel').hidden = true;
     renderNav();
   }
@@ -694,6 +700,7 @@
   }
 
   function focusCard() {
+    if (state.section === 'list') { enfocarGuardados(); return; }
     var previous = document.querySelector('.card.focus');
     if (previous) previous.className = previous.className.replace(' focus', '');
     var box = el('card' + state.row + '_' + state.column);
@@ -744,30 +751,151 @@
     }, function (message) { brandFailure(message); });
   }
 
+  // Mi lista conserva la fila de datos del catálogo, pero se recorre en vertical.
+  var guardados = [], filtrosLista = ['Todo', 'Series', 'Películas', 'Sin empezar'];
+  var filtroLista = 0, cursorFiltro = 0;
+
   function cargarMiLista() {
-    var volverA = state.screen;
-    state.section = 'list';
-    state.homeZone = 'rows';
+    var volverA = state.screen, generation = ++state.detailGeneration;
+    var conservar = volverA === 'detail' && state.section === 'list';
     brandLoading('Cargando mi lista…', volverA);
+    function fallo(message) {
+      if (generation === state.detailGeneration) brandFailure(message);
+    }
     api('library/favorites', 'GET', null, function (data) {
-      var list = data.items || [], row = { title: 'Mi lista', items: [], wide: false, more: null };
-      state.favorites = {};
-      // Todos los guardados, sin límite ni recomendaciones mezcladas.
-      for (var i = 0; i < list.length; i++) {
-        state.favorites[list[i].id] = true;
-        row.items.push(card(list[i], false));
-      }
-      state.rows = list.length ? [row] : []; state.row = 0; state.column = 0;
-      state.homeZone = list.length ? 'rows' : 'nav';
-      renderHome(); show('home');
-      if (!list.length) {
+      if (generation !== state.detailGeneration) return;
+      // Actualizar también al volver de reproducir un episodio.
+      function mostrarLista(progress) {
+        if (generation !== state.detailGeneration) return;
+        state.progress = progress.items || {};
+        state.favorites = {}; guardados = [];
+        var list = data.items || [];
+        for (var i = 0; i < list.length; i++) {
+          state.favorites[list[i].id] = true;
+          guardados.push(card(list[i], false));
+        }
+        if (!conservar) { filtroLista = 0; state.column = 0; }
+        state.section = 'list'; state.row = 0;
         if (state.heroTimer) window.clearTimeout(state.heroTimer);
-        el('hero-title').textContent = 'Tu lista está vacía';
-        el('hero-meta').innerHTML = '';
-        el('hero-desc').textContent = 'Abre una película o serie y pulsa «Mi lista» para guardarla aquí.';
-        state.heroId = ''; el('hero-art').removeAttribute('src');
+        mostrarCatalogo();
+        el('rows-view').hidden = true;
+        el('hero').className = 'saved-hero';
+        el('saved').hidden = false;
+        el('saved-play').onclick = reproducirGuardado;
+        el('saved-window').onwheel = function (event) {
+          if (!state.rows.length) return;
+          state.homeZone = 'rows';
+          tecladoGuardados(event.deltaY > 0 ? KEY_DOWN : KEY_UP);
+          event.preventDefault();
+        };
+        show('home');
+        pintarGuardados();
       }
-    }, function (message) { brandFailure(message); });
+      api('library/progress', 'GET', null, mostrarLista, function () {
+        // Un fallo de progreso no impide abrir los títulos guardados.
+        mostrarLista({ items: state.progress });
+      });
+    }, fallo);
+  }
+
+  function botonFiltro(index) {
+    var button = document.createElement('div');
+    button.textContent = filtrosLista[index];
+    button.onclick = function () {
+      filtroLista = index; state.column = 0; pintarGuardados();
+    };
+    return button;
+  }
+
+  function filaGuardada(item, index) {
+    var row = document.createElement('div'), raw = item.raw;
+    var img = document.createElement('img');
+    img.alt = '';
+    if (raw.background || item.art) img.src = raw.background || item.art;
+    row.appendChild(img);
+    var info = document.createElement('div');
+    info.innerHTML = '<strong>' + escape(item.title) + '</strong>' +
+      escape(raw.type === 'series' ? 'Serie' : raw.runtime || item.meta || 'Película');
+    row.appendChild(info);
+    row.onmousemove = function () {
+      if (state.column === index && state.homeZone === 'rows') return;
+      state.column = index; state.homeZone = 'rows'; enfocarGuardados(true);
+    };
+    row.onclick = function () { row.onmousemove(); activarTarjeta(); };
+    return row;
+  }
+
+  function pintarGuardados() {
+    var items = guardados.filter(function (item) {
+      if (filtroLista === 1) return item.raw.type === 'series';
+      if (filtroLista === 2) return item.raw.type === 'movie';
+      return filtroLista === 0 || !item.seen;
+    });
+    state.rows = items.length ? [{ title: 'Mi lista', items: items, more: null }] : [];
+    state.column = Math.max(0, Math.min(state.column, items.length - 1));
+    state.homeZone = items.length ? 'rows' : guardados.length ? 'filters' : 'nav';
+    cursorFiltro = filtroLista;
+    var filters = el('saved-filters'), host = el('saved-items');
+    filters.innerHTML = ''; host.innerHTML = '';
+    for (var i = 0; i < filtrosLista.length; i++) filters.appendChild(botonFiltro(i));
+    for (var j = 0; j < items.length; j++) host.appendChild(filaGuardada(items[j], j));
+    el('saved-play').hidden = !items.length;
+    if (!items.length) {
+      state.heroId = ''; el('hero-art').removeAttribute('src');
+      el('hero-title').textContent = guardados.length ? 'Sin títulos en este filtro' : 'Tu lista está vacía';
+      el('hero-meta').innerHTML = '';
+      el('hero-desc').textContent = guardados.length ? 'Selecciona otra categoría.' :
+        'Abre una película o serie y pulsa «Mi lista» para guardarla aquí.';
+    }
+    enfocarGuardados();
+  }
+
+  function enfocarGuardados(puntero) {
+    renderNav();
+    var zone = state.homeZone, filters = el('saved-filters').children;
+    for (var i = 0; i < filters.length; i++) {
+      filters[i].className = (i === filtroLista ? 'active' : '') +
+        (zone === 'filters' && i === cursorFiltro ? ' focus' : '');
+    }
+    el('saved-play').className = zone === 'savedPlay' ? 'focus' : '';
+    var host = el('saved-items'), rows = host.children;
+    if (!rows.length) return;
+    for (var j = 0; j < rows.length; j++) {
+      rows[j].className = j !== state.column ? '' : zone === 'rows' ? 'focus' : 'selected';
+    }
+    // Cinco títulos visibles, sin desplazar el último fuera de pantalla.
+    var first = Math.max(0, Math.min(state.column - 2, rows.length - 5));
+    if (!puntero) host.style.transform = 'translateY(-' + (first * 20) + '%)';
+    updateHero();
+    var raw = state.rows[0].items[state.column].raw;
+    if (raw.runtime) el('hero-meta').innerHTML += '<span class="tag">' + escape(raw.runtime) + '</span>';
+  }
+
+  function reproducirGuardado() {
+    if (state.rows.length) openItem(state.rows[0].items[state.column], 'savedPlay');
+  }
+
+  function tecladoGuardados(code) {
+    var zone = state.homeZone;
+    if (zone === 'savedPlay') {
+      if (code === KEY_OK) { reproducirGuardado(); return; }
+      if (code === KEY_LEFT || inList(KEY_BACK, code)) state.homeZone = 'rows';
+    } else if (inList(KEY_BACK, code)) { loadHome(); return; }
+    else if (zone === 'filters') {
+      if (code === KEY_UP) state.homeZone = 'nav';
+      if (code === KEY_DOWN && state.rows.length) state.homeZone = 'rows';
+      if (code === KEY_LEFT && cursorFiltro > 0) cursorFiltro--;
+      if (code === KEY_RIGHT && cursorFiltro < filtrosLista.length - 1) cursorFiltro++;
+      if (code === KEY_OK) { el('saved-filters').children[cursorFiltro].onclick(); return; }
+    } else {
+      if (code === KEY_UP && state.column > 0) state.column--;
+      else if (code === KEY_UP) { cursorFiltro = filtroLista; state.homeZone = 'filters'; }
+      else if (code === KEY_DOWN && state.rows.length && state.column < state.rows[0].items.length - 1) state.column++;
+      else if (code === KEY_RIGHT && state.rows.length) state.homeZone = 'savedPlay';
+      else if (code === KEY_LEFT) { mostrarGPT(); return; }
+      else if (code === KEY_OK) { activarTarjeta(); return; }
+    }
+    enfocarGuardados();
   }
 
   function cargarTelevision() {
@@ -877,6 +1005,7 @@
     state.searchGeneration++; state.searchBusy = false;
     el('search-submit').textContent = 'Buscar';
     limpiarFocoBusqueda();
+    el('saved').hidden = true;
     state.section = 'search';
     state.homeZone = 'search';
     state.searchEditing = true;
@@ -1268,6 +1397,8 @@
       state.item.assistant_approximate = !!item.assistantApproximate;
       if (item.assistantEpisode) state.item.assistant_episode = item.assistantEpisode;
       renderDetail(); show('detail');
+      // La acción principal ya resuelve reanudación y episodio de la serie.
+      if (origin === 'savedPlay' && state.dacciones[0] && state.dacciones[0].id === 'play') activarDetalle(0);
     }, function (message) {
       if (generation === state.detailGeneration) brandFailure(message);
     });
@@ -3837,6 +3968,10 @@
         else if (code === KEY_LEFT && state.nav > 0) state.nav--;
         else if (code === KEY_DOWN) {
           if (state.section === 'search') { abrirBusqueda(); event.preventDefault(); return; }
+          if (state.section === 'list' && guardados.length) {
+            state.homeZone = 'filters'; cursorFiltro = filtroLista;
+            enfocarGuardados(); event.preventDefault(); return;
+          }
           if (!state.rows.length) return;
           state.homeZone = 'rows'; focusCard(); event.preventDefault(); return;
         } else if (code === KEY_OK) { activarNav(state.nav); return; }
@@ -3851,6 +3986,7 @@
         } else return;
         event.preventDefault(); return;
       }
+      if (state.section === 'list') { tecladoGuardados(code); event.preventDefault(); return; }
       var row = state.rows[state.row];
       if (code === KEY_RIGHT && row && state.column < columnas(row) - 1) state.column++;
       else if (code === KEY_LEFT && state.column > 0) state.column--;
