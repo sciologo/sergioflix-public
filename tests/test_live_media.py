@@ -73,3 +73,25 @@ def test_live_compatibility_and_cleanup(tmp_path):
         finally:
             server.shutdown()
             worker.join()
+
+
+def test_live_playlist_survives_a_windows_file_lock(tmp_path, monkeypatch):
+    from app.media_tools import live_ready
+    tools = MediaTools(SimpleNamespace())
+    job = dict(live=SimpleNamespace(name=str(tmp_path)), process=SimpleNamespace(returncode=None))
+    tools.jobs['test'] = job
+    names = ['part%06d.ts' % i for i in range(3)]
+    for name in names:
+        (tmp_path / name).write_bytes(bytes(188))
+    index = ('#EXTM3U\n' + '\n'.join(names) + '\n').encode()
+    (tmp_path / 'index.m3u8').write_bytes(index)
+    assert live_ready(tmp_path, job)
+
+    def locked(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(Path, 'read_bytes', locked)
+    assert tools.live_segment('test', 'index.m3u8').body == index
+    job['last_playlist'] = (job['access'] - 3, index)
+    with pytest.raises(ProviderError, match='cast_busy'):
+        tools.live_segment('test', 'index.m3u8')

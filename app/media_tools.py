@@ -223,13 +223,16 @@ def native_hls(stream):
     return path.endswith('.m3u8') or 'mpegurl' in declared
 
 
-def live_ready(folder):
+def live_ready(folder, job=None):
     # FFmpeg publica el índice por cambio de nombre. Exigir tres fragmentos ya
     # cerrados evita entregar a Tizen una ventana que aún no puede precargar.
     try:
         index=(folder/'index.m3u8').read_text(encoding='ascii')
         parts=re.findall(r'(?m)^part[0-9]{6,9}\.ts$',index)
-        return len(parts)>=3 and all((folder/name).stat().st_size>=188 for name in parts[-3:])
+        ready=len(parts)>=3 and all((folder/name).stat().st_size>=188 for name in parts[-3:])
+        if ready and job is not None:
+            job['last_playlist']=(time.monotonic(),index.encode('ascii'))
+        return ready
     except OSError:
         return False
 
@@ -647,7 +650,7 @@ class MediaTools:
                 while True:
                     if job['process'].returncode is not None:
                         raise ProviderError('cast_conversion_failed','La emisión no se pudo adaptar.',502)
-                    if live_ready(Path(job['live'].name)):break
+                    if live_ready(Path(job['live'].name),job):break
                     await asyncio.sleep(.08)
         except BaseException:
             await self.release(source_id)
@@ -665,7 +668,16 @@ class MediaTools:
         file=Path(job['live'].name)/filename
         try:
             if filename=='index.m3u8':
-                return Response(file.read_bytes(),media_type='application/vnd.apple.mpegurl',
+                # En Windows, FFmpeg puede bloquear el índice al sustituirlo.
+                # Reutilizar solo la última lista de esta señal durante un segmento.
+                try:
+                    playlist=file.read_bytes()
+                    job['last_playlist']=(job['access'],playlist)
+                except (PermissionError, FileNotFoundError):
+                    stamp,playlist=job.get('last_playlist',(0,None))
+                    if not playlist or job['access']-stamp>2:
+                        raise ProviderError('cast_busy','La señal se está actualizando.',503) from None
+                return Response(playlist,media_type='application/vnd.apple.mpegurl',
                                 headers={'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'})
             return FragmentResponse(file)
         except FileNotFoundError:
