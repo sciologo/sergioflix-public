@@ -11,9 +11,13 @@
   // acceso preferente; el botón lateral cubre los modelos que no la entregan a la app.
   var KEY_VOICE = [10225];
   var STORE = 'sergioflix.key';
-  var CAPTION_STORE = 'sergioflix.caption-style';
+  var CAPTION_STORE = 'sergioflix.caption-style', SIZE_STORE = 'sergioflix.caption-size';
+  var SIZE_MIN = 50, SIZE_MAX = 150, SIZE_STEP = 5;
   var JOURNAL_STORE = 'sergioflix.playback-events', journalQueue = [], journalBusy = false;
+  var PROGRESS_STORE = 'sergioflix.pending-progress', pendingProgress = [], revisionInicio = 0;
+  var enviosProgreso = [], bibliotecaPendiente = false;
   var CAPTION_STYLES = [
+    { id: 'standard', label: 'Estándar' },
     { id: 'white-outline', label: 'Blanco con borde' },
     { id: 'yellow-outline', label: 'Amarillo con borde' },
     { id: 'black-background', label: 'Fondo negro' },
@@ -24,6 +28,7 @@
     { id: 'search', section: 'search' },
     { id: 'series', section: 'series' },
     { id: 'movie', section: 'movie' },
+    { id: 'animation', section: 'animation' },
     { id: 'list', section: 'list' },
     { id: 'karaoke', section: 'karaoke' },
     { id: 'tv', section: 'tv' },
@@ -37,29 +42,31 @@
     return Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
   }
 
-  function seleccionDiaria(items) {
+  function seleccionDiaria(items, paso) {
     // Una ventana distinta cada día; el resto sigue disponible en «Ver más».
     if (!items.length) return [];
-    var offset = (diaCatalogo() * DAILY_BATCH) % items.length;
+    var offset = (diaCatalogo() * (paso || DAILY_BATCH)) % items.length;
     return items.slice(offset).concat(items.slice(0, offset));
   }
   // Episodios encadenados solos antes de preguntar si alguien sigue mirando.
   var CHAIN_LIMIT = 3, PRESENCE_SECONDS = 60, NEXT_SECONDS = 10;
+  // Controles independientes para comparar cada mejora con la conducta anterior.
+  var NEXT = { button: true, card: true, credits: true, prepare: true };
   /* Teclado en pantalla para el código: la One Remote de Samsung no trae números. */
   var TECLAS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'Borrar'];
   var COLUMNAS = 5;
   // La imagen grande espera a que el foco se asiente: cambiarla en cada pulsación
   // dejaba al televisor descargando carátulas que nadie llegaba a ver.
-  var HERO_DELAY = 380;
+  var HERO_DELAY = 200;
   // Cuánto mueve el punto de la barra cada pulsación.
   var PASO_MS = 10000;
-  // Tres niveles de exploración sobre una base de diez segundos por segundo.
+  // Cinco niveles de exploración sobre una base de diez segundos por segundo.
   // Un reloj propio evita que la velocidad dependa de la repetición de cada mando.
   var AVANCE_ESPERA = 600, AVANCE_6X = 2500, AVANCE_10X = 5000, AVANCE_TICK = 100;
-  /* Un salto se da por bueno cuando el reproductor queda a menos de esto del punto
-     pedido. Con pasos de diez segundos, tres es holgado y no confunde el avance
-     natural de la reproduccion con haber obedecido la orden. */
-  var SALTO_TOLERANCIA = 3, SALTO_COMPROBACIONES = 4, SALTO_ESPERA = 500;
+  var AVANCE_20X = 8000, AVANCE_30X = 11000;
+  // La lista HLS del PC puede arrancar en el fragmento contiguo (4 s).
+  // El salto local mantiene su margen menor para detectar órdenes ignoradas.
+  var SALTO_TOLERANCIA = 3, MARGEN_HLS = 4.5, SALTO_COMPROBACIONES = 4, SALTO_ESPERA = 500;
   // Vigilancia: la imagen congelada sin que nadie avise es el peor fallo posible.
   var ATASCO_AVISO = 4000, ATASCO_RESCATE = 14000, RESCATES_MAX = 2;
   // La API vence a los 130 s y el servidor a los 115 s: la UI nunca abandona antes.
@@ -72,13 +79,10 @@
      se espera mucho, y hacen falta varios fallos seguidos para decir nada. */
   var LATIDO_CADA = 15000, LATIDO_ESPERA = 10000, LATIDO_FRESCO = 10000;
   var FALLOS_AVISO = 3, FALLOS_GRAVES = 6, IMAGEN_PARADA = 30000;
-  // Cinco segundos de elección más la transición de logro dan unos seis segundos
-  // visibles. La preparación real sigue en paralelo y ese tiempo sale de «Cargando».
-  var ELECCION_MINIMA = 5000;
-
   /* Iconos en SVG. Van incrustados porque una tipografía de iconos es un archivo más
      que puede no llegar a tiempo en un televisor. */
   var ICON = {
+    next: '<svg class="icon" width="26" height="26" viewBox="0 0 24 24"><path d="M5 4v16l12-8zM18 4h2v16h-2z" fill="#e6e5ea"/></svg>',
     play: '<svg class="icon" width="26" height="26" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="#e6e5ea"/></svg>',
     playWhite: '<svg class="icon" width="34" height="34" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="#fff"/></svg>',
     pauseWhite: '<svg class="icon" width="34" height="34" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="#fff"/></svg>',
@@ -98,7 +102,7 @@
   var screens = ['brand', 'pair', 'home', 'detail', 'player'];
   var state = {
     screen: 'brand', key: '', code: '', pad: 0,
-    rows: [], row: 0, column: 0, progress: {}, favorites: {},
+    rows: [], row: 0, column: 0, progress: {}, favorites: {}, versionCheck: null,
     section: 'home', homeZone: 'rows', nav: 0,
     searchResults: [], searchIndex: 0, searchEditing: false, searchGeneration: 0, searchBusy: false,
     assistantOpen: false, assistantEditing: false, assistantBusy: false,
@@ -112,38 +116,76 @@
     dzone: 'acciones', daction: 0, depisode: 0, dseason: 0,
     dacciones: [], resumePrompt: null, resumeChoice: 0,
     playing: null, sources: [], attempt: 0, dead: false,
-    carga: { activa: false, transicion: false, logro: null,
-             cola: [], version: 0, etapa: '', minimoHasta: 0, iniciarVideo: null },
+    carga: { activa: false, version: 0, etapa: '', logro: null, iniciarVideo: null },
     salto: null, saltoId: 0, posicionamiento: null, generacion: 0, ultimoT: -1, avanceEn: 0, esperando: false,
     notaBase: '', fin: [], finBoton: 0, pidiendo: 0,
-    items: [], menuTipo: 'subs', buscandoSubs: false,
-    controlsUntil: 0, zone: 'none', scrub: 0, scrubMoved: false, scrubHold: null, button: 0, episode: 0, pseason: 0, botones: [],
-    chained: 0, notice: null, noticeTimer: null, heroTimer: null, heroId: '',
-    subs: { list: [], cues: [], track: -1, sync: 0, status: '', syncing: false,
+    items: [], menuTipo: 'subs', seccionSubs: 0, ajustando: false, buscandoSubs: false,
+    controlsUntil: 0, zone: 'none', scrub: 0, scrubOrigen: 0, scrubMoved: false, scrubHold: null, button: 0, episode: 0, pseason: 0, botones: [],
+    chained: 0, notice: null, noticeTimer: null, upNext: null, heroTimer: null, heroId: '',
+    subs: { list: [], cues: [], track: -1, provisional: false, sync: 0, status: '', syncing: false,
             requestId: 0, syncRequestId: 0, manualRevision: 0, autoTimer: null, autoAttempts: {},
-            style: 'white-outline', manual: false, disabled: false, restore: null },
+            style: 'white-outline', size: 100, manual: false, disabled: false, restore: null },
     audio: { list: [], track: -1, status: '', loading: false, switching: false,
              inspected: false, error: false }, menu: -1
   };
 
+  var panelTV = window.SergioTV(state, api, escape, activarTarjeta, renderNav);
+
   function show(name) {
+    if (name === 'home' && state.section !== 'tv') el('tv-board').hidden = true;
     detenerAvance();
+    if (state.screen === 'brand' && name !== 'brand') detenerMarca();
     state.screen = name;
     for (var i = 0; i < screens.length; i++) el(screens[i]).hidden = screens[i] !== name;
-    if (name !== 'home') ocultarGPT();
+    if (name !== 'home') {
+      ocultarGPT(); pausarPortada();
+      if (state.heroTimer) window.clearTimeout(state.heroTimer);
+    }
   }
 
-  /** La pantalla de marca también necesita una salida cuando una carga termina en error. */
-  function brandLoading(texto, volverA) {
+  // La pantalla de marca y el asistente pueden cerrarse de forma independiente.
+  // Reutilizar la entrada que ya empezó mientras se descargaba la aplicación.
+  var pararMarca = window.InicioTV ? window.InicioTV.parar : null;
+  var figuraMarca = window.InicioTV ? 'home' : '', esferaIA = null, haloIA = null;
+
+  function detenerMarca() {
+    if (pararMarca) pararMarca();
+    pararMarca = null; figuraMarca = '';
+    el('brand').className = 'screen';
+    el('brand-art').hidden = true;
+    el('brand-art').removeAttribute('src');
+    el('brand-percent').hidden = true;
+  }
+
+  function brandLoading(texto, volverA, figura, fondo) {
+    figura = figura || state.section;
+    // Conectar y reunir las filas forman una sola animación de inicio.
+    if (figura !== figuraMarca) {
+      detenerMarca();
+      figuraMarca = figura;
+      if (window.ConstelacionTV) pararMarca = window.ConstelacionTV(el('constelacion'), figura);
+      if (pararMarca) el('brand').className = 'screen animada' + (figura === 'home' ? '' : ' figura');
+      if (fondo) {
+        var imagen = el('brand-art');
+        imagen.onerror = function () { imagen.hidden = true; };
+        imagen.src = fondo;
+        imagen.hidden = false;
+      }
+    }
+    el('brand-percent').hidden = figura !== 'home';
+    el('brand-percent').textContent = '';
+    el('brand-percent').removeAttribute('aria-valuenow');
     state.brandReturn = volverA || '';
-    el('brand-spinner').hidden = false;
+    el('brand-spinner').hidden = figura === 'home';
     el('brand-back').hidden = true;
     el('brand-back').textContent = 'Volver';
     el('brand-note').textContent = texto;
     show('brand');
+    return ++state.detailGeneration;
   }
 
   function brandFailure(texto) {
+    detenerMarca();
     if (!state.brandReturn) state.brandReturn = 'exit';
     el('brand-note').textContent = texto;
     el('brand-spinner').hidden = true;
@@ -168,6 +210,13 @@
   }
 
   function renderNav() {
+    if (state.section === 'tv' && state.homeZone === 'nav') panelTV.draw();
+    if (state.homeZone === 'nav' && portada.auto) pausarPortada();
+    if (conColecciones() && state.homeZone !== 'universos' && el('universos').children[acceso]) {
+      el('universos').children[acceso].className = '';
+    }
+    el('nav-home').className = 'nav-item' + (state.section === 'home' ? ' active' : '') +
+      (state.homeZone === 'nav' && state.nav === -1 ? ' focus' : '');
     for (var i = 0; i < NAV.length; i++) {
       var item = el('nav-' + NAV[i].id);
       if (!item) continue;
@@ -180,8 +229,6 @@
   function mostrarCatalogo() {
     el('hero').hidden = false;
     el('rows-view').hidden = false;
-    el('saved').hidden = el('saved-play').hidden = true;
-    el('hero').className = '';
     el('search-panel').hidden = true;
     renderNav();
   }
@@ -198,11 +245,15 @@
   }
 
   function activarNav(indice) {
+    if (indice === -1) {
+      if (state.section !== 'home' || !portada.items.length) { loadHome(); return; }
+      state.homeZone = 'hero'; focusCard(); return;
+    }
     var item = NAV[indice];
     if (!item) return;
     state.nav = indice;
     if (item.id === 'search') { abrirBusqueda(); return; }
-    if (item.id === 'series' || item.id === 'movie') { cargarSeccion(item.id); return; }
+    if (item.id === 'movie' || item.id === 'series' || item.id === 'animation') { cargarColeccion(item.id); return; }
     if (item.id === 'list') { cargarMiLista(); return; }
     if (item.id === 'karaoke') { cargarKaraoke(); return; }
     if (item.id === 'tv') { cargarTelevision(); return; }
@@ -210,18 +261,22 @@
   }
 
   function prepararNav() {
-    for (var i = 0; i < NAV.length; i++) enlazarNav(i);
+    for (var i = -1; i < NAV.length; i++) enlazarNav(i);
+    el('hero-open').onclick = abrirPortada;
+    el('hero-pause').onclick = alternarPortada;
+    el('hero-prev').onclick = function () { cambiarPortada(portada.index - 1); };
+    el('hero-next').onclick = function () { cambiarPortada(portada.index + 1); };
     var marca = el('brand-home');
     marca.onclick = function () { loadHome(); };
     marca.onmouseover = function () {
       state.homeZone = 'nav';
-      state.nav = 0;
+      state.nav = -1;
       renderNav();
     };
   }
 
   function enlazarNav(indice) {
-    var item = el('nav-' + NAV[indice].id);
+    var item = el(indice === -1 ? 'nav-home' : 'nav-' + NAV[indice].id);
     item.style.cursor = 'pointer';
     item.onmouseover = function () {
       if (state.section === 'search') limpiarFocoBusqueda();
@@ -238,7 +293,8 @@
     request.open(method || 'GET', '/api/' + path, true);
     request.setRequestHeader('X-API-Key', state.key);
     if (body) request.setRequestHeader('Content-Type', 'application/json');
-    request.timeout = path === 'playback/subtitles/sync' ? 12000 :
+    request.timeout = path === 'playback/progress' || path === 'playback/status' || path === 'playback/version/check' ? 8000 :
+      path === 'playback/subtitles/sync' ? 12000 :
       path.indexOf('playback/subtitles/') === 0 ? 3000 : 130000;
     function finish(networkError) {
       if (finished) return;
@@ -251,11 +307,24 @@
       }
       else if (fail) fail(data && data.message ? data.message : 'No se pudo conectar con tu videoteca.',
                           request.status, data && data.code ? data.code : '', data || {});
-      if (networkError || request.status === 0) conexionFallo();
+      // Los reenvíos de progreso son secundarios. Varios en el mismo instante
+      // no equivalen a varias comprobaciones independientes del PC.
+      if (networkError || request.status === 0) {
+        if (path !== 'playback/progress') conexionFallo();
+        else if (!state.falloProgreso || Date.now() - state.falloProgreso >= LATIDO_CADA) {
+          state.falloProgreso = Date.now(); conexionFallo();
+        }
+      }
     }
     request.onreadystatechange = function () { if (request.readyState === 4) finish(false); };
     request.onerror = function () { finish(true); };
     request.onabort = function () { finish(true); };
+    // Cancelar una solicitud de un canal abandonado no es una pérdida de red.
+    request.cancelLive = function () {
+      if (finished) return;
+      finished = true; window.clearTimeout(slowCheck);
+      if (request.abort) request.abort();
+    };
     request.ontimeout = function () { finish(true); };
     // Una operación puede ser lenta sin que el PC esté caído: preparar una edición
     // tarda de verdad. Su salud se comprueba aparte y sin prisa, y esa comprobación
@@ -320,6 +389,27 @@
     var payload = { attempt_id: trace.id, event_id: String(++trace.sequence), event: event,
                     stage: 'player', position_ms: Math.round((state.playing && state.playing.ultimaPosicion) || 0),
                     buffer_ms: Math.min(86400000, Math.max(0, bufferedMs)) };
+    // El reloj HLS puede empezar en una marca absoluta ajena al progreso del usuario.
+    if (state.playing && state.playing.live) {
+      payload.position_ms = 0;
+      if (event === 'first_frame' || event === 'source_switch' || event === 'error' ||
+          event === 'recovery_started' || (event === 'cancelled' && !trace.first)) {
+        var play = state.playing;
+        payload.live_sample = {
+          mode: play.mode, ready_state: video.readyState || 0, network_state: video.networkState || 0,
+          width: video.videoWidth || 0, height: video.videoHeight || 0, paused: !!video.paused,
+          waiting: !!state.esperando, advanced: trace.first, media_error: video.error && video.error.code || 0
+        };
+        if (play.source) payload.live_sample.src_ms = Math.min(86400000, Math.max(0, Date.now() - play.arranqueEn));
+      }
+    }
+    // Asociar cada resultado con su recuperación sin cambiar el contrato de la API.
+    if (event === 'recovery_started') trace.recoveryId = 'r' + trace.sequence;
+    if (trace.recoveryId && (event === 'recovery_started' || event === 'recovered' ||
+        event === 'cancelled' || event === 'source_switch' || event === 'error')) {
+      payload.event_id = trace.recoveryId + '-' + event;
+      if (event !== 'recovery_started') trace.recoveryId = null;
+    }
     for (var key in fields) if (fields.hasOwnProperty(key) && fields[key] !== null && fields[key] !== undefined) payload[key] = fields[key];
     journalQueue.push({ at: Date.now(), data: payload });
     if (journalQueue.length > 200) journalQueue.shift();
@@ -378,6 +468,7 @@
     // Si el video avanza, el colchón está cumpliendo su función: la pérdida de red
     // permanece silenciosa hasta que afecte realmente a la reproducción.
     var leve = !grave && !imagenViva() && state.connectionFails >= FALLOS_AVISO;
+    if (grave && state.assistantZone === 'voz') cerrarAsistente(false);
     state.connectionLost = grave;
     state.connectionMini = leve;
     el('connection-lost').hidden = !grave;
@@ -437,7 +528,7 @@
       if (generacion === state.generacion && state.pidiendo > 0) state.pidiendo--;
     };
     api(path, method, body, function (data) { cerrar(); done(data); },
-        function (mensaje, status, code) { cerrar(); if (fail) fail(mensaje, status, code); });
+        function (mensaje, status, code, data) { cerrar(); if (fail) fail(mensaje, status, code, data); });
   }
 
   function escape(text) {
@@ -509,6 +600,7 @@
 
   function forgetKey() {
     journalQueue = []; guardarDiario();
+    pendingProgress = []; persistirProgreso();
     try { localStorage.removeItem(STORE); } catch (error) { /* nada */ }
     state.key = ''; state.code = ''; renderCode(); show('pair');
   }
@@ -519,7 +611,7 @@
     var identifier = item.id || item.source_id || '';
     return { id: identifier, title: item.name || '', meta: item.releaseInfo || '',
              art: item.poster || item.logo || '', wide: !!wide,
-             seen: state.progress[identifier] || 0, raw: item };
+             seen: state.progress[identifier] || item.progress || 0, raw: item };
   }
 
   function columnas(row) {
@@ -534,40 +626,199 @@
     return '';
   }
 
+  // La selección reutiliza las dos listas diarias. No añade llamadas al arranque
+  // ni interpreta el orden del catálogo como una medición de audiencia.
+  var portada = { items: [], index: 0, visible: false, auto: false, timer: null };
+  var PORTADA_MS = 8000;
+
+  function prepararPortada(peliculas, series) {
+    var films = peliculas ? peliculas.items : [], shows = series ? series.items : [];
+    var lista = [], usados = {};
+    function incluir(item, vuelta) {
+      if (!item || !item.id || usados[item.id] || lista.length >= 5) return;
+      if (!item.raw.background && !item.art) return;
+      if (vuelta === 0 && !item.raw.background) return;
+      if (vuelta < 2 && item.seen > 0) return;
+      usados[item.id] = true;
+      lista.push(item);
+    }
+    for (var vuelta = 0; vuelta < 3 && lista.length < 5; vuelta++) {
+      for (var n = 0; n < Math.max(films.length, shows.length); n++) {
+        incluir(films[n], vuelta); incluir(shows[n], vuelta);
+      }
+    }
+    portada.items = lista; portada.index = 0;
+    portada.visible = lista.length > 0;
+    portada.auto = lista.length > 1 && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    state.homeZone = portada.visible ? 'hero' : 'rows';
+  }
+
+  // Ocultar la app detiene el reloj, pero conserva la intención de reproducción.
+  function detenerRelojPortada() {
+    if (portada.timer !== null) window.clearTimeout(portada.timer);
+    portada.timer = null;
+  }
+
+  function pausarPortada() {
+    detenerRelojPortada();
+    portada.auto = false;
+    el('hero-steps').className = '';
+    el('hero-pause').className = 'paused';
+    el('hero-pause').setAttribute('aria-label', 'Reanudar carrusel');
+  }
+
+  function pasoPortada(indice) {
+    var paso = document.createElement('div');
+    paso.setAttribute('role', 'button');
+    paso.setAttribute('aria-label', portada.items[indice].title);
+    paso.className = indice === portada.index ? 'actual' : '';
+    paso.appendChild(document.createElement('i'));
+    paso.onclick = function () { cambiarPortada(indice); };
+    return paso;
+  }
+
+  function mostrarPortada() {
+    detenerRelojPortada();
+    var pasos = el('hero-steps'), unica = portada.items.length === 1;
+    pasos.innerHTML = '';
+    el('hero-pause').hidden = pasos.hidden = el('hero-next').hidden = el('hero-prev').hidden = unica;
+    for (var i = 0; i < portada.items.length; i++) pasos.appendChild(pasoPortada(i));
+    updateHero();
+    if (document.hidden) return;
+    if (!portada.auto || unica || state.screen !== 'home' ||
+        state.homeZone !== 'hero' || state.assistantOpen) { pausarPortada(); return; }
+    pasos.className = 'running';
+    pasos.children[portada.index].children[0].style.animationDuration = PORTADA_MS + 'ms';
+    el('hero-pause').className = '';
+    el('hero-pause').setAttribute('aria-label', 'Pausar carrusel');
+    portada.timer = window.setTimeout(function () {
+      if (!portada.auto || document.hidden) return;
+      if (state.screen !== 'home' || state.homeZone !== 'hero' || state.assistantOpen) {
+        pausarPortada(); return;
+      }
+      portada.index = (portada.index + 1) % portada.items.length;
+      mostrarPortada();
+    }, PORTADA_MS);
+  }
+
+  function cambiarPortada(indice) {
+    pausarPortada();
+    portada.index = (indice + portada.items.length) % portada.items.length;
+    state.homeZone = 'hero'; renderNav(); mostrarPortada();
+  }
+
+  function alternarPortada() {
+    state.homeZone = 'hero'; renderNav();
+    if (portada.auto) pausarPortada();
+    else { portada.auto = true; mostrarPortada(); }
+  }
+
+  function abrirPortada() {
+    state.homeZone = 'hero'; renderNav();
+    pausarPortada(); openItem(portada.items[portada.index]);
+  }
+
+  function tecladoPortada(code) {
+    if (code === KEY_LEFT || code === KEY_RIGHT) cambiarPortada(portada.index + (code === KEY_RIGHT ? 1 : -1));
+    else if (code === KEY_OK) abrirPortada();
+    else if (code === KEY_DOWN && conColecciones()) enfocarUniverso(acceso);
+    else if (code === KEY_DOWN) enfocarFila(0);
+    else if (code === KEY_UP || inList(KEY_BACK, code)) {
+      state.homeZone = 'nav'; state.nav = state.section === 'animation' ? 3 : state.section === 'series' ? 1 : state.section === 'movie' ? 2 : -1; renderNav();
+    } else if (code === 415) {
+      if (!portada.auto) alternarPortada();
+    } else if (code === 19) pausarPortada();
+    else if (inList(KEY_PLAY, code) || code === 32) alternarPortada();
+    else return false;
+    return true;
+  }
+
+  // Al regresar a una categoría se conserva la tarjeta elegida, incluso tras «Ver más».
+  function enfocarFila(indice) {
+    var fila = state.rows[indice];
+    if (!fila) return;
+    state.homeZone = 'rows'; state.row = indice;
+    state.column = conPortada() ? Math.min(fila.columna || 0, columnas(fila) - 1) : 0;
+    focusCard();
+  }
+
+  function resumenProgreso(item, completo) {
+    var raw = item.raw, episode = /:(\d+):(\d+)$/.exec(raw.video_id || '');
+    if (episode) return completo ? 'Temporada ' + episode[1] + ' · Episodio ' + episode[2] :
+      'T' + episode[1] + ' · E' + episode[2];
+    var minutos = Math.ceil((raw.duration_ms - raw.position_ms) / 60000);
+    if (minutos > 0) return minutos === 1 ? 'Queda 1 min' : 'Quedan ' + minutos + ' min';
+    return item.seen ? Math.round(100 * item.seen) + ' % visto' : (item.meta || 'Continuar viendo');
+  }
+
+  function filaInicio(row) {
+    return conPortada() && row.title === 'Continuar viendo';
+  }
+
+  function claseFila(row, active) {
+    return 'row' + (active ? ' active' : '') + (filaInicio(row) ? ' continuar' : '');
+  }
+
+  function imagenTarjeta(art, item, continuar) {
+    var url = continuar && item.raw.background || item.art || item.raw.background;
+    var otra = url === item.art ? item.raw.background : item.art;
+    if (!url) return;
+    art.onerror = function () {
+      art.onerror = null;
+      if (otra && otra !== url) art.src = otra;
+      else art.removeAttribute('src');
+    };
+    art.src = url;
+  }
+
   function loadHome() {
+    revisionInicio++;
+    bibliotecaPendiente = false;
     catalogDay = diaCatalogo();
     state.section = 'home';
     state.homeZone = 'rows';
-    brandLoading('Cargando tu videoteca…');
-    var rows = [], pending = 6;
+    var generation = brandLoading('Cargando tu videoteca…');
+    var rows = [], total = 6, pending = total;
     function ready() {
-      if (--pending > 0) return;
+      if (generation !== state.detailGeneration || state.screen !== 'brand') return;
+      // Se cuentan las consultas resueltas, incluso si alguna fila vino vacía.
+      pending--;
+      var avance = Math.round(100 * (total - pending) / total);
+      el('brand-percent').textContent = avance + '\u2009%';
+      el('brand-percent').setAttribute('aria-valuenow', String(avance));
+      if (pending > 0) return;
       var kept = [];
       for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].items.length) kept.push(rows[i]);
       state.rows = kept; state.row = 0; state.column = 0;
       if (!state.rows.length) { brandFailure('Tu videoteca no devolvió títulos. Comprueba el servicio.'); return; }
-      renderHome(); show('home');
+      prepararPortada(rows[1], rows[2]);
+      show('home'); renderHome();
+      if (bibliotecaPendiente) refrescarContinuar();
     }
     function collect(index, title, path, wide, moreType) {
       rows[index] = { title: title, items: [], wide: !!wide, more: null };
       api(path, 'GET', null, function (data) {
-        var list = data.items || [], limit = moreType ? DAILY_BATCH : 30;
-        if (moreType) list = seleccionDiaria(list);
-        for (var i = 0; i < list.length && i < limit; i++) rows[index].items.push(card(list[i], wide));
-        if (moreType && (list.length > limit || data.next_skip !== null)) {
-          var buffered = [];
-          for (var b = limit; b < list.length; b++) buffered.push(card(list[b], wide));
-          rows[index].more = { type: moreType, skip: data.next_skip, buffered: buffered };
+        if (moreType) {
+          if (generation === state.detailGeneration && data.items && data.items.length) {
+            populares[moreType] = { dia: catalogDay, data: data };
+          }
+          rows[index] = filaPopular(moreType, data);
+        } else {
+          var list = data.items || [];
+          for (var i = 0; i < list.length && i < 30; i++) rows[index].items.push(card(list[i], wide));
         }
         ready();
-      }, function (message) { if (index === 0) el('brand-note').textContent = message; ready(); });
+      }, function (message) {
+        if (generation === state.detailGeneration && index === 0) el('brand-note').textContent = message;
+        ready();
+      });
     }
     function shelves() {
-      collect(0, 'Continuar viendo', 'library/continue');
+      collect(0, 'Continuar viendo', 'library/continue?compact=true');
       collect(1, 'Películas populares', 'catalog/movie?skip=0&daily=true', false, 'movie');
       collect(2, 'Series populares', 'catalog/series?skip=0&daily=true', false, 'series');
       collect(60, 'TV en directo', 'tv/channels?section=nacional', true);
-      api('collections', 'GET', null, function (data) {
+      api('collections?compact=true', 'GET', null, function (data) {
         var list = data.items || [];
         for (var s = 0; s < list.length && s < 40; s++) {
           var shelf = { title: list[s].title || '', items: [], wide: false, more: null };
@@ -585,7 +836,7 @@
         ready();
       }, function () { ready(); });
       // Mi lista, para saber qué títulos ya están guardados.
-      api('library/favorites', 'GET', null, function (data) {
+      api('library/favorites?compact=true', 'GET', null, function (data) {
         var list = data.items || [];
         state.favorites = {};
         for (var f = 0; f < list.length; f++) state.favorites[list[f].id] = true;
@@ -600,42 +851,134 @@
     });
   }
 
+  // Al volver de una ficha o de la suspensión, actualizar solo la biblioteca.
+  // La respuesta puede llegar después de cambiar de sección o de abrir otro título.
+  function refrescarContinuar() {
+    bibliotecaPendiente = true;
+    if (state.screen !== 'home' || !conPortada() || state.assistantOpen || document.hidden ||
+        (state.section === 'animation' && origenDragon)) return;
+    var revision = ++revisionInicio, rows = state.rows, titulo = 'Continuar viendo';
+    function vigente() {
+      return revision === revisionInicio && state.rows === rows && state.screen === 'home' &&
+        conPortada() && !state.assistantOpen && !document.hidden;
+    }
+    // La fila excluye los títulos terminados. El mapa también actualiza
+    // sus barras en las demás filas. Si falla, usar los datos disponibles.
+    api('library/progress', 'GET', null, function (data) {
+      if (!vigente()) return;
+      if (data.items) state.progress = data.items;
+      consultarFila();
+    }, function () { if (vigente()) consultarFila(); });
+    function consultarFila() {
+      api('library/continue?compact=true', 'GET', null, actualizarFila, function () { /* conservar la fila */ });
+    }
+    function actualizarFila(data) {
+      if (!vigente() || !Array.isArray(data.items)) return;
+      if (state.section === 'animation') data = { items: data.items.filter(esAnimado) };
+      if (state.section === 'series' || state.section === 'movie') {
+        data = { items: data.items.filter(function (raw) { return raw.type === state.section; }) };
+      }
+      bibliotecaPendiente = false;
+      var actual = rows[state.row], foco = actual && actual.items[state.column];
+      var anterior = rows[0] && rows[0].title === titulo ? rows[0] : null;
+      var cambios = (anterior ? anterior.items.length : 0) !== Math.min(30, data.items.length);
+      var fila = { title: titulo, items: [], wide: false, more: null };
+      for (var i = 0; i < data.items.length && i < 30; i++) {
+        var ficha = card(data.items[i], false);
+        ficha.seen = data.items[i].progress;
+        var previa = anterior && anterior.items[i];
+        if (!previa || previa.id !== ficha.id || previa.seen !== ficha.seen ||
+            previa.raw.video_id !== ficha.raw.video_id) cambios = true;
+        state.progress[ficha.id] = ficha.seen;
+        fila.items.push(ficha);
+      }
+      for (var r = anterior ? 1 : 0; r < rows.length; r++) {
+        for (var j = 0; j < rows[r].items.length; j++) {
+          var item = rows[r].items[j], visto = state.progress[item.id] || 0;
+          if (item.saga) continue;
+          if (item.seen !== visto) { item.seen = visto; cambios = true; }
+        }
+      }
+      if (!cambios) return;
+      if (anterior) {
+        var recordado = anterior.items[anterior.columna || 0];
+        for (var k = 0; recordado && k < fila.items.length; k++) {
+          if (fila.items[k].id === recordado.id) fila.columna = k;
+        }
+        rows.shift();
+      }
+      if (fila.items.length) rows.unshift(fila);
+      if (!rows.length) { loadHome(); return; }
+      if (actual && actual !== anterior) state.row = rows.indexOf(actual);
+      else {
+        state.row = 0; state.column = 0;
+        for (var c = 0; foco && c < fila.items.length; c++) {
+          if (fila.items[c].id === foco.id) state.column = c;
+        }
+      }
+      renderHome();
+    }
+  }
+
+  // En TV una sola fila puede tener 800 logos. Crear otro tramo al acercar el foco.
+  function agregarTarjetas(inner, row, r, from, end) {
+    for (var c = from; c < end; c++) {
+      var item = row.items[c];
+      var box = document.createElement('div');
+      box.className = 'card' + (row.wide ? ' wide' : '');
+      box.id = 'card' + r + '_' + c;
+      var frame = document.createElement('div'); frame.className = 'art';
+      var art = document.createElement('img');
+      // Inicio, Series y Animación asignan los afiches por ventana al enfocar la fila.
+      if (!conPortada()) imagenTarjeta(art, item, false);
+      if (item.saga) box.className += ' saga';
+      art.alt = '';
+      frame.appendChild(art);
+      if (item.seen > 0) {
+        var seen = document.createElement('i'); seen.className = 'seen';
+        var fill = document.createElement('b');
+        fill.style.width = Math.max(3, Math.min(100, item.seen * 100)) + '%';
+        seen.appendChild(fill); frame.appendChild(seen);
+      }
+      var name = document.createElement('span'); name.textContent = item.title;
+      var meta = document.createElement('small'); meta.textContent = filaInicio(row) ? resumenProgreso(item) : item.meta;
+      box.appendChild(frame); box.appendChild(name); box.appendChild(meta);
+      conPuntero(box, r, c);
+      inner.appendChild(box);
+    }
+  }
+
   function renderHome() {
+    el('saved').hidden = el('saved-play').hidden = true;
+    el('hero').className = '';
+    el('tv-board').hidden = state.section !== 'tv';
+    if (state.section === 'tv') {
+      portada.visible = false;
+      el('home').className = 'screen';
+      el('hero').hidden = el('universos').hidden = el('rows-view').hidden = el('search-panel').hidden = true;
+      el('rows').innerHTML = '';
+      renderNav(); panelTV.draw(); return;
+    }
     mostrarCatalogo();
     var host = el('rows'); host.innerHTML = '';
     for (var r = 0; r < state.rows.length; r++) {
       var row = state.rows[r];
-      var block = document.createElement('div'); block.className = 'row' + (r === state.row ? ' active' : '');
+      var block = document.createElement('div'); block.className = claseFila(row, r === state.row);
       var heading = document.createElement('h2'); heading.textContent = row.title; block.appendChild(heading);
+      if (conPortada()) {
+        var counter = document.createElement('div'); counter.id = 'contador' + r;
+        counter.className = 'contador'; block.appendChild(counter);
+      }
       var strip = document.createElement('div'); strip.className = 'strip';
       var inner = document.createElement('div'); inner.className = 'strip-inner'; inner.id = 'strip' + r;
-      for (var c = 0; c < row.items.length; c++) {
-        var item = row.items[c];
-        var box = document.createElement('div');
-        box.className = 'card' + (row.wide ? ' wide' : '');
-        box.id = 'card' + r + '_' + c;
-        var frame = document.createElement('div'); frame.className = 'art';
-        var art = document.createElement('img');
-        art.src = item.art || ''; art.alt = '';
-        frame.appendChild(art);
-        if (item.seen > 0) {
-          var seen = document.createElement('i'); seen.className = 'seen';
-          var fill = document.createElement('b');
-          fill.style.width = Math.max(3, Math.min(100, item.seen * 100)) + '%';
-          seen.appendChild(fill); frame.appendChild(seen);
-        }
-        var name = document.createElement('span'); name.textContent = item.title;
-        var meta = document.createElement('small'); meta.textContent = item.meta;
-        box.appendChild(frame); box.appendChild(name); box.appendChild(meta);
-        conPuntero(box, r, c);
-        inner.appendChild(box);
-      }
+      agregarTarjetas(inner, row, r, 0, row.items.length);
       if (row.more) {
         var more = document.createElement('div');
         more.className = 'card more-card';
         more.id = 'card' + r + '_' + row.items.length;
         more.innerHTML = '<div class="art"><div class="more-plus">+</div>' +
-          '<div class="more-copy">30 más</div></div><span>Ver más</span><small>' +
+          '<div class="more-copy">' + (row.key ? Math.min(MORE_BATCH, row.more.buffered.length) : MORE_BATCH) +
+          ' más</div></div><span>Ver más</span><small>' +
           escape(row.title) + '</small>';
         conPuntero(more, r, row.items.length);
         inner.appendChild(more);
@@ -649,12 +992,15 @@
      clic, allí no hay forma de recorrer nada. */
   function conPuntero(caja, fila, columna) {
     caja.style.cursor = 'pointer';
-    caja.onmouseover = function () {
-      if (state.row === fila && state.column === columna) return;
-      state.row = fila; state.column = columna; focusCard();
+    // El contenido puede moverse debajo de un puntero inmóvil al rotar o al bajar.
+    caja.onmousemove = function () {
+      if (state.homeZone === 'rows' && state.row === fila && state.column === columna) return;
+      var horizontal = state.homeZone === 'rows' && state.row === fila;
+      state.homeZone = 'rows';
+      state.row = fila; state.column = columna; focusCard(horizontal);
     };
     caja.onclick = function () {
-      state.row = fila; state.column = columna; focusCard();
+      state.homeZone = 'rows'; state.row = fila; state.column = columna; focusCard();
       activarTarjeta();
     };
   }
@@ -663,6 +1009,7 @@
     var row = state.rows[state.row];
     if (!row) return;
     if (state.column === row.items.length && row.more) { cargarMas(row); return; }
+    if (row.items[state.column] && row.items[state.column].saga) { abrirDragon(); return; }
     if (row.items[state.column]) openItem(row.items[state.column]);
   }
 
@@ -675,41 +1022,138 @@
     return out;
   }
 
-  function updateHero() {
-    if (state.section === 'list' && !state.rows.length) return;
-    var row = state.rows[state.row];
-    var item = row && row.items[state.column];
-    if (!item) {
-      el('hero-title').textContent = 'Más de ' + (row ? row.title : 'esta categoría');
-      el('hero-meta').innerHTML = '<span class="tag">30 sugerencias</span>';
-      el('hero-desc').textContent = 'Pulsa OK para añadir más títulos a esta misma fila.';
+  // Conservar la última imagen hasta que esté lista la nueva. Los eventos de
+  // descargas anteriores no deben cambiar la ficha que el usuario tiene delante.
+  var imagenVisible = null;
+  function cambiarImagen(url, alternativa, diferir) {
+    if (url && url === state.heroId) return;
+    if (url && diferir) {
+      // Una descarga anterior ya no corresponde a la selección. Mantener el
+      // último fondo visible hasta que el mando se detenga en un título.
+      state.heroId = imagenVisible ? imagenVisible.src : '';
+      if (url !== state.heroId) {
+        state.heroTimer = window.setTimeout(function () {
+          cambiarImagen(url, alternativa);
+        }, HERO_DELAY);
+      }
       return;
     }
-    var raw = item.raw;
-    el('hero-title').textContent = raw.name || item.title || '';
-    el('hero-meta').innerHTML = tags(raw);
-    el('hero-desc').textContent = (raw.description || '').slice(0, 260);
-    var wanted = raw.background || raw.poster || item.art || '';
-    if (wanted === state.heroId) return;
-    state.heroId = wanted;
-    var art = el('hero-art');
-    art.className = '';
-    if (!wanted) { art.removeAttribute('src'); return; }
-    art.onload = function () { if (state.heroId === wanted) art.className = 'shown'; };
-    art.src = wanted;
+    state.heroId = url;
+    var principal = el('hero-art'), segunda = el('hero-alternate');
+    if (!url) {
+      principal.className = segunda.className = '';
+      imagenVisible = null;
+      return;
+    }
+    var art = imagenVisible === principal ? segunda : principal;
+    art.onload = function () {
+      if (state.heroId !== url) return;
+      if (imagenVisible && imagenVisible !== art) imagenVisible.className = '';
+      imagenVisible = art; art.className = 'shown';
+    };
+    art.onerror = function () {
+      if (state.heroId === url) cambiarImagen(alternativa && alternativa !== url ? alternativa : '');
+    };
+    art.src = url;
   }
 
-  function focusCard() {
+  function updateHero(diferirFondo) {
+    if (state.section === 'list' && !state.rows.length) return;
+    var inicio = conPortada(), grande = inicio && portada.visible;
+    var row = state.rows[state.row];
+    var item = grande ? portada.items[portada.index] : row && row.items[state.column];
+    var label = el('hero-label'), title = el('hero-title');
+    label.textContent = ''; title.className = '';
+    if (!item) {
+      title.textContent = 'Más de ' + (row ? row.title : 'esta categoría');
+      var cantidad = row && row.key && row.more ? Math.min(MORE_BATCH, row.more.buffered.length) : MORE_BATCH;
+      el('hero-meta').innerHTML = '<span class="tag">' + cantidad +
+        (row && row.key ? (cantidad === 1 ? ' título' : ' títulos') : ' sugerencias') + '</span>';
+      el('hero-desc').textContent = 'Pulsa OK para añadir más títulos a esta misma fila.';
+      cambiarImagen(''); return;
+    }
+    var raw = item.raw;
+    if (item.saga) {
+      label.textContent = 'Colección'; title.textContent = item.title;
+      el('hero-meta').textContent = 'Series · Películas · Especiales';
+      el('hero-desc').textContent = 'Pulsa OK para explorar la saga por formato o en orden de estreno.';
+      cambiarImagen(raw.background, raw.poster, diferirFondo); return;
+    }
+    title.textContent = raw.name || item.title || '';
+    if (inicio) {
+      var seccion = state.section === 'animation' ? 'Animación · ' : state.section === 'series' ? 'Series · ' : state.section === 'movie' ? 'Películas · ' : '';
+      label.textContent = grande ? seccion + 'Selección de hoy' : filaInicio(row) ? resumenProgreso(item, true) :
+        row.wide ? 'TV en directo' : raw.type === 'series' ? 'Serie' : 'Película';
+      var longitud = title.textContent.length;
+      title.className = longitud > 18 ? 'largo' : longitud > 10 ? 'medio' : '';
+    }
+    el('hero-meta').innerHTML = tags(raw);
+    var detalle = raw.description || '';
+    if (!grande && state.section === 'movie' && row && row.key) {
+      label.textContent = row.title;
+      if (!detalle && raw.minutes) detalle = 'Duración · ' + raw.minutes + ' min';
+    }
+    el('hero-desc').textContent = detalle.slice(0, 260);
+    cambiarImagen(raw.background || raw.poster || item.art || '', raw.poster || item.art, diferirFondo);
+  }
+
+  function actualizarZona() {
+    var inicio = conPortada(), colecciones = conColecciones();
+    var atajos = el('universos'), enAtajos = state.homeZone === 'universos';
+    portada.visible = inicio && portada.items.length > 0 &&
+      (state.homeZone === 'hero' || enAtajos || (portada.visible && state.homeZone === 'nav'));
+    atajos.hidden = !colecciones || !portada.visible;
+    if (!atajos.hidden) {
+      for (var u = 0; u < atajos.children.length; u++) {
+        atajos.children[u].className = enAtajos && u === acceso ? 'focus' : '';
+      }
+    }
+    var claseInicio = 'screen' + (inicio ? ' inicio-tv' : '') + (colecciones ? ' colecciones' : '') + (portada.visible ? ' destacada' : '');
+    // Evitar invalidar los estilos del catálogo entero en cada pulsación vertical.
+    if (el('home').className !== claseInicio) el('home').className = claseInicio;
+    el('hero-controls').hidden = !portada.visible;
+    renderNav();
+  }
+
+  function focusCard(horizontal) {
     if (state.section === 'list') { enfocarGuardados(); return; }
+    if (state.section === 'tv') { renderNav(); panelTV.draw(); return; }
+    if (state.heroTimer) window.clearTimeout(state.heroTimer);
+    var inicio = conPortada(), antes = portada.visible;
+    // Dentro de la fila sólo cambian el foco, el contador y la tira horizontal.
+    if (!horizontal) actualizarZona();
     var previous = document.querySelector('.card.focus');
     if (previous) previous.className = previous.className.replace(' focus', '');
+    if (inicio) {
+      window.clearTimeout(limpiezaAfiches);
+      limpiezaAfiches = window.setTimeout(soltarAfichesLejanos, 900);
+    }
+    if (portada.visible) {
+      el('rows').style.transform = 'translateY(0px)';
+      var primera = el('strip0');
+      if (primera) primera.style.transform = 'translateX(0px)';
+      cargarAfiches(0, 0);
+      mostrarPortada(); return;
+    }
+    if (portada.auto) pausarPortada();
     var box = el('card' + state.row + '_' + state.column);
-    if (!box) return;
+    if (!box || !state.rows[state.row]) return;
+    var fila = state.rows[state.row];
+    fila.columna = state.column;
+    if (inicio) {
+      // El índice conoce el total aunque el televisor solo haya preparado una tanda.
+      var total = fila.items.length + (fila.key && fila.more ? fila.more.buffered.length : 0);
+      el('contador' + state.row).textContent = state.column < fila.items.length ?
+        (state.column + 1) + ' / ' + total + (!fila.key && fila.more ? ' +' : '') + '   ›' : 'Ver más';
+    }
     // Toda la fila activa crece, no solo la tarjeta puntual: así se reconoce de
     // inmediato el nivel vertical sobre el que responderán izquierda y derecha.
-    var rowsHost = el('rows');
-    for (var r = 0; r < rowsHost.children.length; r++) {
-      rowsHost.children[r].className = 'row' + (r === state.row ? ' active' : '');
+    if (!horizontal) {
+      var rowsHost = el('rows');
+      for (var r = 0; r < rowsHost.children.length; r++) {
+        var clase = claseFila(state.rows[r], r === state.row);
+        if (rowsHost.children[r].className !== clase) rowsHost.children[r].className = clase;
+      }
     }
     box.className += ' focus';
     // Desplazar con `transform` y no con scroll: es lo único que este televisor
@@ -720,35 +1164,340 @@
     if (strip) {
       // Al recibir su primer transform, el carrusel pasa a ser offsetParent en Chromium.
       // Distinguir ambos casos evita sumar dos veces el margen de la fila.
-      var relativeLeft = box.offsetLeft;
-      if (box.offsetParent !== strip) relativeLeft -= strip.offsetLeft;
-      strip.style.transform = 'translateX(' + (30 - relativeLeft) + 'px)';
+      if (inicio) {
+        // Dejar una tarjeta de contexto a la izquierda, sin vaciar el final de la fila.
+        var primeraVisible = inicioTira(fila);
+        cargarAfiches(state.row, primeraVisible);
+        if (!horizontal && state.row > 0) cargarAfiches(state.row - 1, inicioTira(state.rows[state.row - 1]));
+        var siguiente = state.rows[state.row + 1];
+        if (!horizontal && siguiente) cargarAfiches(state.row + 1, inicioTira(siguiente));
+        var paso = filaInicio(fila) ? 18.46 : 11.53;
+        strip.style.transform = 'translateX(' + (-primeraVisible * paso) + 'vw)';
+      } else {
+        var relativeLeft = box.offsetLeft;
+        if (box.offsetParent !== strip) relativeLeft -= strip.offsetLeft;
+        strip.style.transform = 'translateX(' + (30 - relativeLeft) + 'px)';
+      }
     }
-    var block = box.parentNode.parentNode.parentNode;
-    el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
-    if (state.heroTimer) window.clearTimeout(state.heroTimer);
-    state.heroTimer = window.setTimeout(updateHero, HERO_DELAY);
+    // Agrupar los cambios del título y las tarjetas antes de medir la fila.
+    updateHero(!antes && !!previous);
+    if (!horizontal) {
+      var block = box.parentNode.parentNode.parentNode;
+      el('rows').style.transform = 'translateY(' + (-block.offsetTop) + 'px)';
+    }
   }
 
-  function cargarSeccion(type) {
-    catalogDay = diaCatalogo();
-    var volverA = state.screen;
-    state.section = type;
-    state.homeZone = 'rows';
-    brandLoading(type === 'movie' ? 'Cargando películas…' : 'Cargando series…', volverA);
-    api('catalog/' + type + '?skip=0&daily=true', 'GET', null, function (data) {
-      var list = seleccionDiaria(data.items || []);
-      var row = { title: type === 'movie' ? 'Películas populares' : 'Series populares',
-                  items: [], wide: false, more: null };
-      for (var i = 0; i < list.length && i < DAILY_BATCH; i++) row.items.push(card(list[i], false));
-      var buffered = [];
-      for (var b = DAILY_BATCH; b < list.length; b++) buffered.push(card(list[b], false));
-      if (buffered.length || data.next_skip !== null) {
-        row.more = { type: type, skip: data.next_skip, buffered: buffered };
+  /* Películas, Series y Animación. Cada índice editorial viaja una sola vez al entrar. Las fichas,
+     episodios y avances personales siguen pasando por la API habitual. */
+  var indices = {}, acceso = 0, origenDragon = null, universos = [];
+  // Conservar sólo la primera página del día. El progreso y «Ver más» se
+  // reconstruyen al entrar, sin reutilizar el estado de navegación de otra fila.
+  var populares = {};
+  var accesosSeries = [
+    { key: 'mine', nombre: 'Mis series', fondo: 'tt0898266' },
+    { key: 'recent', nombre: 'Novedades', fondo: 'tt31938062' },
+    { key: 'netflix', nombre: 'Netflix', fondo: 'tt4574334' },
+    { key: 'prime', nombre: 'Prime Video', fondo: 'tt12637874' },
+    { key: 'hbo', nombre: 'HBO', fondo: 'tt0944947' },
+    { key: 'disney', nombre: 'Disney+', fondo: 'tt8111088' },
+    { key: 'apple', nombre: 'Apple TV+', fondo: 'tt11280740' },
+    { key: 'paramount', nombre: 'Paramount+', fondo: 'tt16358384' }
+  ];
+  var accesosCine = [
+    { key: 'netflix', nombre: 'Netflix', fondo: 'tt11286314' },
+    { key: 'prime', nombre: 'Prime Video', fondo: 'tt17351924' },
+    { key: 'hbo', nombre: 'HBO', fondo: 'tt12361974' },
+    { key: 'disney', nombre: 'Disney+', fondo: 'tt2948372' },
+    { key: 'apple', nombre: 'Apple TV+', fondo: 'tt16311594' },
+    { key: 'paramount', nombre: 'Paramount+', fondo: 'tt6654210' },
+    { key: 'hulu', nombre: 'Hulu', fondo: 'tt11866324' },
+    { key: 'peacock', nombre: 'Peacock', fondo: 'tt32063050' }
+  ];
+  var accesosAnimacion = [
+    { key: 'anime', nombre: 'Anime', fondo: 'tt2560140' },
+    { key: 'dragon', nombre: 'Dragon Ball', fondo: 'tt7961060' },
+    { key: 'ghibli', nombre: 'Studio Ghibli', fondo: 'tt0245429' },
+    { key: 'pixar', nombre: 'Pixar', fondo: 'tt2380307' },
+    { key: 'disney', nombre: 'Disney', fondo: 'tt0110357' },
+    { key: 'dream', nombre: 'DreamWorks', fondo: 'tt0892769' }
+  ];
+
+  function conColecciones() { return !!indices[state.section]; }
+  function conPortada() { return state.section === 'home' || conColecciones(); }
+
+  function esAnimado(raw) {
+    return indices.animation.titles[raw.id] || (raw.genres || []).indexOf('Animation') >= 0;
+  }
+
+  function cargarColeccion(section) {
+    var series = section === 'series', cine = section === 'movie', volverA = state.section === 'search' ? 'search' : 'home';
+    var generation = brandLoading(series ? 'Preparando series…' : cine ? 'Preparando películas…' : 'Preparando animación…', volverA, series ? 'series' : 'movie');
+    function vigente() { return generation === state.detailGeneration && state.screen === 'brand'; }
+    function entrar() {
+      if (!vigente()) return;
+      catalogDay = diaCatalogo(); revisionInicio++;
+      state.section = section; acceso = 0; origenDragon = null;
+      universos = series ? accesosSeries : cine ? accesosCine : accesosAnimacion;
+      var originales = (series ? accesosSeries.slice(2) : accesosCine).map(function (item) {
+        return [item.key, 'Originales de ' + item.nombre];
+      });
+      var filas = cine ? [
+        ['recent', 'Novedades'], ['future', 'Ciencia ficción · Otros futuros'],
+        ['suspense', 'Suspenso · Nada es lo que parece'], ['action', 'Acción al límite']
+      ].concat(originales.slice(0, 6), [
+        ['drama', 'Grandes dramas'], ['comedy', 'Comedias para desconectar'],
+        ['world', 'Cine del mundo'], ['adventure', 'Aventuras y mundos fantásticos'],
+        ['romance', 'Historias de amor'], ['horror', 'Noches de terror']
+      ], originales.slice(6)) : series ? [
+        ['mine', 'Mis series'], ['recent', 'Novedades'],
+        ['future', 'Ciencia ficción · Futuros distópicos'], ['friends', 'Comedias entre amigos'],
+        ['drama', 'Grandes dramas']
+      ].concat(originales, [
+        ['mystery', 'Misterios y realidades paralelas'], ['limited', 'Miniseries para un fin de semana'],
+        ['epic', 'Reinos, guerras y fantasía'], ['space', 'Más allá de la Tierra'],
+        ['crime', 'Crímenes e investigaciones'], ['spy', 'Espías y conspiraciones'],
+        ['darkfun', 'Humor negro y sátira'], ['horror', 'Terror y supervivencia'], ['world', 'Series del mundo']
+      ]) : [
+        ['mine', 'Mis animes'], ['anime', 'Lo mejor del anime'], ['dragon', 'Universo Dragon Ball'],
+        ['rank', 'Películas animadas mejor valoradas · IMDb'], ['ghibli', 'Studio Ghibli'],
+        ['pixar', 'Pixar'], ['disney', 'Disney'], ['nineties', 'Clásicos de los 90'],
+        ['adult', 'Animación para adultos'], ['dream', 'DreamWorks'], ['movies', 'Películas de anime'],
+        ['world', 'Animación internacional'], ['heroes', 'Superhéroes animados'],
+        ['gems', 'Joyas escondidas'], ['stop', 'Animación en stop motion']
+      ];
+      state.rows = filas.map(filaColeccion); state.row = state.column = 0;
+      if (series || cine) completarCatalogo(section);
+      var destacados = indices[section].covers.map(function (grupo) {
+        return tarjetaColeccion(grupo[catalogDay % grupo.length]);
+      });
+      var paso = Math.floor(catalogDay / destacados.length) % destacados.length;
+      prepararPortada({ items: destacados.slice(paso).concat(destacados.slice(0, paso)) }, null);
+      prepararUniversos();
+      show('home'); renderHome(); refrescarContinuar();
+    }
+    if (indices[section]) { entrar(); return; }
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', series ? '/tv/series.json' : cine ? '/tv/peliculas.json' : '/tv/animacion.json', true);
+    xhr.timeout = 10000;
+    function error() {
+      if (!vigente()) return;
+      // Si el índice nuevo no está disponible, conservar la vista de populares.
+      if (series || cine) cargarSeccion(section, volverA);
+      else brandFailure('No se pudo abrir Animación. Vuelve a intentarlo.');
+    }
+    xhr.onerror = xhr.ontimeout = error;
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4 || !vigente()) return;
+      if (xhr.status !== 200) { error(); return; }
+      var data;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { error(); return; }
+      if (!data || !data.groups || !data.titles || !data.covers || !data.covers.length ||
+          ((series || cine) && (!data.groups.apple || !data.groups.paramount || !data.groups.recent))) {
+        error(); return;
       }
-      state.rows = [row]; state.row = 0; state.column = 0;
-      renderHome(); show('home');
-    }, function (message) { brandFailure(message); });
+      indices[section] = data; entrar();
+    };
+    xhr.send(null);
+  }
+
+  function tarjetaColeccion(id) {
+    var raw = indices[state.section].titles[id];
+    if (!raw.id) {
+      var base = raw.liveArt ? 'https://live.metahub.space/' : 'https://images.metahub.space/';
+      raw.id = id; raw.type = raw.type || 'movie';
+      raw.poster = base + 'poster/small/' + id + '/img';
+      raw.background = base + 'background/medium/' + id + '/img';
+      raw.genres = raw.genres || (raw.country ? [raw.country] : []);
+    }
+    return card(raw, false);
+  }
+
+  function filaColeccion(par) {
+    var key = par[0], ids = indices[state.section].groups[key];
+    var enlace = state.section === 'animation' && (key === 'mine' || (key === 'dragon' && !origenDragon));
+    if (key === 'recent') return novedades([]);
+    // Las colecciones grandes conservan sólo identificadores hasta abrir cada tanda.
+    if (state.section === 'movie') {
+      var fila = filaEditorial(key, par[1], ids.slice(0, DAILY_BATCH).map(tarjetaColeccion));
+      if (ids.length > DAILY_BATCH) fila.more = { skip: null, buffered: ids.slice(DAILY_BATCH) };
+      return fila;
+    }
+    var items = ids.map(tarjetaColeccion);
+    if (enlace) {
+      var coleccion = tarjetaColeccion('tt7961060');
+      coleccion.id = 'saga';
+      coleccion.title = 'Universo Dragon Ball'; coleccion.saga = true; coleccion.seen = 0;
+      items.splice(key === 'mine' ? 6 : 0, 0, coleccion);
+    }
+    return filaEditorial(key, par[1], items);
+  }
+
+  function filaEditorial(key, title, items) {
+    var resto = items.slice(DAILY_BATCH);
+    return { key: key, title: title, items: items.slice(0, DAILY_BATCH),
+      more: resto.length ? { skip: null, buffered: resto } : null };
+  }
+
+  function abrirDragon() {
+    origenDragon = { rows: state.rows, row: state.row, column: state.column, zone: state.homeZone };
+    state.rows = [['dbseries', 'Dragon Ball · Series'], ['dbfilms', 'Dragon Ball · Películas'],
+      ['dbspecial', 'Dragon Ball · Especiales'], ['dragon', 'Todo en orden de estreno']].map(filaColeccion);
+    state.row = state.column = 0; state.homeZone = 'rows';
+    renderHome();
+  }
+
+  function volverDeDragon() {
+    state.rows = origenDragon.rows; state.row = origenDragon.row; state.column = origenDragon.column;
+    state.homeZone = origenDragon.zone; origenDragon = null;
+    renderHome(); refrescarContinuar();
+  }
+
+  function prepararUniversos() {
+    var host = el('universos');
+    host.className = universos.length > 6 ? 'plataformas' : '';
+    host.innerHTML = '';
+    universos.forEach(function (universo, i) {
+      var boton = document.createElement('div');
+      boton.setAttribute('role', 'button');
+      var etiqueta = document.createElement('span');
+      etiqueta.textContent = universo.nombre; boton.appendChild(etiqueta); host.appendChild(boton);
+      boton.style.backgroundImage = 'url("' + tarjetaColeccion(universo.fondo).raw.background + '")';
+      boton.onmousemove = function () {
+        if (state.homeZone !== 'universos' || acceso !== i) enfocarUniverso(i);
+      };
+      boton.onclick = function () { enfocarUniverso(i); abrirUniverso(); };
+    });
+  }
+
+  function enfocarUniverso(i) {
+    acceso = i; state.homeZone = 'universos'; pausarPortada(); focusCard();
+  }
+
+  function abrirUniverso() {
+    var key = universos[acceso].key;
+    if (key === 'dragon') { abrirDragon(); return; }
+    for (var r = 0; r < state.rows.length; r++) {
+      if (state.rows[r].key === key) { enfocarFila(r); return; }
+    }
+  }
+
+  function inicioTira(fila) {
+    var visibles = filaInicio(fila) ? 5 : 8;
+    return Math.max(0, Math.min((fila.columna || 0) - 1, columnas(fila) - visibles));
+  }
+
+  // Esperar a que termine el desplazamiento. Mantener las filas vecinas
+  // para poder invertir el sentido sin descargar otra vez las mismas imágenes.
+  var limpiezaAfiches;
+  function soltarAfichesLejanos() {
+    if (!conPortada() || state.screen !== 'home') return;
+    var actual = portada.visible ? 0 : state.row;
+    for (var r = 0; r < state.rows.length; r++) {
+      var strip = el('strip' + r);
+      if (!strip || !strip.afiches) continue;
+      var cerca = Math.abs(r - actual) <= 1;
+      var inicio = portada.visible && r === 0 ? 0 : inicioTira(state.rows[r]);
+      strip.afiches = strip.afiches.filter(function (imagen) {
+        if (cerca && imagen.columna >= inicio - 5 && imagen.columna < inicio + 16) return true;
+        imagen.onerror = null;
+        imagen.removeAttribute('src');
+        return false;
+      });
+    }
+  }
+
+  // Preparar un afiche adicional a cada lado y la ventana de la próxima fila.
+  function cargarAfiches(r, inicio) {
+    var row = state.rows[r], strip = el('strip' + r);
+    if (!row || !strip) return;
+    // En portada los afiches son más estrechos que al explorar la fila.
+    var visibles = filaInicio(row) ? 6 : portada.visible ? 11 : 9;
+    var fin = Math.min(row.items.length, inicio + visibles + (portada.visible ? 0 : 1));
+    for (var j = Math.max(0, inicio - 1); j < fin; j++) {
+      var imagen = strip.children[j].children[0].children[0];
+      if (!imagen.src) {
+        imagenTarjeta(imagen, row.items[j], filaInicio(row));
+        if (!strip.afiches) strip.afiches = [];
+        if (strip.afiches.indexOf(imagen) < 0) strip.afiches.push(imagen);
+        imagen.columna = j;
+      }
+    }
+  }
+
+  function filaPopular(type, data) {
+    var list = seleccionDiaria(data.items || []);
+    var row = { title: type === 'movie' ? 'Películas populares' : 'Series populares',
+                items: [], wide: false, more: null };
+    for (var i = 0; i < list.length && i < DAILY_BATCH; i++) row.items.push(card(list[i], false));
+    var buffered = [];
+    for (var b = DAILY_BATCH; b < list.length; b++) buffered.push(card(list[b], false));
+    if (buffered.length || data.next_skip !== null) {
+      row.more = { type: type, skip: data.next_skip, buffered: buffered };
+    }
+    return row;
+  }
+
+  // Reutilizar la consulta de Inicio. Si falta, abrir al instante con la
+  // selección local y evitar que una respuesta tardía mueva el foco del mando.
+  function completarCatalogo(type) {
+    var rows = state.rows, dia = catalogDay;
+    function aplicar(data) {
+      var popular = filaPopular(type, data);
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].key === 'recent') { rows[i] = novedades(data.items || []); break; }
+      }
+      if (popular.items.length) rows.push(popular);
+    }
+    if (populares[type] && populares[type].dia === dia) { aplicar(populares[type].data); return; }
+    api('catalog/' + type + '?skip=0&daily=true', 'GET', null, function (data) {
+      if (dia !== catalogDay || state.rows !== rows || state.section !== type) return;
+      populares[type] = { dia: dia, data: data };
+      if (state.screen !== 'home' || state.homeZone !== 'hero' || state.assistantOpen) return;
+      aplicar(data); renderHome();
+    }, function () { /* Se mantiene la selección local. */ });
+  }
+
+  // En series cuenta el estreno de la serie completa, no el de cada episodio.
+  function novedades(list) {
+    var anio = new Date().getFullYear(), vistos = {}, items = [];
+    function incluir(item) {
+      if (!item.id || vistos[item.id]) return;
+      vistos[item.id] = true; items.push(item);
+    }
+    var recientes = list.filter(function (raw) {
+      var estreno = parseInt(raw.releaseInfo, 10);
+      return raw.type === state.section && estreno >= anio - 1 && estreno <= anio;
+    });
+    // También rotan las tandas que tienen exactamente doce títulos.
+    var paso = recientes.length > DAILY_BATCH ? DAILY_BATCH - 1 : 1;
+    seleccionDiaria(recientes, paso).forEach(function (raw) { incluir(card(raw, false)); });
+    var locales = indices[state.section].groups.recent;
+    var actuales = locales.filter(function (id) { return parseInt(indices[state.section].titles[id].releaseInfo, 10) >= anio - 1; });
+    // Si falta el catálogo del día, la fila conserva una selección editorial.
+    if (!actuales.length && !items.length) actuales = locales;
+    seleccionDiaria(actuales, 1).forEach(function (id) { incluir(tarjetaColeccion(id)); });
+    return filaEditorial('recent', 'Novedades', items);
+  }
+
+  function cargarSeccion(type, volverA) {
+    catalogDay = diaCatalogo();
+    volverA = volverA || state.screen;
+    function mostrar(data) {
+      state.section = type; state.homeZone = 'rows';
+      state.rows = [filaPopular(type, data)]; state.row = 0; state.column = 0;
+      show('home'); renderHome();
+    }
+    var cache = populares[type];
+    if (cache && cache.dia === catalogDay) {
+      state.detailGeneration++;
+      mostrar(cache.data); return;
+    }
+    var generation = brandLoading(type === 'movie' ? 'Cargando películas…' : 'Cargando series…', volverA, type);
+    api('catalog/' + type + '?skip=0&daily=true', 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
+      if (data.items && data.items.length) populares[type] = { dia: catalogDay, data: data };
+      mostrar(data);
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   // Mi lista conserva la fila de datos del catálogo, pero se recorre en vertical.
@@ -756,13 +1505,13 @@
   var filtroLista = 0, cursorFiltro = 0;
 
   function cargarMiLista() {
-    var volverA = state.screen, generation = ++state.detailGeneration;
+    var volverA = state.screen;
     var conservar = volverA === 'detail' && state.section === 'list';
-    brandLoading('Cargando mi lista…', volverA);
+    var generation = brandLoading('Cargando mi lista…', volverA, 'list');
     function fallo(message) {
       if (generation === state.detailGeneration) brandFailure(message);
     }
-    api('library/favorites', 'GET', null, function (data) {
+    api('library/favorites?compact=true', 'GET', null, function (data) {
       if (generation !== state.detailGeneration) return;
       // Actualizar también al volver de reproducir un episodio.
       function mostrarLista(progress) {
@@ -777,6 +1526,8 @@
         if (!conservar) { filtroLista = 0; state.column = 0; }
         state.section = 'list'; state.row = 0;
         if (state.heroTimer) window.clearTimeout(state.heroTimer);
+        el('tv-board').hidden = true;
+        actualizarZona();
         mostrarCatalogo();
         el('rows-view').hidden = true;
         el('hero').className = 'saved-hero';
@@ -841,7 +1592,7 @@
     for (var j = 0; j < items.length; j++) host.appendChild(filaGuardada(items[j], j));
     el('saved-play').hidden = !items.length;
     if (!items.length) {
-      state.heroId = ''; el('hero-art').removeAttribute('src');
+      cambiarImagen(''); el('hero-label').textContent = '';
       el('hero-title').textContent = guardados.length ? 'Sin títulos en este filtro' : 'Tu lista está vacía';
       el('hero-meta').innerHTML = '';
       el('hero-desc').textContent = guardados.length ? 'Selecciona otra categoría.' :
@@ -900,18 +1651,34 @@
 
   function cargarTelevision() {
     var volverA = state.screen;
-    state.section = 'tv';
-    state.homeZone = 'rows';
-    brandLoading('Cargando televisión en directo…', volverA);
-    var rows = [], favorites = [], pending = 3;
-    function ready() {
-      if (--pending > 0) return;
+    var generation = brandLoading('Cargando televisión en directo…', volverA, 'tv');
+    var rows = [], favorites = [], pending = 3, shown = false, renderTimer;
+    state.pendingTvRows = null;
+    function render() {
+      if (generation !== state.detailGeneration || (shown && state.section !== 'tv')) return;
       favorites.sort(function (a, b) { return (a.raw.favorite_rank || 0) - (b.raw.favorite_rank || 0); });
-      var kept = favorites.length ? [{ title: 'Favoritos', items: favorites, wide: true, more: null }] : [];
+      var kept = favorites.length ? [{ title: 'Favoritos', items: favorites.slice(), wide: true, more: null }] : [];
       for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].items.length) kept.push(rows[i]);
-      if (!kept.length) { brandFailure('No se encontraron canales disponibles.'); return; }
+      if (!kept.length) { if (!pending) brandFailure('No se encontraron canales disponibles.'); return; }
+      // Una fila tardía no debe sacar al usuario del reproductor ni mover su selección.
+      if (state.screen === 'player') { state.pendingTvRows = kept; return; }
+      if (state.screen !== 'brand' && state.screen !== 'home') return;
+      if (!shown) {
+        state.section = 'tv'; state.homeZone = state.detailOrigin = 'rows';
+        panelTV.reset();
+      }
+      var current = shown && state.rows[state.row], selected = current && current.items[state.column];
+      var focus = selected && focoCanal(selected);
       state.rows = kept; state.row = 0; state.column = 0;
-      renderHome(); show('home');
+      restaurarCanal(focus);
+      renderHome(); show('home'); shown = true; panelTV.tick();
+    }
+    function ready() {
+      if (generation !== state.detailGeneration || (shown && state.section !== 'tv')) return;
+      pending--;
+      window.clearTimeout(renderTimer);
+      // Agrupar las respuestas cercanas. Dar prioridad breve a los canales nacionales.
+      renderTimer = window.setTimeout(render, !shown && !rows[0] && pending ? 150 : 16);
     }
     function channels(index, title, section) {
       api('tv/channels?section=' + section, 'GET', null, function (data) {
@@ -924,10 +1691,8 @@
         rows[index] = row; ready();
       }, ready);
     }
-    // Deportes va justo después de Favoritos: TNT Sports, ESPN y DSports la encabezan
-    // cuando el PC tiene una señal verificada de ellos.
-    channels(0, 'Deportes', 'deportes');
-    channels(1, 'TV nacional', 'nacional');
+    channels(0, 'TV nacional', 'nacional');
+    channels(1, 'Deportes', 'deportes');
     channels(2, 'TV por cable', 'cable');
   }
 
@@ -937,8 +1702,9 @@
     var volverA = state.screen;
     state.section = 'karaoke';
     state.homeZone = 'rows';
-    brandLoading('Leyendo tus karaokes…', volverA);
+    var generation = brandLoading('Leyendo tus karaokes…', volverA);
     api('karaoke', 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
       var shelves = data.items || [], rows = [];
       for (var s = 0; s < shelves.length; s++) {
         var list = shelves[s].items || [];
@@ -954,18 +1720,19 @@
       }
       state.rows = rows; state.row = 0; state.column = 0;
       renderHome(); show('home');
-    }, function (message) { brandFailure(message); });
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   function abrirArtista(artist) {
     var volverA = state.screen;
     state.section = 'karaoke';
-    brandLoading('Abriendo las canciones de ' + artist.name + '…', volverA);
+    var generation = brandLoading('Abriendo las canciones de ' + artist.name + '…', volverA);
     api('karaoke/artists/' + encodeURIComponent(artist.id), 'GET', null, function (data) {
+      if (generation !== state.detailGeneration) return;
       state.detailOrigin = 'rows';
       state.item = data;
       renderDetail(); show('detail');
-    }, function (message) { brandFailure(message); });
+    }, function (message) { if (generation === state.detailGeneration) brandFailure(message); });
   }
 
   function cargarMas(row) {
@@ -976,14 +1743,23 @@
       if (!candidate || !candidate.id || known[candidate.id] || added.length >= MORE_BATCH) return;
       known[candidate.id] = true; added.push(candidate);
     }
-    while (more.buffered.length && added.length < MORE_BATCH) add(more.buffered.shift());
+    while (more.buffered.length && added.length < MORE_BATCH) {
+      var next = more.buffered.shift();
+      add(typeof next === 'string' ? tarjetaColeccion(next) : next);
+    }
     function finish() {
       more.loading = false;
+      // Si el usuario cambió de fila o abrió una ficha, conservar la tanda para
+      // la siguiente pulsación sin mover el foco ni repintar otra pantalla.
+      if (state.screen !== 'home' || state.rows[state.row] !== row || state.homeZone !== 'rows' ||
+          state.column !== before || state.assistantOpen) {
+        more.buffered = added.concat(more.buffered);
+        return;
+      }
       for (var a = 0; a < added.length; a++) row.items.push(added[a]);
       if (!more.buffered.length && more.skip === null) row.more = null;
       state.column = added.length ? before : Math.max(0, columnas(row) - 1);
-      state.homeZone = 'rows';
-      renderHome(); show('home');
+      renderHome();
     }
     if (added.length >= MORE_BATCH || more.skip === null) { finish(); return; }
     more.loading = true;
@@ -1013,6 +1789,7 @@
     el('hero').hidden = true;
     el('rows-view').hidden = true;
     el('search-panel').hidden = false;
+    el('universos').hidden = true;
     renderNav();
     el('search-box').className = 'search-box focus';
     window.setTimeout(function () {
@@ -1158,6 +1935,8 @@
   /* ------------------------------------------------------- asistente GPT */
 
   function ocultarGPT() {
+    if (haloIA) haloIA.parar();
+    haloIA = null;
     var launcher = el('gpt-launcher');
     if (launcher) { launcher.hidden = true; launcher.className = 'gpt-launcher'; }
     if (state.homeZone === 'assistant') state.homeZone = 'rows';
@@ -1166,14 +1945,20 @@
   function mostrarGPT() {
     if (state.screen !== 'home' || state.section === 'search') return;
     state.homeZone = 'assistant';
+    if (state.section === 'tv') panelTV.draw();
     var launcher = el('gpt-launcher');
     launcher.hidden = false; launcher.className = 'gpt-launcher focus';
+    if (!haloIA && window.OrbitaIA) haloIA = window.OrbitaIA(el('ia-halo'), 'halo');
     var current = document.querySelector('.card.focus');
     if (current) current.className = current.className.replace(' focus', '');
   }
 
-  function abrirAsistente() {
+  // El botón siempre inicia una consulta. Volver de una ficha conserva la selección.
+  function nuevaConsultaIA() { abrirAsistente(true); }
+
+  function abrirAsistente(nueva) {
     if (state.screen === 'pair' || state.assistantOpen) return;
+    pausarPortada();
     state.assistantOriginZone = state.homeZone;
     state.assistantOriginSearchEditing = state.searchEditing;
     state.assistantOpen = true; state.assistantBusy = false;
@@ -1183,23 +1968,87 @@
     // Al abrir sobre una película se pausa el sonido para que el dictado se entienda.
     state.assistantResume = state.screen === 'player' && state.playing && !el('video').paused;
     if (state.assistantResume) try { el('video').pause(); } catch (error) { /* continúa */ }
+    // El dictado es explícito. El teclado y las búsquedas anteriores quedan intactos al cancelar.
+    if (nueva && window.VozTV) {
+      state.assistantEditing = false; state.assistantZone = 'voz';
+      mostrarEsfera();
+      window.VozTV.abrir(function (accion, frase) {
+        if (!state.assistantOpen || state.assistantZone !== 'voz') return;
+        state.assistantZone = 'input';
+        if (frase) el('assistant-input').value = frase;
+        if (accion === 'buscar') enviarAsistente();
+        else { ayudaConsulta(); editarAsistente(); }
+      }, ajustarAsistente);
+      return;
+    }
     // La consulta y su respuesta siguen en el DOM durante esta sesión. Volver desde
     // una ficha o una fuente fallida no vuelve a consultar la IA ni mueve la selección.
     state.assistantEditing = !state.assistantResults.length;
     if (state.assistantResults.length) { focusAsistente(); return; }
-    editarAsistente();
+    ayudaConsulta(); editarAsistente();
     window.setTimeout(function () {
       if (!state.assistantOpen || !state.assistantEditing) return;
       try { el('assistant-input').focus(); } catch (error) { /* DOM mínimo de prueba */ }
     }, 0);
   }
 
+  function detenerEsfera() {
+    if (esferaIA) esferaIA.parar();
+    esferaIA = null;
+    el('assistant-sphere').hidden = true;
+  }
+
+  // Si el sistema reduce la ventana, usar su alto real una sola vez. Cuando
+  // el teclado se superpone sin avisar, el modo de escritura ocupa solo 47 %.
+  function ajustarAsistente() {
+    if (!state.assistantOpen) return;
+    var vista = window.visualViewport;
+    var ancho = (vista && vista.width) || window.innerWidth || 1920;
+    var alto = (vista && vista.height) || window.innerHeight || 1080;
+    var enBoton = state.assistantZone === 'submit' && !state.assistantBusy;
+    var compacto = state.assistantZone === 'voz' ||
+      state.assistantEditing || (!state.assistantResults.length && (enBoton || alto < ancho * 0.45));
+    var resultados = state.assistantResults.length && !state.assistantEditing;
+    var escala = Math.min(ancho / 1920, alto / (compacto ? 506 : 1080));
+    var modal = el('assistant-modal');
+    modal.style.transform = 'scale(' + escala + ')';
+    modal.style.left = ((ancho - 1920 * escala) / 2 + (vista && vista.offsetLeft || 0)) + 'px';
+    modal.style.top = (vista && vista.offsetTop || 0) + 'px';
+    el('assistant-overlay').className = 'assistant-overlay' +
+      (state.assistantBusy ? ' searching' : '') + (resultados && enBoton ? ' refining' : '') +
+      (state.assistantZone === 'voz' ? ' dictating' : resultados ? ' choices' : compacto ? ' writing' : '');
+  }
+
+  function mostrarEsfera() {
+    ajustarAsistente();
+    var modo = state.assistantBusy ? 'buscando' :
+      state.assistantZone === 'results' ? 'propuestas' : 'escritura';
+    if (!esferaIA && window.OrbitaIA) esferaIA = window.OrbitaIA(el('assistant-sphere'), modo);
+    if (esferaIA) esferaIA.modo(modo);
+  }
+
+  function ajustarConsulta() {
+    var input = el('assistant-input');
+    input.className = '';
+    if (input.value && input.scrollHeight > input.clientHeight + 2) input.className = 'wrap';
+    if (input.selectionEnd === input.value.length) input.scrollTop = input.scrollHeight;
+  }
+
+  function ayudaConsulta() {
+    el('assistant-status').textContent = el('assistant-input').value ?
+      'Selecciona Buscar o pulsa Hecho en el teclado' : 'Escribe o usa el micrófono del teclado';
+  }
+
   function cerrarAsistente(reanudar) {
+    if (state.assistantZone === 'voz') {
+      window.VozTV.cerrar();
+      state.assistantZone = 'input';
+    }
     state.assistantGeneration++;
     state.assistantOpen = false; state.assistantEditing = false; state.assistantBusy = false;
     el('assistant-overlay').hidden = true;
-    el('assistant-overlay').className = 'assistant-overlay';
-    try { el('assistant-input').blur(); } catch (error) { /* DOM mínimo de prueba */ }
+    detenerEsfera();
+    try { el('assistant-input').blur(); el('assistant-submit').blur(); el('ia-edit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     if (reanudar && state.assistantResume && state.screen === 'player' && state.playing)
       try { el('video').play(); } catch (error) { /* algunos Tizen exigen el mando */ }
     state.assistantResume = false;
@@ -1222,7 +2071,9 @@
       box.className = 'card'; box.id = 'assistant-card' + i;
       var top = document.createElement('div'); top.className = 'assistant-result-top';
       var frame = document.createElement('div'); frame.className = 'art';
-      var art = document.createElement('img'); art.src = item.art || ''; art.alt = '';
+      var art = document.createElement('img'); art.alt = '';
+      art.onerror = function () { this.onerror = null; this.src = 'marca.svg'; };
+      art.src = item.art || 'marca.svg';
       var info = document.createElement('div'); info.className = 'assistant-result-info';
       var rank = document.createElement('div'); rank.className = 'assistant-result-rank';
       rank.textContent = 'ELECCIÓN ' + (i < 9 ? '0' : '') + (i + 1);
@@ -1246,7 +2097,11 @@
       enlazarAsistente(box, i); host.appendChild(box);
     }
     el('assistant-results-view').hidden = !state.assistantResults.length;
-    if (state.assistantResults.length) focusAsistente();
+    if (state.assistantResults.length) {
+      focusAsistente();
+      // Solo al recibir propuestas nuevas, nunca al volver de una ficha.
+      el('assistant-overlay').className += ' presenting';
+    }
   }
 
   function enlazarAsistente(box, index) {
@@ -1259,6 +2114,9 @@
 
   function focusAsistente() {
     state.assistantZone = 'results';
+    el('ia-edit').blur();
+    el('assistant-submit').blur();
+    mostrarEsfera();
     el('assistant-position').textContent = (state.assistantIndex + 1) + ' / ' + state.assistantResults.length;
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
@@ -1273,40 +2131,78 @@
   }
 
   function editarAsistente() {
+    if (!state.assistantOpen || state.assistantBusy) return;
+    if (state.assistantResults.length && !state.assistantEditing) ayudaConsulta();
     state.assistantEditing = true; state.assistantZone = 'input';
+    mostrarEsfera(); ajustarConsulta();
     el('assistant-box').className = 'assistant-box focus';
     el('assistant-submit').className = 'assistant-submit';
     try { el('assistant-input').focus(); } catch (error) { /* DOM mínimo de prueba */ }
   }
 
+  function resumenAsistente() {
+    var total = state.assistantResults.length;
+    return (total === 1 ? '1 resultado' : total + ' resultados') +
+      (state.assistantApproximate ? ' · momento aproximado' : '');
+  }
+
   function seleccionarBuscarAsistente() {
+    if (!state.assistantOpen || state.assistantBusy) return;
     state.assistantEditing = false; state.assistantZone = 'submit';
-    try { el('assistant-input').blur(); } catch (error) { /* DOM mínimo de prueba */ }
+    if (state.assistantResults.length) {
+      el('assistant-status').textContent = resumenAsistente();
+    }
+    mostrarEsfera();
     el('assistant-box').className = 'assistant-box';
-    el('assistant-submit').className = 'assistant-submit focus';
+    var boton = el('assistant-submit');
+    boton.className = 'assistant-submit focus';
+    if (document.activeElement !== boton) boton.focus();
+  }
+
+  // Elegir el texto de espera según la petición. Solo la API decide qué buscar.
+  function mensajesBusqueda(consulta) {
+    var texto = consulta.toLowerCase();
+    if (/\b(escenas?|secuencias?|en qu[eé] (minuto|momento)|desde el minuto)\b/.test(texto))
+      return ['Analizo las pistas de la escena…', 'Busco a qué título pertenece…',
+        'Intento ubicar ese momento…'];
+    if (/\b(cap[ií]tulo|episodio|temporada)s?\b/.test(texto))
+      return ['Identifico la serie…', 'Consulto sus temporadas…', 'Busco el episodio en la ficha…'];
+    if (/\b(parecid[ao]s?|similar(es)?|del estilo|como la de|como el de)\b/.test(texto))
+      return ['Analizo tu referencia…', 'Comparo temas y estilos…', 'Busco títulos afines en el catálogo…'];
+    if (/\b(filmograf[ií]a|protagonizad[ao]s? por|dirigid[ao]s? por)\b/.test(texto))
+      return ['Identifico a quién te refieres…', 'Repaso su filmografía…', 'Consulto las fichas del catálogo…'];
+    if (/\b(recomi[eé]nda\w*|sugi[eé]re\w*|pel[ií]culas|series|opciones|una (pel[ií]cula|serie))\b/.test(texto))
+      return ['Identifico tus preferencias…', 'Selecciono títulos que encajan…',
+        'Contrasto la selección con el catálogo…'];
+    return ['Interpreto tu consulta…', 'Busco coincidencias en el catálogo…',
+      'Comparo títulos y fechas de estreno…'];
   }
 
   function enviarAsistente() {
-    if (state.assistantBusy) return;
+    if (!state.assistantOpen || state.assistantBusy) return;
     var input = el('assistant-input');
     var prompt = String(input.value || '').replace(/^\s+|\s+$/g, '');
     if (prompt.length < 2) {
-      el('assistant-status').textContent = 'Dime qué quieres buscar.'; editarAsistente(); return;
+      editarAsistente(); el('assistant-status').textContent = 'Dime qué quieres buscar.'; return;
     }
     state.assistantEditing = false; state.assistantBusy = true;
-    el('assistant-overlay').className = 'assistant-overlay thinking';
     // Solo enviar otra consulta reemplaza los resultados de la búsqueda anterior.
     state.assistantResults = []; state.assistantIndex = 0; state.assistantStartMs = null;
-    try { input.blur(); } catch (error) { /* DOM mínimo de prueba */ }
+    try { input.blur(); el('assistant-submit').blur(); } catch (error) { /* DOM mínimo de prueba */ }
     el('assistant-box').className = 'assistant-box';
     el('assistant-submit').className = 'assistant-submit';
-    el('assistant-status').textContent = 'Buscando títulos y preparando el porqué de cada elección…';
+    // El servidor responde una sola vez. Los mensajes acompañan la espera sin
+    // adelantar resultados ni modificar el tiempo de la consulta.
+    var estado = el('assistant-status');
+    var frases = mensajesBusqueda(prompt);
+    estado.textContent = frases[0];
+    mostrarEsfera();
+    if (esferaIA) esferaIA.mensajes(el('ia-phrase'), estado, frases);
     el('assistant-answer').hidden = true; el('assistant-results-view').hidden = true;
     var generation = ++state.assistantGeneration;
     api('assistant/search', 'POST', { prompt: prompt }, function (data) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
       state.assistantBusy = false;
-      el('assistant-overlay').className = 'assistant-overlay';
       state.assistantStartMs = data.start_seconds === null || data.start_seconds === undefined
         ? null : Math.max(0, data.start_seconds * 1000);
       state.assistantApproximate = !!data.approximate;
@@ -1322,14 +2218,16 @@
       el('assistant-answer').textContent = data.message || '';
       el('assistant-answer').hidden = !data.message;
       el('assistant-status').textContent = results.length
-        ? results.length + ' resultados' + (state.assistantApproximate ? ' · momento aproximado' : '')
+        ? resumenAsistente()
         : 'No encontré un título disponible con esa descripción.';
       renderAsistente();
       if (!results.length) editarAsistente();
     }, function (message) {
       if (!state.assistantOpen || generation !== state.assistantGeneration) return;
-      state.assistantBusy = false; el('assistant-overlay').className = 'assistant-overlay';
-      el('assistant-status').textContent = message; editarAsistente();
+      state.assistantBusy = false;
+      // Compatibilidad con la denominación de versiones anteriores de la API.
+      el('assistant-status').textContent = String(message || 'No se pudo buscar.').replace(/\bLuna\b/g, 'SergioFlix');
+      editarAsistente();
     });
   }
 
@@ -1342,9 +2240,34 @@
   }
 
   function tecladoAsistente(code, event) {
+    if (state.assistantZone === 'voz') {
+      if (window.VozTV.escribiendo()) {
+        // Hecho envía el texto visible. Cancelar cierra únicamente el teclado.
+        if (event.isComposing || code === 8 || code === 229) return;
+        if (code === 65376 || code === KEY_OK) {
+          if (!event.repeat) window.VozTV.buscar();
+        } else if (code === 65385) {
+          window.VozTV.acciones();
+        } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
+        else return;
+      } else if (inList(KEY_BACK, code)) cerrarAsistente(true);
+      else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_UP || code === KEY_OK) {
+        if (!event.repeat) window.VozTV.tecla(code);
+      } else return; // La tecla de micrófono pertenece a Samsung.
+      event.preventDefault(); return;
+    }
+    // Tizen distingue Hecho y Cancelar del teclado de las teclas del mando.
+    // Cerrar el teclado deja Buscar al alcance sin enviar el texto.
+    if (code === 65385 && state.assistantEditing) {
+      seleccionarBuscarAsistente(); event.preventDefault(); return;
+    }
+    if (code === 65376 && (state.assistantEditing || state.assistantZone === 'submit')) {
+      if (!event.isComposing) enviarAsistente();
+      event.preventDefault(); return;
+    }
     if (state.assistantEditing) {
       // Backspace pertenece al campo: dejar el borrado nativo sin cerrar el asistente.
-      if (code === 8) return;
+      if (code === 8 || event.isComposing || code === 229) return;
       if (code === KEY_OK) { enviarAsistente(); event.preventDefault(); }
       else if (code === KEY_RIGHT || code === KEY_DOWN) {
         seleccionarBuscarAsistente(); event.preventDefault();
@@ -1361,7 +2284,16 @@
       else return;
       event.preventDefault(); return;
     }
-    if (code === KEY_UP) { seleccionarBuscarAsistente(); event.preventDefault(); return; }
+    if (state.assistantZone === 'change') {
+      if (code === KEY_OK || code === KEY_UP || code === KEY_LEFT) editarAsistente();
+      else if (code === KEY_DOWN) focusAsistente();
+      else return;
+      event.preventDefault(); return;
+    }
+    if (code === KEY_UP) {
+      state.assistantZone = 'change';
+      el('ia-edit').focus(); event.preventDefault(); return;
+    }
     if (code === KEY_RIGHT && state.assistantIndex < state.assistantResults.length - 1)
       state.assistantIndex++;
     else if (code === KEY_LEFT && state.assistantIndex > 0) state.assistantIndex--;
@@ -1386,8 +2318,8 @@
     var type = raw.type || 'movie';
     var volverA = origin === 'assistant' ? 'assistant' :
       (state.section === 'search' && state.screen === 'home' ? 'search' : state.screen);
-    var generation = ++state.detailGeneration;
-    brandLoading('Abriendo ' + (raw.name || '') + '…', volverA);
+    var generation = brandLoading('Abriendo ' + (raw.name || '') + '…', volverA,
+      'ficha', raw.background || raw.poster || item.art);
     api('content/' + type + '/' + raw.id, 'GET', null, function (data) {
       if (generation !== state.detailGeneration) return;
       state.item = data;
@@ -1649,6 +2581,17 @@
   }
 
   /** Tira horizontal para series; lista musical vertical para karaoke. */
+  // Cada episodio ocupa 329 px. Precargar más de una pantalla y dejar
+  // margen al retroceder sin solicitar las 60 miniaturas al abrir la ficha.
+  function prepararEpisodios(host, indice) {
+    var desde = Math.max(0, indice - 4);
+    var hasta = Math.min(host.children.length, indice + 12);
+    for (var i = desde; i < hasta; i++) {
+      var img = host.children[i].children[0].children[0];
+      if (img && img.miniatura && !img.src) img.src = img.miniatura;
+    }
+  }
+
   function pintarTira(host, lista, activo, prefijo, alPulsar, alPasar) {
     if (esKaraoke()) {
       pintarListaCanciones(host, lista, activo, prefijo, alPulsar, alPasar);
@@ -1661,7 +2604,7 @@
       caja.className = 'ep' + (i === activo ? ' focus' : '');
       caja.id = prefijo + i;
       var marco = document.createElement('div'); marco.className = 'shot';
-      var img = document.createElement('img'); img.src = ep.thumbnail || ''; img.alt = '';
+      var img = document.createElement('img'); img.miniatura = ep.thumbnail; img.alt = '';
       marco.appendChild(img);
       var progreso = progresoVideo(ep.id);
       if (progreso && progreso.progress > 0) {
@@ -1685,6 +2628,8 @@
       conPunteroEpisodio(caja, i, alPulsar, alPasar);
       host.appendChild(caja);
     }
+    host.style.transform = 'translateX(0px)';
+    prepararEpisodios(host, 0);
   }
 
   function conPunteroEpisodio(caja, indice, alPulsar, alPasar) {
@@ -1718,7 +2663,10 @@
       if (caja) {
         caja.className += ' focus';
         if (esKaraoke()) desplazarListaCanciones(el('detail-episodes'), caja);
-        else el('detail-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        else {
+          prepararEpisodios(el('detail-episodes'), state.depisode);
+          el('detail-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        }
       }
     }
   }
@@ -1785,7 +2733,12 @@
   }
 
   function cerrarEleccionEpisodio() {
+    var prompt = state.resumePrompt;
     state.resumePrompt = null; el('resume-prompt').hidden = true;
+    if (prompt && prompt.following && !prompt.confirmed && state.playing) {
+      if (state.playing.finalizado) stopPlayback(false);
+      else if (prompt.resumeVideo) alternar();
+    }
   }
 
   function resolverEleccionEpisodio(indice) {
@@ -1795,7 +2748,12 @@
     var desdeInicio = state.resumeChoice === 1;
     var posicionGuardada = desdeInicio ? null : (prompt.progreso.position_ms || null);
     var episodio = prompt.episodio;
+    prompt.confirmed = true;
     cerrarEleccionEpisodio();
+    if (prompt.following) {
+      playFollowing(episodio, desdeInicio, posicionGuardada, true);
+      return;
+    }
     abrirEpisodio(episodio, desdeInicio, posicionGuardada);
   }
 
@@ -1836,8 +2794,7 @@
       var resume = play.reiniciar ? 0 :
         (play.requestedStart !== null ? play.requestedStart : (progress ? progress.position_ms || 0 : 0));
       play.reiniciar = false; play.requestedStart = null; play.versionId = data.version_id;
-      logroCarga('¡Listo!', 'Cargando…');
-      alCargarVideo(function () {
+      abrirTrasAvisoKaraoke(function () {
         if (gen !== state.generacion || !state.playing) return;
         var video = el('video');
         video.src = data.stream_url; video.load(); startAt(video, resume / 1000);
@@ -1855,19 +2812,15 @@
 
   /* ---------------------------------------------------------- reproductor */
 
-  /* La preparación comunica hitos reales, nunca porcentajes ni segundos inventados.
-     Una rueda serena confirma que hay trabajo en curso sin prometer un tiempo falso. */
-
-  function detenerCarga() {
+  function detenerCarga(reproduciendo) {
     var carga = state.carga;
     carga.version++;
     if (carga.logro) window.clearTimeout(carga.logro);
-    carga.activa = false; carga.transicion = false;
-    carga.logro = null; carga.cola = [];
-    carga.etapa = ''; carga.minimoHasta = 0; carga.iniciarVideo = null;
-    el('player-loading-modal').className = 'loading-modal';
+    carga.activa = false; carga.logro = null;
+    carga.etapa = ''; carga.iniciarVideo = null;
     el('player-loading').hidden = true;
     el('player-success').hidden = true;
+    if (window.OrbitaTV) window.OrbitaTV.cerrar(reproduciendo);
   }
 
   /** La imagen manda: cierra la carga y revoca sus transiciones pendientes. */
@@ -1875,94 +2828,74 @@
     var play = state.playing;
     if (state.screen !== 'player' || !play || state.dead || el('video').paused ||
         (!play.source && !play.localKaraoke) || state.carga.iniciarVideo) return;
+    if (play.live && (play.checking || !play.arrancando || play.trace.closed)) return;
     if (play.trace && !play.trace.first) {
       play.trace.first = true;
-      registrarReproduccion('first_frame', { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) });
+      if (!play.live && !play.localKaraoke) {
+        datosFuente(play.source).estadoVersion = 'probada';
+        play.manualVersion = null;
+        if (state.menu >= 0 && state.menuTipo === 'versiones') renderMenu();
+      }
+      var timing = { elapsed_ms: Math.min(86400000, Date.now() - play.trace.started) };
+      if (play.transition && !play.transition.measured) {
+        timing.episode_transition = play.transition.automatic ? 'auto' : 'manual';
+        timing.duration_ms = Math.max(0, Math.min(86400000, Date.now() - play.transition.at));
+        play.transition.measured = true;
+        play.catalogoPrevio = false;
+      }
+      if (play.live) {
+        window.clearTimeout(play.timer);
+        play.medirCarga = null;
+        play.firstAt = Date.now();
+        play.firstMs = timing.elapsed_ms;
+        timing.duration_ms = Math.min(86400000, Date.now() - (play.recoveringAt || play.selectedAt));
+        if (play.recoveringAt) {
+          registrarReproduccion('recovered', { elapsed_ms: timing.duration_ms });
+          play.recoveringAt = 0;
+        }
+      }
+      registrarReproduccion('first_frame', timing);
     }
     play.arrancando = false;
-    detenerCarga();
+    if (state.carga.activa && !play.localKaraoke && state.zone === 'none') touchControls();
+    detenerCarga(true);
     el('player-brand').hidden = true;
     state.esperando = false; state.avanceEn = Date.now();
     if (!state.salto) trabajando('');
   }
 
-  function esperarCarga(texto) {
-    var carga = state.carga;
-    var version = carga.version;
-    carga.activa = true; carga.transicion = false;
-    carga.etapa = texto;
-    carga.minimoHasta = texto === 'Eligiendo la mejor alternativa…' ? Date.now() + ELECCION_MINIMA : 0;
+  function esperarCarga(texto, paso, hito, enVivo) {
+    // Una versión anterior puede dejar los controles visibles sobre Órbita.
+    if (!state.carga.activa && paso !== undefined) ocultarControles();
+    state.carga.activa = true;
+    state.carga.etapa = texto;
     el('player-brand').hidden = true;
     el('player-success').hidden = true;
-    el('player-loading-modal').className = 'loading-modal';
-    el('player-loading-text').textContent = texto;
     el('player-loading').hidden = false;
-    // Si la fuente quedó lista antes de terminar el segundo hito, se cargó pero no se
-    // abrió: empezar aquí evita que la película avance con sonido detrás del modal.
-    if (texto === 'Cargando…' && carga.iniciarVideo) {
-      var iniciar = carga.iniciarVideo; carga.iniciarVideo = null; iniciar();
+    if (paso !== undefined && window.OrbitaTV) {
+      window.OrbitaTV.etapa(paso, texto, hito, enVivo);
+    } else {
+      el('player-loading-modal').className = 'loading-modal';
+      el('player-loading-text').textContent = texto;
     }
   }
 
-  function siguienteLogro() {
-    var carga = state.carga;
-    if (!carga.activa || carga.transicion || !carga.cola.length) return;
-    if (carga.minimoHasta && Date.now() < carga.minimoHasta) {
-      var versionMinima = carga.version;
-      if (!carga.logro) carga.logro = window.setTimeout(function () {
-        if (!carga.activa || carga.version !== versionMinima) return;
-        carga.logro = null; siguienteLogro();
-      }, carga.minimoHasta - Date.now());
-      return;
-    }
-    var hito = carga.cola.shift();
-    var version = carga.version;
-    carga.transicion = true;
-    el('player-loading-modal').className = 'loading-modal';
-    // El cambio breve de estado separa dos hitos reales sin simular avance numérico.
+  // El karaoke conserva su aviso y sus tiempos. No alimenta las estimaciones de red.
+  function abrirTrasAvisoKaraoke(iniciar) {
+    var carga = state.carga, version = carga.version;
+    carga.iniciarVideo = iniciar;
     carga.logro = window.setTimeout(function () {
       if (!carga.activa || carga.version !== version) return;
       el('player-loading').hidden = true;
-      el('player-success-text').textContent = hito.texto;
+      el('player-success-text').textContent = '¡Listo!';
       el('player-success').hidden = false;
       carga.logro = window.setTimeout(function () {
         if (!carga.activa || carga.version !== version) return;
-        el('player-success').hidden = true;
-        carga.transicion = false; carga.logro = null;
-        if (hito.siguiente) esperarCarga(hito.siguiente);
-        else carga.activa = false;
-        siguienteLogro();
+        carga.logro = null; carga.iniciarVideo = null;
+        esperarCarga('Cargando…');
+        iniciar();
       }, 1000);
     }, 240);
-  }
-
-  function logroCarga(texto, siguiente) {
-    if (!state.carga.activa) return;
-    state.carga.cola.push({ texto: texto, siguiente: siguiente || '' });
-    siguienteLogro();
-  }
-
-  function alternativaCarga() {
-    detenerCarga();
-    state.carga.activa = true; state.carga.transicion = true;
-    var version = state.carga.version;
-    el('player-brand').hidden = true;
-    el('player-success-text').textContent = 'Espera. ¡Encontramos una alternativa mejor!';
-    el('player-success').hidden = false;
-    state.carga.logro = window.setTimeout(function () {
-      if (!state.carga.activa || state.carga.version !== version) return;
-      el('player-success').hidden = true;
-      state.carga.transicion = false; state.carga.logro = null;
-      esperarCarga('Cargando…');
-      siguienteLogro();
-    }, 1000);
-  }
-
-  /** Abre el archivo al llegar a «Cargando», o inmediatamente si ya no hay flujo visual. */
-  function alCargarVideo(iniciar) {
-    var carga = state.carga;
-    if (!carga.activa || carga.etapa === 'Cargando…') { iniciar(); return; }
-    carga.iniciarVideo = iniciar;
   }
 
   function note(text, conAccion) {
@@ -2009,7 +2942,20 @@
     state.finBoton = indice;
     var boton = state.fin[indice];
     if (!boton || boton.id === 'home') { stopPlayback(true); return; }
+    if (boton.id === 'detail' || boton.id === 'episodes') {
+      stopPlayback(false);
+      if (boton.id === 'episodes') { state.dzone = 'episodios'; enfocarDetalle(); }
+      return;
+    }
     var play = state.playing;
+    if (boton.id === 'versiones' || boton.id === 'reintentarVersion') {
+      state.dead = false;
+      el('player-brand').hidden = true;
+      el('player-action').hidden = true;
+      openMenu('versiones');
+      if (boton.id === 'reintentarVersion') cambiarVersion(play.manualVersion.elegida);
+      return;
+    }
     if (boton.id === 'otra' && play && play.channel) { tune(play.channel); return; }
     state.dead = false;
     playVideo(state.item && state.item.type ? state.item.type : 'movie',
@@ -2019,6 +2965,12 @@
   }
 
   function sinContenido() {
+    if (state.playing && state.playing.transition) {
+      finalizar('No se pudo abrir este episodio.', [
+        { id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
+        { id: 'episodes', label: 'Episodios', icon: ICON.episode }
+      ]); return;
+    }
     finalizar('Este contenido no está disponible ahora mismo. Puedes reintentar o elegir otro título.',
               [{ id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
                salidaReproduccion()]);
@@ -2063,37 +3015,309 @@
     return !!play && local * 1000 < (play.limite || 0);
   }
 
-  function tune(channel) {
-    cerrarIntento(false);
-    var gen = state.generacion;
-    show('player'); note('Sintonizando ' + channel.name + '…');
-    state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
-                      video: '', channel: channel };
-    state.sources = []; state.attempt = 0; state.dead = false;
-    api('tv/tune', 'POST', { channel_id: channel.id }, function (data) {
-      if (gen !== state.generacion) return;
-      var items = data.items || [];
-      // Son respaldos automáticos de la misma señal, no «versiones» para elegir.
-      state.items = []; state.sources = [];
-      for (var i = 0; i < items.length; i++) state.sources.push(items[i].source_id);
-      if (!state.sources.length) {
-        finalizar('No hay una señal disponible para este canal.',
-                  [{ id: 'home', label: 'Volver a canales', icon: ICON.back, principal: true }]);
-        return;
+  // El directo conserva su identidad y nunca entra en la ruta de reanudación.
+  function focoCanal(channel) {
+    var row = state.rows[state.row];
+    return { row: row && row.title, column: state.column, id: channel.id };
+  }
+
+  function restaurarCanal(focus) {
+    if (!focus) return;
+    for (var r = 0; r < state.rows.length; r++) {
+      var row = state.rows[r];
+      if (row.title !== focus.row || !row.items.length) continue;
+      state.row = r; state.column = Math.min(focus.column, row.items.length - 1);
+      for (var c = 0; c < row.items.length; c++) {
+        if (row.items[c].id === focus.id) { state.column = c; break; }
       }
-      begin(state.sources[0], channel.name, '');
-    }, function (message) {
-      if (gen === state.generacion) finalizar(message || 'No se pudo sintonizar este canal.',
-        [{ id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
-         { id: 'home', label: 'Volver a canales', icon: ICON.back }]);
+      return;
+    }
+  }
+
+  // Memoria de este televisor. Nunca guardar direcciones de emisión ni errores de red local.
+  var saludTV = [];
+  function historialTV(item) {
+    if (!item.route_id) return null;
+    var now = Date.now(), record;
+    for (var i = saludTV.length - 1; i >= 0; i--) {
+      record = saludTV[i];
+      if (now - record.at > 1800000) saludTV.splice(i, 1);
+      else if (record.id === item.route_id) return record;
+    }
+    return null;
+  }
+
+  function aprenderTV(play, success, code) {
+    if (!play.route || !play.route.route_id || code === 'network_error' || code === 'cast_busy') return;
+    var record = historialTV(play.route);
+    if (!record) {
+      if (saludTV.length >= 64) saludTV.shift();
+      record = { id: play.route.route_id, good: 0, bad: 0 };
+      saludTV.push(record);
+    }
+    record.at = Date.now();
+    if (success) {
+      if (record.mode !== play.mode) record.good = 0;
+      record.mode = play.mode; record.good++; record.bad = 0;
+      record.ms = play.firstMs;
+    } else {
+      record.bad++;
+      if (record.bad >= 2) record.good = 0;
+    }
+  }
+
+  function elegirRutaTV(items) {
+    var best = 0, cost = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var history = historialTV(items[i]);
+      var ms = history && history.bad >= 2 ? 30000 :
+        history && history.good >= 2 ? history.ms : 15000;
+      // A igual historial preferir HD sin desplazar una ruta ya estable.
+      if (history && history.good >= 2) ms -= Math.min(1080, items[i].height || 0) / 4;
+      if (ms < cost) { best = i; cost = ms; }
+    }
+    return items.splice(best, 1)[0];
+  }
+
+  var PLAZO_TV = 24000;
+
+  function cargaDirecto(paso, texto) {
+    trabajando('');
+    el('player-action').hidden = true;
+    esperarCarga(texto, paso, null, true);
+  }
+
+  // El plazo del televisor empieza con la URL, nunca durante la preparación del PC.
+  function esperarImagenTV(play) {
+    var video = el('video'), ultimoEstado = 0, ultimoFin = 0, progreso = 0;
+    function medir() {
+      var fin = 0;
+      try {
+        if (video.buffered.length) fin = video.buffered.end(video.buffered.length - 1);
+      } catch (error) { /* Algunos Tizen no exponen el búfer HLS. */ }
+      if (video.readyState > ultimoEstado || fin > ultimoFin) progreso = Date.now();
+      ultimoEstado = Math.max(ultimoEstado, video.readyState || 0);
+      ultimoFin = Math.max(ultimoFin, fin);
+    }
+    play.medirCarga = medir;
+    plazoDirecto(play, play.mode === 'direct' ? 8000 : 10000, function () {
+      medir();
+      // Una sola prórroga si Tizen acaba de recibir datos. Un estado fijo no cuenta.
+      if (progreso && Date.now() - progreso < 2000 && Date.now() < play.deadline) {
+        plazoDirecto(play, 2000, function () { falloDirecto(play, 'startup_timeout'); });
+      } else falloDirecto(play, 'startup_timeout');
     });
   }
 
-  function playVideo(type, videoId, title, desdeInicio, requestedStartMs) {
+  function abrirDirecto(play, item, mode) {
+    var sourceId = item.source_id;
+    play.route = item;
+    var gen = state.generacion;
+    function vigente() { return gen === state.generacion && state.playing === play && !state.dead; }
+    play.mode = mode; play.tries++; play.liveClock = null;
+    play.segmentSeconds = item.segment_seconds || 5;
+    state.esperando = false;
+    cargaDirecto(1, (play.tries > 1 || play.recoveringAt ? 'Reconectando ' : 'Conectando con ') + play.title + '…');
+    // La preparación adaptada incluye hasta 11 s de FFmpeg más el inicio de sesión.
+    plazoDirecto(play, mode === 'direct' ? 5000 : 13000, function () {
+      falloDirecto(play, 'startup_timeout');
+    });
+    play.trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
+      buffering: 0, stableMs: 0, stableSent: false, closed: false };
+    play.pendingSource = sourceId;
+    function failed(message, status, code, data) {
+      if (vigente()) falloDirecto(play, status ? ((data && data.cause) || code || 'player_error') : 'network_error');
+    }
+    play.request = api('playback/start', 'POST', { source_id: sourceId, attempt_id: play.trace.id,
+      playback_id: play.playbackId, client: 'tv' }, function () {
+      if (!vigente()) return;
+      if (mode !== 'direct') cargaDirecto(1, 'Optimizando la señal de ' + play.title + '…');
+      play.request = api('playback/cast', 'POST', { source_id: sourceId, position_ms: 0, live_mode: mode },
+        function (data) {
+          if (!vigente()) return;
+          play.source = sourceId; play.pendingSource = ''; play.request = null;
+          play.mode = data.live_mode || mode;
+          if (play.mode !== 'direct') play.segmentSeconds = 2;
+          play.arrancando = true; play.arranqueEn = state.avanceEn = Date.now();
+          state.ultimoT = -1; state.zone = 'none';
+          el('player-title').textContent = play.title;
+          cargaDirecto(2, 'Preparando la imagen de ' + play.title + '…');
+          var video = el('video');
+          esperarImagenTV(play);
+          video.src = data.stream_url; video.load();
+          try { video.play(); } catch (error) { failed('', 500, 'player_error'); return; }
+          renderControles();
+        }, failed);
+    }, failed);
+  }
+
+  // Cada selección tiene un plazo total, incluso si una petición no responde.
+  function plazoDirecto(play, ms, action) {
+    window.clearTimeout(play.timer);
+    play.timer = window.setTimeout(function () {
+      if (state.playing === play && !state.dead) action();
+    }, Math.max(1, Math.min(ms, play.deadline - Date.now())));
+  }
+
+  function soltarDirecto(play) {
+    var sourceId = play.source || play.pendingSource;
+    state.generacion++;
+    window.clearTimeout(play.timer);
+    if (play.request) play.request.cancelLive();
+    play.medirCarga = null;
+    play.request = null; play.source = ''; play.pendingSource = ''; play.arrancando = false;
+    vaciarVideo();
+    if (sourceId) api('playback/stop', 'POST', { source_id: sourceId }, function () {}, function () {});
+  }
+
+  function finDirecto(message) {
+    var play = state.playing;
+    soltarDirecto(play);
+    if (!play.trace) api('events', 'POST', { event: 'tv_tune_failed',
+      elapsed_ms: Math.max(0, Date.now() - play.selectedAt) }, function () {}, function () {});
+    finalizar(message || 'No se pudo sintonizar este canal.',
+      [{ id: 'otra', label: 'Reintentar', icon: ICON.restart, principal: true },
+       { id: 'home', label: 'Volver a canales', icon: ICON.back }]);
+  }
+
+  function pedirCanal(play, refresh, mode) {
+    var gen = state.generacion;
+    plazoDirecto(play, 15000, function () { finDirecto('La señal tardó demasiado.'); });
+    play.request = api('tv/tune', 'POST', { channel_id: play.channel.id, refresh: refresh }, function (data) {
+      if (gen !== state.generacion) return;
+      window.clearTimeout(play.timer);
+      play.request = null;
+      var items = data.items || [];
+      if (!items.length) { finDirecto(); return; }
+      if (!data.live) {
+        for (var i = 0; i < items.length; i++) state.sources.push(items[i].source_id);
+        begin(state.sources[0], play.title, ''); return;
+      }
+      play.live = true; play.canAdapt = data.can_adapt;
+      play.routes = items;
+      var route = refresh ? play.routes.shift() : elegirRutaTV(play.routes);
+      var history = historialTV(route);
+      if (!play.canAdapt) mode = 'direct';
+      if (!mode && data.preferred_mode === 'video')
+        mode = history && history.good >= 2 && history.mode === 'video720' ? 'video720' : 'video';
+      if (!mode && history && history.good >= 2) mode = history.mode;
+      if (play.tries && !margenTV(play, mode || 'direct')) { finDirecto(); return; }
+      abrirDirecto(play, route, mode || 'direct');
+    }, function (message, status) {
+      if (gen !== state.generacion) return;
+      if (!status && !play.tuneRetried && Date.now() + 900 < play.deadline) {
+        play.tuneRetried = true;
+        cargaDirecto(play.live ? 1 : 0, 'Reconectando ' + play.title + '…');
+        plazoDirecto(play, 900, function () { pedirCanal(play, refresh, mode); });
+      } else finDirecto(message);
+    });
+  }
+
+  function tune(channel) {
+    cerrarIntento(false);
+    show('player');
+    var play = state.playing = { title: channel.name, offset: 0, total: 0, source: '', pendingSource: '',
+      video: '', channel: channel, origin: focoCanal(channel), selectedAt: Date.now(), playbackId: traceId(),
+      tries: 0, deadline: Date.now() + PLAZO_TV };
+    el('player-title').textContent = play.title;
+    cargaDirecto(0, 'Sintonizando ' + play.title + '…');
+    state.items = []; state.sources = []; state.attempt = 0; state.dead = false;
+    pedirCanal(play, false);
+  }
+
+  function falloDirecto(play, code) {
+    if (play !== state.playing || state.dead || play.checking || !play.trace || play.trace.closed) return;
+    if (play.trace.first) {
+      // Un corte de una señal ya visible recibe su propio margen de recuperación.
+      // Varios destellos de imagen seguidos no deben renovar el límite indefinidamente.
+      if (!play.recoveryWindow || Date.now() - play.firstAt >= 15000) {
+        play.deadline = Date.now() + PLAZO_TV; play.tries = 0; play.renewed = false;
+        play.recoveryWindow = true;
+      }
+      play.recoveringAt = Date.now();
+      registrarReproduccion('recovery_started', { error_code: code });
+    }
+    if (code === 'player_error' || code === 'playback_stalled' || code === 'decode_error') {
+      play.checking = true;
+      var gen = state.generacion;
+      cargaDirecto(1, 'Reconectando ' + play.title + '…');
+      plazoDirecto(play, 1800, function () { cambiarDirecto(play, code); });
+      play.request = api('playback/status', 'GET', null, function (data) {
+        if (state.generacion !== gen) return;
+        var same = data.source_id === play.source;
+        cambiarDirecto(play, same && data.source_error ? data.source_error : code);
+      }, function () { if (state.generacion === gen) cambiarDirecto(play, 'network_error'); });
+      return;
+    }
+    cambiarDirecto(play, code);
+  }
+
+  function margenTV(play, mode) {
+    // No abrir un intento al que solo le quedarían unos segundos para preparar y mostrar imagen.
+    return play.deadline - Date.now() >= (mode === 'direct' ? 5000 : 12000);
+  }
+
+  function cambiarDirecto(play, code) {
+    play.checking = false;
+    aprenderTV(play, false, code);
+    var mode = play.trace.first && code === 'playback_stalled' ? play.mode : 'direct';
+    // Mega usa la misma codificación en varios servidores. Cambiar de espejo
+    // ayuda ante una caída de red, pero repetir ese video no corrige el códec.
+    var format = code === 'decode_error' || code === 'startup_timeout' ||
+      code === 'cast_conversion_failed' || code === 'cast_prepare_timeout';
+    var full = play.channel.id === 'Mega.cl' || play.channel.id === 'TVN.cl';
+    var adapted = play.mode === 'video' || play.mode === 'video720';
+    var convert = play.canAdapt && (format || (play.mode === 'audio' && code !== 'cast_busy')) &&
+      (full || adapted || !play.routes.length);
+    if (convert) {
+      if (adapted) mode = 'video720';
+      else mode = full || play.channel.id === 'ChileVision.cl' || play.mode === 'audio' ? 'video' : 'audio';
+    }
+    var exhausted = play.tries >= 3 || !margenTV(play, mode) ||
+      (convert && play.mode === 'video720') || (code === 'cast_busy' && full && adapted);
+    registrarReproduccion(exhausted ? 'error' : 'source_switch', {
+      error_code: code, switch_reason: exhausted ? null : 'automatic', elapsed_ms: Date.now() - play.trace.started });
+    play.trace.closed = true;
+    if (exhausted) { finDirecto(); return; }
+    soltarDirecto(play);
+    cargaDirecto(1, 'Reconectando ' + play.title + '…');
+    // Una ruta vencida requiere un enlace nuevo. Un error de formato no se corrige
+    // pidiendo el mismo segundo de la misma emisión.
+    var expired = code === 'upstream_missing' || code === 'upstream_rejected' || code === 'source_expired';
+    if (convert) { pedirCanal(play, false, mode); return; }
+    if (expired && !play.renewed) { play.renewed = true; pedirCanal(play, true); return; }
+    if (play.routes.length) { abrirDirecto(play, elegirRutaTV(play.routes), mode); return; }
+    if (code === 'network_error') {
+      plazoDirecto(play, 900, function () {
+        if (Date.now() >= play.deadline) finDirecto(); else pedirCanal(play, false);
+      });
+      return;
+    }
+    pedirCanal(play, false, mode);
+  }
+
+
+
+  // El contador y OK comparten una sola consulta. Nunca se activa aquí otro video.
+  function prepararCatalogo(play, following) {
+    var ticket = { video: following.id, at: Date.now(), done: false };
+    function finish(data) {
+      ticket.done = true; ticket.data = data; ticket.request = null;
+      if (ticket.accept) ticket.accept(data);
+      ticket.accept = null;
+    }
+    var previous = play.playbackId ? '?previous=' + encodeURIComponent(play.playbackId) : '';
+    ticket.request = api('playback/sources/series/' + following.id + previous, 'GET', null,
+      finish, function () { finish(null); });
+    return ticket;
+  }
+
+  function playVideo(type, videoId, title, desdeInicio, requestedStartMs, transition) {
+    if (!state.playing || state.playing.video !== videoId || state.playing.type !== type) state.items = [];
     // Cualquier resto local o respuesta pendiente pierde autoridad antes de pedir el
     // título nuevo. Esto cubre cambio de película, episodio, reintento y versión.
-    cerrarIntento(false);
-    show('player'); esperarCarga('Buscando en la red…');
+    cerrarIntento(false, !!transition);
+    show('player'); esperarCarga('Buscando en la red', 0);
     el('player-action').hidden = true;
     // Cambia al pedir el nuevo video, no al terminar su preparación: durante una espera
     // nunca puede seguir rotulado el título anterior.
@@ -2105,17 +3329,54 @@
     var gen = state.generacion;
     state.salto = null; trabajando('');
     state.zone = 'none'; state.dead = false;
-    state.playing = { title: title, offset: 0, total: 0, source: '', pendingSource: '', video: videoId, playbackId: traceId(),
+    state.playing = { title: title, type: type, offset: 0, total: 0, source: '', pendingSource: '', video: videoId, playbackId: traceId(),
                       limite: 0, rescates: 0, ultimaPosicion: 0,
                       arrancando: true, arranqueEn: Date.now(), reiniciar: !!desdeInicio,
                       requestedStart: requestedStartMs > 0 ? requestedStartMs : null,
                       watchedMs: 0 };
-    pedir('playback/sources/' + type + '/' + videoId, 'GET', null, function (data) {
+    state.playing.transition = transition;
+    state.sources = []; state.attempt = 0;
+    var ticket = transition && transition.ticket;
+    if (ticket && ticket.video === videoId && Date.now() - ticket.at < 15000) {
+      if (ticket.done) recibir(ticket.data);
+      else {
+        state.pidiendo++;
+        ticket.accept = function (data) {
+          if (gen !== state.generacion) return;
+          state.pidiendo--; recibir(data);
+        };
+      }
+    } else {
+      if (ticket && !ticket.done) ticket.request.cancelLive();
+      if (transition) transition.ticket = null;
+      consultarFuentes();
+    }
+
+    function recibir(data) {
+      transition.ticket = null;
+      if (!data || !data.items || !data.items.length) { consultarFuentes(); return; }
+      // Una consulta recién hecha al pulsar el botón conserva la política habitual.
+      state.playing.catalogoPrevio = !!data.reused || transition.at - ticket.at >= 1000;
+      usarFuentes(data);
+    }
+  }
+
+  function consultarFuentes(respaldos) {
+    var play = state.playing, gen = state.generacion;
+    pedir('playback/sources/' + play.type + '/' + play.video, 'GET', null, function (data) {
+      if (gen === state.generacion) usarFuentes(respaldos && !(data.items || []).length ? respaldos : data);
+    }, function (mensaje, status) {
       if (gen !== state.generacion) return;
+      if (respaldos) { usarFuentes(respaldos); return; }
+      if (!status || status >= 500) sinFuentes(); else sinContenido();
+    });
+  }
+
+  function usarFuentes(data) {
       var items = data.items || [];
       // Se recorre la lista entera en el orden que decidió el equipo. Declarar que no
       // hay contenido mientras aún quedan ediciones convierte un fallo puntual en uno final.
-      state.items = items;
+      state.items = reconciliarVersiones(items);
       state.sources = []; state.attempt = 0;
       // El ranking sigue visible. Solo el intento de reanudación da prioridad a la
       // edición guardada, incluso cuando su enlace e ID temporal se renovaron.
@@ -2131,19 +3392,38 @@
         if (items[i].source_id !== preferred) state.sources.push(items[i].source_id);
       }
       if (!state.sources.length) { sinContenido(); return; }
-      logroCarga('¡Encontrado!', 'Eligiendo la mejor alternativa…');
-      begin(state.sources[0], title, videoId, true);
-    }, function (mensaje, status) {
-      if (gen !== state.generacion) return;
-      // Que el equipo no pueda preguntar no significa que no haya nada que ver.
-      if (!status || status >= 500) sinFuentes(); else sinContenido();
-    });
+      esperarCarga('Eligiendo la mejor alternativa', 1, '¡Encontrado!');
+      begin(state.sources[0], state.playing.title, state.playing.video, true);
   }
 
   /* Si una fuente no arranca se pasa a la siguiente sin molestar a nadie: el usuario
      no tiene por qué saber que existen varias, ni elegir entre ellas. */
   function etiquetaFuente() {
     return state.attempt ? 'Probando otra alternativa…' : 'Abriendo la mejor alternativa…';
+  }
+
+  function datosFuente(id) {
+    for (var i = 0; i < state.items.length; i++) if (state.items[i].source_id === id) return state.items[i];
+    return {};
+  }
+
+  // Después de dos fallos del mismo proveedor, adelantar una alternativa sana
+  // sin descartar las demás. El menú mantiene el orden original del catálogo.
+  function ordenarRespaldo(play, actual) {
+    var restantes = [], elegir = -1;
+    play.fallidas = play.fallidas || [];
+    if (actual.fingerprint) play.fallidas.push(actual.fingerprint);
+    play.fallosSeguidos = play.ultimoProveedor === actual.provider ? (play.fallosSeguidos || 0) + 1 : 1;
+    play.ultimoProveedor = actual.provider;
+    for (var i = state.attempt + 1; i < state.sources.length; i++) {
+      var opcion = datosFuente(state.sources[i]);
+      if (opcion.usada || (opcion.fingerprint && play.fallidas.indexOf(opcion.fingerprint) >= 0)) continue;
+      if (elegir < 0 && play.fallosSeguidos >= 2 && actual.provider && opcion.provider &&
+          opcion.provider !== actual.provider && !opcion.reputation && opcion.playable !== false) elegir = restantes.length;
+      restantes.push(state.sources[i]);
+    }
+    if (elegir > 0) restantes.unshift(restantes.splice(elegir, 1)[0]);
+    state.sources = state.sources.slice(0, state.attempt + 1).concat(restantes);
   }
 
   function siguienteFuente(mensaje, status, code) {
@@ -2156,16 +3436,26 @@
       note('La reproducción se detuvo por inactividad. Pulsa Volver y vuelve a empezarla.');
       return;
     }
-    var oldSource = play.pendingSource || play.source, next = state.sources[state.attempt + 1], fingerprint = null;
-    for (var k = 0; k < state.items.length; k++) if (state.items[k].source_id === next) fingerprint = state.items[k].fingerprint || null;
+    var oldSource = play.pendingSource || play.source;
+    if (!play.live && !play.channel && !play.localKaraoke) {
+      if (state.menu >= 0 && state.menuTipo === 'versiones') closeMenu();
+      if (falloDeVersion(status, code)) datosFuente(oldSource).estadoVersion = 'fallida';
+    }
+    if (!play.live && !play.channel) ordenarRespaldo(play, datosFuente(oldSource));
+    var fingerprint = datosFuente(state.sources[state.attempt + 1]).fingerprint || null;
     terminarAtasco();
-    registrarReproduccion('source_switch', { switch_reason: 'automatic', error_code: code || 'player_error',
-      next_fingerprint: fingerprint, elapsed_ms: play.trace ? Math.min(86400000, Date.now() - play.trace.started) : 0 });
+    var manualFallida = play.manualVersion && !(play.trace && play.trace.first);
+    if (!manualFallida) {
+      registrarReproduccion('source_switch', { switch_reason: 'automatic', error_code: code || 'player_error',
+        next_fingerprint: fingerprint, elapsed_ms: play.trace ? Math.min(86400000, Date.now() - play.trace.started) : 0 });
+    }
     if (play.trace) play.trace.closed = true;
     // Conservar primero el último minuto confirmado. Detener el recurso abandonado
     // evita que la TV siga pidiendo sus fragmentos mientras se prepara el respaldo.
-    saveProgress(false, play.ultimaPosicion || undefined);
-    if (play.ultimaPosicion > 0) play.requestedStart = play.ultimaPosicion;
+    if (!manualFallida) {
+      saveProgress(false, play.ultimaPosicion || undefined);
+      if (play.ultimaPosicion > 0) play.requestedStart = play.ultimaPosicion;
+    }
     play.source = ''; play.pendingSource = '';
     vaciarVideo();
     if (oldSource) api('playback/stop', 'POST', { source_id: oldSource }, function () {}, function () {});
@@ -2173,9 +3463,31 @@
     // Lo que quedara pedido de la edición anterior ya no vale: sin esto su respuesta
     // tardía pisa la preparación nueva y las dos se estorban.
     state.generacion++;
+    if (manualFallida) {
+      play.arrancando = false;
+      play.requestedStart = play.manualVersion.inicio;
+      play.session = null;
+      var anterior = play.manualVersion.anterior;
+      if (anterior && !play.manualVersion.recuperando) {
+        play.manualVersion.recuperando = true;
+        esperarCarga('Volviendo a la versión anterior', 1);
+        cambiarVersion(anterior.indice, true);
+      } else finVersion();
+      return;
+    }
+    // Un enlace efímero puede vencer durante la cuenta. Renovar una vez, sin
+    // repetir la transición, la cuenta ni el identificador de reproducción.
+    if (play.catalogoPrevio && !(play.trace && play.trace.first) &&
+        (status === 410 || code === 'source_expired' || code === 'upstream_missing' || code === 'upstream_rejected')) {
+      play.catalogoPrevio = false;
+      play.arrancando = true; play.arranqueEn = Date.now();
+      var restantes = state.sources.slice(state.attempt + 1).map(datosFuente);
+      esperarCarga('Actualizando las alternativas', 0);
+      consultarFuentes(restantes.length ? { items: restantes } : null); return;
+    }
     state.attempt++;
     if (state.attempt >= state.sources.length) { sinContenido(); return; }
-    if (state.carga.activa) alternativaCarga(); else note(etiquetaFuente());
+    if (state.carga.activa) esperarCarga('Probando otra alternativa', 1); else note(etiquetaFuente());
     play.arrancando = true; play.arranqueEn = Date.now(); play.rescates = 0;
     begin(state.sources[state.attempt], play.title, play.video, state.carga.activa);
   }
@@ -2205,6 +3517,7 @@
   function begin(sourceId, title, videoId, conFlujo) {
     var gen = state.generacion;
     if (!state.playing) return;
+    datosFuente(sourceId).usada = true;
     var trace = { id: traceId(), sequence: 0, started: Date.now(), first: false,
       buffering: 0, stableMs: 0, stableSent: false, closed: false };
     state.playing.trace = trace;
@@ -2226,17 +3539,24 @@
       var sameEdition = !!started.source_fingerprint &&
         preferences.source_fingerprint === started.source_fingerprint;
       var restored = sameEdition ? preferences : null;
+      var cambio = pendiente.manualVersion;
+      if (cambio && cambio.recuperando && cambio.anterior.huella === started.source_fingerprint) {
+        restored = cambio.anterior.preferencias;
+      }
       loadAudioTracks([], -1, false);
       state.subs.serverPending = !!started.subtitles_pending;
       loadSubtitles(started.subtitles || [], restored, started);
       // Audio se inspecciona en paralelo con la preparación. `MediaTools.inspect`
       // comparte el mismo FFprobe si la conversión también lo necesita.
       pedirAudio(sourceId);
-      if (conFlujo) logroCarga('¡Listo!', 'Cargando…');
+      if (conFlujo) esperarCarga(pendiente.type === 'series' ?
+        'Cargando el episodio' : 'Cargando la película', 2, '¡Listo!');
       else note(etiquetaFuente());
       var castBody = { source_id: sourceId, position_ms: resume, force_adapted: resume > 0 };
       if (restored && restored.audio_stream_index !== null && restored.audio_stream_index !== undefined) {
         castBody.audio_stream_index = restored.audio_stream_index;
+      } else if (pendiente.transition && pendiente.transition.language) {
+        castBody.episode_language = pendiente.transition.language;
       }
       function castReady(moved) {
         if (gen !== state.generacion) return;
@@ -2247,8 +3567,11 @@
         }
         var abrir = function () {
           if (gen !== state.generacion || !state.playing) return;
-          state.playing = { title: title, offset: moved.offset_ms || 0, total: moved.duration_ms || 0,
+          state.playing = { title: title, type: pendiente.type, manualVersion: pendiente.manualVersion,
+                            channel: pendiente.channel, origin: pendiente.origin,
+                            fallidas: pendiente.fallidas, offset: moved.offset_ms || 0, total: moved.duration_ms || 0,
                             trace: trace, playbackId: pendiente.playbackId,
+                            transition: pendiente.transition, catalogoPrevio: pendiente.catalogoPrevio,
                             source: sourceId, pendingSource: sourceId,
                             fingerprint: started.source_fingerprint || '',
                             session: started.session_id, sequence: 0,
@@ -2275,18 +3598,20 @@
           // película ya en marcha y aparecen solos cuando lleguen.
           if (state.subs.serverPending) pedirSubtitulos(false);
           prepararSubtitulos();
-          renderControles(); touchControls();
+          renderControles();
+          if (!conFlujo) touchControls();
         };
-        if (conFlujo) alCargarVideo(abrir); else abrir();
+        // Los hitos de Órbita nunca aplazan la primera imagen.
+        abrir();
       }
-      function castFailed(mensaje, status, code) {
+      function castFailed(mensaje, status, code, data) {
         if (gen !== state.generacion) return;
         if (code === 'audio_track_not_found' && castBody.audio_stream_index !== undefined) {
           // Si desapareció solo la pista, la edición todavía puede reproducirse.
           delete castBody.audio_stream_index;
           pedir('playback/cast', 'POST', castBody, castReady, castFailed); return;
         }
-        if (gen === state.generacion) siguienteFuente(mensaje, status, code);
+        if (gen === state.generacion) siguienteFuente(mensaje, status, (data && data.cause) || code);
       }
       pedir('playback/cast', 'POST', castBody, castReady, castFailed);
     }, function (mensaje, status, code) {
@@ -2294,39 +3619,168 @@
     });
   }
 
-  /* Elegir versión a mano. No es probar la siguiente porque la anterior falló: es una
-     decisión del usuario, así que se va exactamente a la que pidió y la cadena de
-     reintentos automáticos arranca desde ahí. */
-  function cambiarVersion(indice) {
-    var item = state.items[indice], play = state.playing;
-    if (!item || !play) return;
-    if (play.localKaraoke) {
-      playKaraokeLocal(play.episode, true, null, indice);
-      return;
+  // Las filas pertenecen al título abierto. La cola automática sigue el ranking
+  // del servidor, pero la numeración visual no cambia al renovar los enlaces.
+  function reconciliarVersiones(lista, elegida, candidata) {
+    var nuevas = lista.slice(), filas = [], i, j;
+    for (i = 0; i < state.items.length; i++) {
+      var previa = state.items[i], actual = null;
+      // Reservar el ID ya verificado para la fila elegida incluso si hay
+      // dos copias con la misma huella en el catálogo anterior.
+      if (i === elegida) actual = nuevas.splice(nuevas.indexOf(candidata), 1)[0];
+      for (j = 0; !actual && j < nuevas.length; j++) {
+        if (nuevas[j] === candidata) continue;
+        if (previa.source_id === nuevas[j].source_id ||
+            (previa.fingerprint && previa.fingerprint === nuevas[j].fingerprint)) {
+          actual = nuevas.splice(j, 1)[0]; break;
+        }
+      }
+      if (!actual) { previa.usada = true; actual = previa; }
+      actual.estadoVersion = previa.estadoVersion;
+      if (candidata && previa.source_id === actual.source_id && previa.usada) actual.usada = true;
+      filas.push(actual);
     }
-    var titulo = play.title, videoId = play.video, watched = play.watchedMs || 0;
-    var playbackId = play.playbackId;
-    terminarAtasco();
-    registrarReproduccion('source_switch', { switch_reason: 'manual', next_fingerprint: item.fingerprint || null });
+    return filas.concat(nuevas);
+  }
+
+  function indiceActual() {
+    var play = state.playing;
+    if (play.localKaraoke) return state.attempt;
+    for (var i = 0; i < state.items.length; i++) {
+      if (play.source && state.items[i].source_id === play.source) return i;
+    }
+    return -1;
+  }
+
+  function falloDeVersion(status, code) {
+    // Una desconexión del PC, una cancelación o un ID caducado no juzgan la edición.
+    return ['upstream_missing', 'upstream_rejected', 'slow_source', 'archive_source', 'content_mismatch',
+      'audio_language_mismatch', 'decode_error', 'player_error', 'startup_timeout', 'playback_stalled',
+      'video_invalid', 'invalid_playlist', 'playlist_too_large', 'unsupported_source', 'episode_not_identified',
+      'wrong_file', 'no_video_file', 'invalid_torrent', 'invalid_source', 'cast_conversion_failed', 'piece_error',
+      'invalid_piece', 'video_probe_failed', 'probe_format_error', 'video_unavailable', 'video_truncated',
+      'preparation_timeout', 'cast_prepare_timeout', 'cast_buffer_timeout', 'cast_player_error'].indexOf(code) >= 0 ||
+      (!code && (status === 403 || status === 502));
+  }
+
+  function cancelarVersion() {
+    var check = state.versionCheck;
+    state.versionCheck = null;
+    if (check && check.request) check.request.cancelLive();
+  }
+
+  function finVersion() {
+    closeMenu();
+    finalizar('No se pudo abrir la versión elegida.', [
+      { id: 'versiones', label: 'Elegir otra versión', icon: ICON.version, principal: true },
+      { id: 'reintentarVersion', label: 'Reintentar', icon: ICON.restart },
+      salidaReproduccion()
+    ]);
+  }
+
+  function cambiarVersion(indice, recuperar) {
+    var item = state.items[indice], play = state.playing;
+    if (!item || !play || play.live || play.channel || state.salto || state.dead) return;
+    if (play.localKaraoke) {
+      closeMenu(); playKaraokeLocal(play.episode, true, null, indice); return;
+    }
+    if (state.versionCheck && state.versionCheck.indice === indice) return;
+    cancelarVersion();
+    if (item.source_id === play.source) { closeMenu(); return; }
+    var check = { indice: indice }, gen = state.generacion;
+    state.versionCheck = check;
+    state.versionInfo = '';
+    if (state.menu >= 0) renderMenu();
+
+    function vigente() {
+      return state.versionCheck === check && gen === state.generacion && play === state.playing &&
+        !state.dead && !state.salto && !play.finalizado;
+    }
+    function fallo(texto, status, code) {
+      if (!vigente()) return;
+      state.versionCheck = null;
+      if (falloDeVersion(status, code)) item.estadoVersion = 'fallida';
+      item.usada = true;
+      if (recuperar) { finVersion(); return; }
+      state.versionInfo = { indice: indice, texto: item.estadoVersion === 'fallida' ? '× Fallida' : 'No disponible',
+        detalle: texto + (play.source ? ' Se mantiene la actual.' : ' Elige otra versión.') };
+      if (state.menu >= 0) renderMenu();
+    }
+    function comprobar(candidata, lista) {
+      if (!vigente()) return;
+      function continuar() {
+        if (!vigente()) return;
+        // Reemplazar los ID solamente al confirmar el cambio. Hasta ese momento
+        // el menú y los eventos del reproductor siguen apuntando a la sesión viva.
+        var anterior = indiceActual();
+        if (lista) state.items = reconciliarVersiones(lista, indice, candidata);
+        abrirVersion(indice, anterior, recuperar, lista);
+      }
+      check.request = api('playback/version/check', 'POST', {
+        source_id: candidata.source_id, video_id: play.video, fingerprint: candidata.fingerprint,
+        current_id: play.source || null
+      }, function (data) {
+        if (data.available) continuar(); else fallo('No se pudo verificar la versión.');
+      }, function (mensaje, status, code) {
+        if (!vigente()) return;
+        // El PC sirve los archivos de TV al instante, aunque el proceso anterior
+        // siga reproduciendo. Solo ante una ruta inexistente usar el contrato previo.
+        if (status === 404 && !code) {
+          check.request = api('playback/status', 'GET', null, function (info) {
+            if (info.active ? info.source_id === play.source && info.video_id === play.video : !play.source) continuar();
+            else fallo('La reproducción cambió.');
+          }, function () { fallo('No se pudo comprobar la reproducción.'); });
+          return;
+        }
+        if (!lista && (status === 410 || code === 'upstream_rejected')) { renovar(); return; }
+        fallo('No se pudo abrir esta versión.', status, code);
+      });
+    }
+    function renovar() {
+      var tipo = play.type || (state.item && state.item.type) || 'movie';
+      check.request = api('playback/sources/' + tipo + '/' + play.video, 'GET', null, function (data) {
+        if (!vigente()) return;
+        var lista = data.items || [];
+        for (var i = 0; i < lista.length; i++) {
+          if (item.fingerprint && lista[i].fingerprint === item.fingerprint && lista[i].source_id !== item.source_id) {
+            comprobar(lista[i], lista); return;
+          }
+        }
+        fallo('Esta versión ya no está disponible.');
+      }, function () { fallo('No se pudo renovar la versión.'); });
+    }
+    if (item.usada) renovar(); else comprobar(item, null);
+  }
+
+  function abrirVersion(indice, anterior, recuperar, lista) {
+    var item = state.items[indice], play = state.playing;
+    var inicio = play.source ? posicion() : play.manualVersion.inicio;
+    if (play.source && !el('video').currentTime && play.ultimaPosicion > inicio) inicio = play.ultimaPosicion;
+    var cambio = recuperar ? play.manualVersion : { elegida: indice, inicio: Math.round(inicio) };
+    if (anterior >= 0 && play.trace && play.trace.first && state.items[anterior].fingerprint) {
+      cambio.anterior = { indice: anterior, huella: state.items[anterior].fingerprint,
+        preferencias: preferenciasReproduccion() };
+    }
+    if (play.source) {
+      terminarAtasco();
+      registrarReproduccion('source_switch', { switch_reason: 'manual', next_fingerprint: item.fingerprint || null });
+    }
     if (play.trace) play.trace.closed = true;
     cerrarIntento(false);
     state.salto = null; trabajando('');
-    state.dead = false;
-    state.attempt = indice;
-    state.sources = [];
-    for (var i = indice; i < state.items.length; i++) {
-      state.sources.push(state.items[i].source_id);
+    state.sources = [item.source_id];
+    var alternativas = lista || state.items;
+    for (var i = 0; i < alternativas.length; i++) {
+      if (alternativas[i] !== item && !alternativas[i].usada) state.sources.push(alternativas[i].source_id);
     }
     state.attempt = 0;
-    state.playing = { title: titulo, offset: 0, total: 0, source: '', pendingSource: '', video: videoId,
+    state.playing = { title: play.title, type: play.type, manualVersion: cambio, requestedStart: cambio.inicio,
+                      offset: 0, total: 0, source: '', pendingSource: '', video: play.video,
                       limite: 0, rescates: 0, arrancando: true, arranqueEn: Date.now(),
-                      watchedMs: watched, playbackId: playbackId };
-    loadSubtitles([]);
-    loadAudioTracks([], -1, false);
+                      watchedMs: play.watchedMs || 0, playbackId: play.playbackId };
     show('player');
-    detenerCarga(); esperarCarga('Buscando en la red…');
-    logroCarga('¡Encontrado!', 'Eligiendo la mejor alternativa…');
-    begin(state.sources[0], titulo, videoId, true);
+    esperarCarga(recuperar ? 'Volviendo a la versión anterior' : 'Preparando esta versión', 1);
+    begin(item.source_id, play.title, play.video, true);
   }
 
   /** Detiene el elemento del televisor aunque una de sus operaciones particulares falle. */
@@ -2340,13 +3794,19 @@
   }
 
   /** Revoca primero la sesión lógica; una respuesta tardía ya no puede volver a abrirla. */
-  function cerrarIntento(reiniciarCadena) {
+  function cerrarIntento(reiniciarCadena, handoff) {
     var play = state.playing;
+    var ticket = play && (play.nextTicket || (play.transition && play.transition.ticket));
+    if (ticket && !ticket.done && !(handoff && play.nextTicket === ticket)) ticket.request.cancelLive();
     if (play && play.trace && !play.trace.closed) {
       registrarReproduccion('cancelled', {}); play.trace.closed = true;
     }
     var sourceId = play && (play.source || play.pendingSource);
     state.generacion++;
+    if (play && play.channel) {
+      window.clearTimeout(play.timer);
+      if (play.request) play.request.cancelLive();
+    }
     state.pidiendo = 0;
     detenerCarga();
     saveProgress(false, play && (state.salto || play.posicionSinConfirmar) ? play.ultimaPosicion : undefined);
@@ -2355,15 +3815,23 @@
     loadSubtitles([]);
     loadAudioTracks([], -1, false);
     state.playing = null; state.zone = 'none'; state.dead = false;
-    if (reiniciarCadena) state.chained = 0;
+    if (reiniciarCadena) { state.chained = 0; state.items = []; }
     el('player-strip').hidden = true;
     vaciarVideo();
-    if (sourceId) api('playback/stop', 'POST', { source_id: sourceId }, function () {}, function () {});
+    if (sourceId) api('playback/stop', 'POST', { source_id: sourceId, handoff: !!handoff }, function () {}, function () {});
   }
 
   function stopPlayback(goHome) {
+    var origin = state.playing && state.playing.origin;
     flushSubtitleMeasurement();
     cerrarIntento(true);
+    if (origin) {
+      var pending = state.section === 'tv' && state.pendingTvRows;
+      if (pending) { state.rows = pending; state.pendingTvRows = null; }
+      restaurarCanal(origin); state.homeZone = 'rows';
+      if (pending) renderHome();
+      volverAlOrigen(); return;
+    }
     if (goHome) volverAlOrigen();
     else { show('detail'); renderDetail(); }
   }
@@ -2376,7 +3844,7 @@
       state.searchEditing = false;
       state.homeZone = state.searchResults.length ? 'searchResults' : 'search';
       renderNav(); focusBuscar();
-    } else focusCard();
+    } else { focusCard(); refrescarContinuar(); }
     if (state.detailOrigin === 'assistant' && state.assistantResults.length) abrirAsistente();
   }
 
@@ -2398,22 +3866,82 @@
     return { source_id: play.source,
       audio_stream_index: state.audio.track >= 0 ? state.audio.track : null,
       subtitle_key: restored ? restored.subtitle_key || null : chosen && chosen.key || null,
+      subtitle_alignment_key: restored ? restored.subtitle_alignment_key || null : chosen && chosen.alignment_key || null,
       subtitle_sync_token: restored ? restored.subtitle_sync_token || null : chosen && chosen.sync_token || null,
       subtitle_offset_ms: restored ? restored.subtitle_offset_ms || 0 : state.subs.sync,
       subtitle_disabled: restored ? !!restored.subtitle_disabled : state.subs.disabled,
       subtitle_manual: restored ? !!restored.subtitle_manual : state.subs.manual,
       subtitle_verified: restored ? !!restored.subtitle_verified : !!(chosen && chosen.verified),
-      subtitle_style: state.subs.style };
+      subtitle_style: state.subs.style, subtitle_size: state.subs.size };
+  }
+
+  // Una posición por sesión. Nunca persistir claves, enlaces ni preferencias
+  // temporales. El servidor valida dispositivo, sesión y secuencia al reintentar.
+  function persistirProgreso() {
+    try { localStorage.setItem(PROGRESS_STORE, JSON.stringify(pendingProgress)); }
+    catch (error) { /* En Tizen sin espacio queda el respaldo en memoria. */ }
+  }
+
+  function enviarProgreso(body, preferences) {
+    if (enviosProgreso.indexOf(body) >= 0) return;
+    enviosProgreso.push(body);
+    function liberar() {
+      var index = enviosProgreso.indexOf(body);
+      if (index >= 0) enviosProgreso.splice(index, 1);
+    }
+    var payload = body;
+    if (preferences) {
+      payload = JSON.parse(JSON.stringify(body));
+      payload.preferences = preferences;
+    }
+    function retirar() {
+      var index = pendingProgress.indexOf(body);
+      if (index < 0) return; // Una respuesta tardía no borra un punto posterior.
+      pendingProgress.splice(index, 1); persistirProgreso();
+      refrescarContinuar();
+    }
+    try {
+      api('playback/progress', 'PUT', payload, function (result) {
+        liberar();
+        if (pendingProgress.indexOf(body) < 0) return;
+        if (result.accepted === true) retirar();
+        // La fuente puede haber vencido. Reenviar la posición sin preferencias
+        // y con la misma secuencia sigue protegiendo la sesión de la otra TV.
+        else if (result.accepted === false && preferences) enviarProgreso(body);
+        else if (result.accepted === false) retirar();
+      }, function (message, status) {
+        liberar();
+        if (status === 422 && pendingProgress.indexOf(body) >= 0) {
+          if (preferences) enviarProgreso(body); else retirar();
+        }
+      });
+    } catch (error) { liberar(); }
+  }
+
+  function reintentarProgreso() {
+    if (state.key && !document.hidden) pendingProgress.slice().forEach(function (body) { enviarProgreso(body); });
   }
 
   function saveProgress(completed, positionOverride) {
     var play = state.playing, video = el('video');
-    if (!play) return;
+    if (!play || play.live || play.finalizado) return;
+    if (play.manualVersion && !(play.trace && play.trace.first)) return;
+    // Durante el arranque se pueden cambiar preferencias. El reloj nuevo
+    // todavía no es fiable, así que solo acompaña el último punto conocido.
+    if (play.arrancando) {
+      if (!play.source || !play.ultimaPosicion) return;
+      positionOverride = play.ultimaPosicion;
+    }
     // El destino aún no confirmado no puede reemplazar el punto para continuar viendo.
     if ((state.salto || play.posicionSinConfirmar) && positionOverride === undefined) return;
+    if (positionOverride === undefined && !video.currentTime && play.ultimaPosicion > play.offset) {
+      positionOverride = play.ultimaPosicion;
+    }
     var position = Math.round(positionOverride === undefined
       ? play.offset + (video.currentTime || 0) * 1000 : positionOverride);
-    var duration = Math.round(play.total || (video.duration ? video.duration * 1000 : 0));
+    var duration = Math.round(play.total || (isFinite(video.duration) ? video.duration * 1000 : 0));
+    if (!isFinite(position) || position < 0) return;
+    if (completed) play.finalizado = true;
     guardarProgresoLocal(play, position, duration, !!completed);
     if (!play.session) return;
     play.sequence = Math.max(play.sequence + 1, Date.now());
@@ -2422,9 +3950,11 @@
       position_ms: position, duration_ms: duration, completed: !!completed,
       watched_ms: Math.round(play.watchedMs || 0)
     };
-    var preferences = preferenciasReproduccion();
-    if (preferences) body.preferences = preferences;
-    api('playback/progress', 'PUT', body, function () {}, function () {});
+    pendingProgress = pendingProgress.filter(function (entry) { return entry.session_id !== body.session_id; });
+    pendingProgress.push(body);
+    pendingProgress = pendingProgress.slice(-5);
+    persistirProgreso();
+    enviarProgreso(body, preferenciasReproduccion());
   }
 
   function posicion() {
@@ -2442,6 +3972,7 @@
 
   /** Salto a un punto absoluto de la película. */
   function saltarA(target) {
+    if (state.playing && state.playing.channel) return;
     detenerAvance();
     if (state.playing && state.playing.trace) { state.playing.trace.stableMs = 0; state.playing.trace.stableSent = false; }
     var play = state.playing;
@@ -2451,7 +3982,7 @@
     }
     // Encadenar saltos es lo que hace que parezca colgado: cada uno puede obligar al
     // equipo a reconvertir, y el anterior se tira a la basura a medio hacer.
-    if (state.salto || state.audio.switching) { trabajando('Espera: todavía se está saltando…'); return; }
+    if (state.salto || state.audio.switching) { trabajando('Espera a que termine el cambio…'); return; }
     var total = duracion();
     if (target < 0) target = 0;
     if (total && target > total - 2000) target = total - 2000;
@@ -2476,10 +4007,10 @@
                       paused: video.paused, from: play.ultimaPosicion || posicion(), local: local };
     play.saltoConfirmado = false;
     state.salto = operation;
-    trabajando('Saltando a ' + clock(target) + '…');
+    mostrarDestino(operation);
     try { video.currentTime = local; } catch (error) {
       state.salto = null;
-      if (play && play.localKaraoke) trabajando('No se pudo saltar dentro de este archivo.', true);
+      if (play && play.localKaraoke) { pintarBarra(); trabajando('No se pudo cambiar de posición en este archivo.', true); }
       else saltoServidor(target, false);
       return;
     }
@@ -2492,7 +4023,7 @@
       if (state.salto !== operation) return;
       if (intentos >= SALTO_COMPROBACIONES) {
         state.salto = null;
-        if (play && play.localKaraoke) trabajando('No se pudo saltar dentro de este archivo.', true);
+        if (play && play.localKaraoke) { pintarBarra(); trabajando('No se pudo cambiar de posición en este archivo.', true); }
         else saltoServidor(target, false, null, operation.paused, operation.from);
         return;
       }
@@ -2517,12 +4048,23 @@
 
   /** El reloj debe avanzar en el destino: un evento o un cambio aislado no bastan.
       Samsung puede conservar waiting/seeking después de recuperar la imagen. */
-  function comprobarSalto() {
+  function comprobarSalto(conImagen) {
     var operation = state.salto, play = state.playing, video = el('video');
     if (!operation || !play || state.dead) return;
     var ahora = Date.now(), t = video.currentTime || 0;
     if (!operation.servidor || operation.respondio !== undefined) {
-      var cerca = Math.abs(t - operation.local) < SALTO_TOLERANCIA;
+      var margen = operation.hls ? MARGEN_HLS : SALTO_TOLERANCIA;
+      var cerca = Math.abs(t - operation.local) < margen;
+      // Algunos Tizen arrancan la lista EVENT en su extremo reciente. Una sola
+      // corrección al recibir imagen, siempre seguida de verificación del reloj.
+      if (conImagen && operation.hls && !operation.inicioRevisado && operation.llegada === undefined &&
+          !operation.paused && !video.paused && !video.seeking && video.readyState >= 2) {
+        operation.inicioRevisado = true;
+        if (!cerca && puedeSaltarLocal(operation.local)) {
+          try { video.currentTime = operation.local; } catch (error) { /* sigue la vigilancia */ }
+          return;
+        }
+      }
       if (operation.paused) {
         // En pausa no hay evidencia de avance: conservar las señales de disponibilidad.
         if (cerca && video.paused && video.readyState >= 2 && !video.seeking && !state.esperando) {
@@ -2532,12 +4074,18 @@
         var lapso = operation.vistoEn === undefined ? 0 : ahora - operation.vistoEn;
         var avance = operation.visto === undefined ? 0 : t - operation.visto;
         var enDestino = operation.llegada === undefined ? cerca :
-          t >= operation.local - SALTO_TOLERANCIA &&
-          t <= operation.local + SALTO_TOLERANCIA + Math.max(0, ahora - operation.llegada) / 1000;
+          t >= operation.local - margen &&
+          t <= operation.local + margen + Math.max(0, ahora - operation.llegada) / 1000;
         if (!video.paused && video.readyState >= 2 && enDestino) {
-          if (operation.llegada === undefined) operation.llegada = ahora;
-          if (lapso > 0) {
+          if (operation.llegada === undefined) {
+            operation.llegada = ahora;
+            operation.visto = t; operation.vistoEn = ahora;
+          } else if (lapso > 0 && avance !== 0) {
+            // timeupdate y tick pueden leer el mismo fotograma. Una lectura
+            // repetida no suma evidencia ni borra la del fotograma anterior.
             var continuo = avance > 0 && avance <= lapso / 1000 * 1.5 + 0.1;
+            operation.visto = t; operation.vistoEn = ahora;
+            if (!continuo) operation.llegada = undefined;
             operation.muestras = continuo ? (operation.muestras || 0) + 1 : 0;
             operation.avance = continuo ? (operation.avance || 0) + avance : 0;
             if (operation.muestras >= 2 && operation.avance >= 0.5) {
@@ -2546,10 +4094,6 @@
           }
         } else {
           operation.llegada = undefined; operation.muestras = 0; operation.avance = 0;
-        }
-        // Dos callbacks en el mismo instante no cuentan como dos muestras.
-        if (operation.vistoEn === undefined || lapso > 0) {
-          operation.visto = t; operation.vistoEn = ahora;
         }
       }
     }
@@ -2574,13 +4118,20 @@
     }
     trabajando(''); el('player-brand').hidden = true;
     state.avanceEn = Date.now(); touchControls();
-    paintSubtitle();
+    if (operation.mostrarDestino && state.zone === 'none' && !el('scrub-indicator').hidden) {
+      // Solo se desvanece al confirmar imagen. Un error o una nueva pulsación tienen prioridad.
+      el('scrub-indicator').className = 'saliendo';
+      salidaDestino = window.setTimeout(ocultarDestino, 160);
+    }
+    pintarBarra(); paintSubtitle();
+    saveProgress(false);
   }
 
   function falloSalto(operation, mensaje, status, data, reason) {
     if (state.salto !== operation) return;
     registrarSalto(operation, 'playback_seek_failed', reason || 'request');
     state.salto = null; state.audio.switching = false;
+    pintarBarra();
     if (status === 410) { siguienteFuente(mensaje, status); return; }
     // Una lista reemplazada no permite continuar con la URL anterior. Recuperar una
     // sola vez desde el último punto confirmado; después dejar un reintento explícito.
@@ -2593,7 +4144,7 @@
       try { el('video').pause(); } catch (error) { /* detener los reintentos del televisor */ }
     } else {
       if (!operation.paused) try { el('video').play(); } catch (error) { /* esperar al video */ }
-      trabajando('No se pudo saltar a ese punto. Se conserva el punto anterior.', true);
+      trabajando('No se pudo llegar a ese punto. Se conserva el punto anterior.', true);
     }
     state.avanceEn = Date.now();
   }
@@ -2611,22 +4162,34 @@
       from: from === undefined ? (play.ultimaPosicion || posicion()) : from };
     play.saltoConfirmado = false;
     state.salto = operation;
-    trabajando(audioIndex !== undefined && audioIndex !== null ? 'Cambiando el audio…' :
-      (rescate ? 'Recuperando la señal…' : 'Saltando a ' + clock(target) + '…'));
+    if (audioIndex !== undefined && audioIndex !== null) trabajando('Cambiando el audio…');
+    else if (rescate) trabajando('Recuperando la señal…');
+    else mostrarDestino(operation);
     var body = { source_id: play.source, position_ms: Math.round(target),
                  force_adapted: true, operation_id: operation.id };
     if (audioIndex !== undefined && audioIndex !== null) body.audio_stream_index = audioIndex;
     try { video.pause(); } catch (error) { /* la operación lógica ya bloquea los rescates */ }
     operation.request = api('playback/cast', 'POST', body, function (moved) {
       if (gen !== state.generacion || state.playing !== play || state.salto !== operation) return;
+      var mismoAudio = (audioIndex === undefined || audioIndex === null) &&
+        (moved.audio_stream_index === undefined || moved.audio_stream_index === state.audio.track);
       if (moved.audio_tracks) loadAudioTracks(moved.audio_tracks, moved.audio_stream_index, true);
-      if (moved.subtitles !== undefined) {
+      // El VTT usa el reloj absoluto de esta fuente. Una lista parcial o vacía
+      // durante el salto no debe desechar una pista que ya estaba funcionando.
+      if (mismoAudio && state.subs.provisional && moved.subtitles_pending && !state.subs.manual) {
+        // Reexaminar el destino sin perder el texto durante la transición.
+        state.subs.serverPending = true; state.subs.pollDeadline = 0;
+        prepararSubtitulos();
+      }
+      if (moved.subtitles !== undefined && !(mismoAudio && state.subs.cues.length && state.subs.track >= 0 &&
+          !(state.subs.provisional && moved.subtitles && moved.subtitles.length))) {
         var preferences = preferenciasReproduccion();
         if (audioIndex !== undefined && audioIndex !== null && preferences) {
-          preferences.subtitle_sync_token = null; preferences.subtitle_offset_ms = 0;
+          preferences.subtitle_alignment_key = null; preferences.subtitle_sync_token = null; preferences.subtitle_offset_ms = 0;
         }
         state.subs.serverPending = !!moved.subtitles_pending;
         loadSubtitles(moved.subtitles, preferences, moved);
+        if (state.subs.serverPending) prepararSubtitulos();
       }
       play.posicionSinConfirmar = true;
       play.offset = moved.offset_ms || 0;
@@ -2635,6 +4198,7 @@
       // La dirección puede repetirse cuando el equipo reaprovecha lo ya convertido, y
       // con la misma cadena el televisor no siempre recarga: hay que distinguirla.
       var url = moved.stream_url;
+      operation.hls = !!moved.adapted || /\.m3u8(?:\?|$)/.test(url);
       video.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'v=' + Date.now();
       video.load();
       startAt(video, (target - play.offset) / 1000);
@@ -2673,6 +4237,9 @@
   /* ------------------------------------------------- controles y navegación */
 
   function botonesReproductor() {
+    if (state.playing && state.playing.live) return [
+      { id: 'retune', label: 'Reconectar', icon: ICON.restart },
+      { id: 'channels', label: 'Volver a canales', icon: ICON.back }];
     var local = state.playing && state.playing.localKaraoke;
     var lista = [{ id: 'restart', label: 'Reiniciar', icon: ICON.restart }];
     if (!local) {
@@ -2683,6 +4250,7 @@
     // audio que no sirve, deja la película invisible si no hay forma de elegir otra.
     if (state.items.length > 1) lista.push({ id: 'version', label: 'Versión', icon: ICON.version });
     if (episodios().length) lista.push({ id: 'eps', label: local ? 'Canciones' : 'Episodios', icon: ICON.episode });
+    if (NEXT.button && !local && nextEpisode()) lista.push({ id: 'next', label: 'Siguiente', icon: ICON.next });
     return lista;
   }
 
@@ -2697,10 +4265,13 @@
     state.zone = 'buttons'; state.button = indice;
     var boton = state.botones[indice];
     if (!boton) return;
+    if (boton.id === 'retune') { tune(state.playing.channel); return; }
+    if (boton.id === 'channels') { stopPlayback(true); return; }
     if (boton.id === 'restart') { state.zone = 'none'; renderControles(); saltarA(0); return; }
     if (boton.id === 'audio') { openMenu('audio'); return; }
     if (boton.id === 'subs') { openMenu('subs'); return; }
     if (boton.id === 'version') { openMenu('versiones'); return; }
+    if (boton.id === 'next') { aceptarSiguiente(nextEpisode()); return; }
     if (boton.id === 'eps') { entrarEpisodios(); }
   }
 
@@ -2741,7 +4312,6 @@
   function enfocarReproductor() {
     var barra = el('bar');
     barra.className = 'bar' + (state.zone === 'bar' ? ' focus' : '');
-    el('scrub-time').hidden = state.zone !== 'bar';
     el('player-strip').hidden = state.zone !== 'episodes' && state.zone !== 'seasons';
     pintarAcciones(el('acciones'), state.botones, state.zone === 'buttons' ? state.button : -1,
                    'pbt', activarBoton);
@@ -2754,7 +4324,10 @@
       if (caja) {
         caja.className += ' focus';
         if (esKaraoke()) desplazarListaCanciones(el('player-episodes'), caja);
-        else el('player-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        else {
+          prepararEpisodios(el('player-episodes'), state.episode);
+          el('player-episodes').style.transform = 'translateX(' + (10 - caja.offsetLeft) + 'px)';
+        }
       }
     }
     if (state.zone !== 'none') touchControls();
@@ -2773,7 +4346,8 @@
      al confirmar con OK, que es lo que evita el caos de saltar en cada pulsación. */
   function moverScrub(delta) {
     var total = duracion();
-    state.scrub = (state.scrubMoved ? state.scrub : posicion()) + delta;
+    if (!state.scrubMoved) state.scrubOrigen = posicion();
+    state.scrub = (state.scrubMoved ? state.scrub : state.scrubOrigen) + delta;
     state.scrubMoved = true;
     if (state.scrub < 0) state.scrub = 0;
     if (total) state.scrub = Math.min(state.scrub, Math.max(0, total - 2000));
@@ -2809,7 +4383,8 @@
           state.salto || state.audio.switching) { detenerAvance(); return; }
       var now = Date.now(), elapsed = now - hold.start;
       if (elapsed < AVANCE_ESPERA) return;
-      hold.speed = elapsed >= AVANCE_10X ? 10 : elapsed >= AVANCE_6X ? 6 : 3;
+      hold.speed = elapsed >= AVANCE_30X ? 30 : elapsed >= AVANCE_20X ? 20 :
+        elapsed >= AVANCE_10X ? 10 : elapsed >= AVANCE_6X ? 6 : 3;
       // Un fotograma tardío no debe mandar el cursor varios minutos más allá.
       var dt = Math.max(0, Math.min(250, now - Math.max(hold.last, hold.start + AVANCE_ESPERA)));
       hold.last = now;
@@ -2822,25 +4397,69 @@
     if (state.scrubHold && state.scrubHold.code === event.keyCode) detenerAvance();
   }
 
+  // El destino sigue visible durante la verificación local y al pedir otra lista al equipo.
+  function mostrarDestino(operation) {
+    operation.mostrarDestino = true;
+    trabajando(''); touchControls(); pintarBarra();
+  }
+
+  var salidaDestino = null;
+  function cancelarSalidaDestino() {
+    if (!salidaDestino) return;
+    window.clearTimeout(salidaDestino);
+    salidaDestino = null;
+    el('scrub-indicator').className = '';
+  }
+
+  function ocultarDestino() {
+    cancelarSalidaDestino();
+    if (el('scrub-indicator').hidden) return;
+    el('scrub-indicator').hidden = true;
+    el('controls').className = 'controls';
+    el('player-title').style.maxWidth = '';
+  }
+
+  function pintarDestino(shown, percent, preview) {
+    var pending = state.salto && state.salto.mostrarDestino;
+    var indicator = el('scrub-indicator'), controls = el('controls');
+    if (salidaDestino && !state.salto && state.zone === 'none') return;
+    if (state.zone !== 'bar' && !(pending && state.zone === 'none')) { ocultarDestino(); return; }
+    cancelarSalidaDestino();
+    indicator.hidden = false;
+    var delta = Math.round((shown - state.scrubOrigen) / 1000), hold = state.scrubHold;
+    var speed = hold && hold.speed > 1 ? hold.speed : 0;
+    var forward = speed ? hold.direction > 0 : delta > 0;
+    var action = '';
+    if (pending) action = 'Cargando…';
+    else if (preview && (delta || speed)) {
+      var seconds = Math.abs(delta);
+      action = (forward ? 'Avanzar ' : 'Retroceder ') +
+        (speed ? speed + '×' : seconds < 60 ? seconds + ' s' : clock(seconds * 1000));
+    }
+    controls.className = 'controls explorando' + (preview && action ? forward ? ' adelante' : ' atras' : '') +
+      (pending ? ' esperando' : preview ? ' confirmar' : '');
+    // El indicador ocupa un 16,25 % de la barra tras la reducción visual.
+    var left = Math.max(9, Math.min(91, percent));
+    indicator.style.left = left + '%';
+    el('player-title').style.maxWidth = Math.max(0, left - 10) + '%';
+    el('scrub-action').textContent = action;
+    el('scrub-time').textContent = clock(shown);
+  }
+
   function pintarBarra() {
     if (!state.playing) return;
-    var total = duracion();
+    var total = state.playing.live ? 0 : duracion();
     // El foco por sí solo no congela el reloj: el destino se fija al moverlo.
-    var preview = state.zone === 'bar' && state.scrubMoved;
+    var preview = !state.salto && state.zone === 'bar' && state.scrubMoved;
     var shown = state.salto ? state.salto.target : (preview ? state.scrub : posicion());
     var percent = total ? Math.min(100, shown * 100 / total) : 0;
-    el('elapsed').textContent = clock(shown);
+    // Dos referencias distintas: el punto de partida abajo y el destino sobre el cursor.
+    el('elapsed').textContent = clock(preview ? state.scrubOrigen :
+      state.salto && state.salto.mostrarDestino ? state.salto.from : shown);
     el('total').textContent = total ? clock(total) : 'en directo';
     el('bar-fill').style.width = percent + '%';
     el('bar-dot').style.left = percent + '%';
-    if (state.zone === 'bar') {
-      var label = el('scrub-time'), delta = preview ? Math.round((state.scrub - posicion()) / 1000) : 0;
-      label.style.left = Math.max(12, Math.min(88, percent)) + '%';
-      label.textContent = clock(shown);
-      if (delta) label.textContent += delta > 0 ? '  +' + delta + 's' : '  ' + delta + 's';
-      var hold = state.scrubHold;
-      if (hold && hold.speed > 1) label.textContent += '  ' + (hold.direction > 0 ? '» ' : '« ') + hold.speed + '×';
-    }
+    pintarDestino(shown, percent, preview);
     var ready = total ? Math.min(100, (state.playing.offset + ventana()) * 100 / total) : 0;
     el('bar-ready').style.width = ready + '%';
   }
@@ -2938,32 +4557,45 @@
     return result;
   }
 
-  /* Inglés confirmado: usar la primera alternativa admitida por el servidor cuando
-     termine la búsqueda. Mantiene su condición de sincronía sin comprobar. */
-  function seleccionarSubtituloPorDefecto() {
-    var play = state.playing, first = state.subs.list[0], english = false;
+  // El servidor ya validó la identidad y la cobertura de estas alternativas.
+  // Mostrar español sin depender del idioma del audio ni esperar la calibración.
+  function esSubtituloEspanol(item) {
+    return !item.language || /^(es|spa|esp|spl|spanish)([-_]|$)/i.test(item.language);
+  }
+
+  function seleccionarSubtituloPorDefecto(desde) {
+    var play = state.playing;
     if (!play || !play.source || (play.pendingSource && play.pendingSource !== play.source) ||
-        play.live || play.localKaraoke || state.subs.serverPending || state.subs.disabled ||
-        state.subs.track >= 0 || !first || !first.manual_only || !first.key || !state.audio.inspected) return;
-    for (var a = 0; a < state.audio.list.length; a++) {
-      if (Number(state.audio.list[a].stream_index) === state.audio.track) {
-        english = /^(en|eng)([-_]|$)/i.test(state.audio.list[a].language || ''); break;
-      }
+        play.live || play.localKaraoke || state.subs.disabled || state.subs.track >= 0) return false;
+    for (var i = desde || 0; i < state.subs.list.length; i++) {
+      var item = state.subs.list[i];
+      if (!item.manual_only || !item.key || !esSubtituloEspanol(item)) continue;
+      state.subs.track = i; state.subs.sync = item.suggested_offset_ms || 0;
+      state.subs.manual = false; state.subs.restore = null;
+      state.subs.provisional = true;
+      state.subs.manualAudio = state.audio.track; state.subs.manualSource = play.source;
+      fetchCues(i);
+      return true;
     }
-    if (!english) return;
-    state.subs.track = 0; state.subs.sync = 0; state.subs.manual = true; state.subs.restore = null;
-    state.subs.manualAudio = state.audio.track; state.subs.manualSource = play.source;
-    fetchCues(0);
-    if (window.console && window.console.info) window.console.info('Subtítulo recomendado seleccionado para audio inglés; sincronía sin comprobar.');
+    return false;
   }
 
   function loadSubtitles(list, preferences, preparation) {
     list = subtitleOptions(list, preparation);
     var previous = state.subs.list[state.subs.track];
-    // Un resultado del VAD no reemplaza la elección manual durante la película.
-    if (previous && previous.manual_only && state.subs.manual && state.subs.manualAudio === state.audio.track &&
+    // Consultar el estado del servidor no debe borrar el texto ni repetir la
+    // descarga. La pista provisional sí cede ante una versión ya verificada.
+    var verified = list.some(function (item) { return item.verified && esSubtituloEspanol(item); });
+    var suggested = list[0] && list[0].manual_only && typeof list[0].suggested_offset_ms === 'number';
+    if (previous && previous.manual_only && (state.subs.manual || (state.subs.provisional && !verified &&
+        (!suggested || previous.key === list[0].key))) &&
+        state.subs.manualAudio === state.audio.track &&
         state.playing && state.subs.manualSource === state.playing.source) {
-      for (var p = 0; p < list.length; p++) if (list[p].key === previous.key) {
+      for (var p = 0; p < list.length; p++) if (list[p].key === previous.key && (list[p].manual_only || state.subs.manual)) {
+        if (!state.subs.manual && p === 0 && suggested) {
+          state.subs.sync = list[0].suggested_offset_ms;
+          paintSubtitle();
+        }
         list[p] = previous; state.subs.list = list; state.subs.track = p;
         state.subs.preparationState = preparation && (preparation.subtitle_state || preparation.state);
         if (!state.subs.serverPending) state.subs.pollDeadline = 0;
@@ -2977,17 +4609,21 @@
     state.subs.autoTimer = null; state.subs.autoAttempts = {};
     state.subs.list = list || [];
     state.subs.cues = []; state.subs.sync = 0; state.subs.syncing = false;
-    state.subs.manual = false; state.subs.disabled = false;
+    state.subs.manual = false; state.subs.disabled = false; state.subs.provisional = false;
     state.subs.restore = preferences || null;
     state.subs.status = state.subs.list.length ? 'cargando' : 'esta edición no ofrece subtítulos';
     state.subs.preparationState = preparation ? (preparation.subtitle_state || preparation.state || null) : null;
     if (!state.subs.serverPending) state.subs.pollDeadline = 0;
     state.subs.track = -1;
     for (var candidate = 0; candidate < state.subs.list.length; candidate++) {
-      if (!state.subs.list[candidate].manual_only) { state.subs.track = candidate; break; }
+      var item = state.subs.list[candidate];
+      if (!item.manual_only && esSubtituloEspanol(item) && (!verified || item.verified)) {
+        state.subs.track = candidate; break;
+      }
     }
     if (preferences) {
       if (preferences.subtitle_style) state.subs.style = preferences.subtitle_style;
+      if (validSize(preferences.subtitle_size)) state.subs.size = preferences.subtitle_size;
       state.subs.disabled = !!preferences.subtitle_disabled;
       if (state.subs.disabled) { state.subs.track = -1; state.subs.restore = null; }
       else if (state.subs.list.length || preferences.subtitle_sync_token) {
@@ -2998,7 +4634,8 @@
         }
         // Las respuestas nuevas ya vinculan la pista al archivo/audio real. Una
         // preferencia antigua basada en etiquetas no puede sustituir esa decisión.
-        if (!(state.subs.list[0] && state.subs.list[0].verification && state.subs.list[0].verification.revision >= 4) &&
+        if (!(preparation && (preparation.subtitle_state || preparation.state)) &&
+            !(state.subs.list[0] && state.subs.list[0].verification && state.subs.list[0].verification.revision >= 4) &&
             preferences.subtitle_sync_token && (preferences.subtitle_verified ||
             !(state.subs.list[found >= 0 ? found : 0] || {}).validation_required)) {
           state.subs.list.push({ key: preferences.subtitle_key, sync_token: preferences.subtitle_sync_token,
@@ -3007,10 +4644,22 @@
             verified: !!preferences.subtitle_verified, validation_required: !!preferences.subtitle_verified });
           found = state.subs.list.length - 1;
         }
-        // Un ajuste de otra pista no debe descalibrar la alternativa disponible.
-        if (found >= 0 && !state.subs.list[found].manual_only) {
+        // Una corrección sobre el original solo viaja con los mismos bytes, audio y texto.
+        var saved = state.subs.list[found];
+        if (saved && saved.manual_only && preferences.subtitle_manual && saved.alignment_key &&
+            saved.alignment_key === preferences.subtitle_alignment_key && esSubtituloEspanol(saved)) {
           state.subs.track = found; state.subs.sync = preferences.subtitle_offset_ms || 0;
-          state.subs.manual = !!preferences.subtitle_manual;
+          state.subs.manual = true; state.subs.manualAudio = state.audio.track;
+          state.subs.manualSource = state.playing && (state.playing.pendingSource || state.playing.source);
+        }
+        // Un ajuste de otra pista no debe descalibrar la alternativa disponible.
+        if (found >= 0 && !state.subs.list[found].manual_only && esSubtituloEspanol(state.subs.list[found]) &&
+            (!verified || state.subs.list[found].verified)) {
+          state.subs.track = found;
+          // La pista verificada ya contiene la corrección. No sumar la estimación rápida.
+          var sameTimeline = !saved.sync_token || saved.sync_token === preferences.subtitle_sync_token;
+          state.subs.sync = sameTimeline ? preferences.subtitle_offset_ms || 0 : 0;
+          state.subs.manual = sameTimeline && !!preferences.subtitle_manual;
         }
         state.subs.restore = null;
       }
@@ -3053,6 +4702,13 @@
         }
       }
     }
+    // Si la inspección inicial llegó tarde, vincular la descarga al índice
+    // confirmado. Un cambio real de audio lo resuelve la nueva preparación.
+    if (previous < 0 && state.audio.track >= 0 && state.subs.provisional && state.subs.track >= 0 &&
+        state.playing && state.subs.manualSource === state.playing.source) {
+      state.subs.manualAudio = state.audio.track;
+      if (!state.subs.cues.length) fetchCues(state.subs.track);
+    }
     seleccionarSubtituloPorDefecto();
   }
 
@@ -3087,7 +4743,7 @@
     var play = state.playing;
     if (!play || play.localKaraoke || streamIndex === state.audio.track) return;
     if (play.arrancando || !play.source) { trabajando('Espera a que comience el video…'); return; }
-    if (state.salto || state.audio.switching) { trabajando('Espera: todavía se está saltando…'); return; }
+    if (state.salto || state.audio.switching) { trabajando('Espera a que termine el cambio…'); return; }
     state.audio.switching = true; closeMenu();
     // Audio y posición comparten identidad, confirmación, pausa y recuperación.
     saltoServidor(Math.round(posicion()), false, streamIndex);
@@ -3102,8 +4758,8 @@
     if (!chosen) { state.subs.cues = []; state.subs.status = 'sin pista'; return; }
     // Una candidata puede descargarse/verificarse en el PC sin mostrar texto ajeno.
     if (chosen.validation_required && !chosen.verified &&
-        !(chosen.manual_only && state.subs.manual && state.subs.manualAudio === state.audio.track &&
-          state.playing && state.subs.manualSource === state.playing.source)) {
+        !(chosen.manual_only && (state.subs.manual || state.subs.provisional) && state.subs.manualAudio === state.audio.track &&
+          state.playing && state.subs.manualSource === (state.playing.pendingSource || state.playing.source))) {
       state.subs.status = 'Comprobando subtítulos para esta versión…';
       prepararSubtitulos(); return;
     }
@@ -3116,6 +4772,13 @@
         requestAudio === state.audio.track &&
         state.subs.track === index && state.subs.list[index] === chosen;
     }
+    function probarSiguiente() {
+      if (state.subs.manual || !(state.subs.provisional || chosen.verified)) return false;
+      state.subs.track = -1; state.subs.provisional = false;
+      if (seleccionarSubtituloPorDefecto(chosen.verified ? 0 : index + 1)) return true;
+      state.subs.track = index;
+      return false;
+    }
     request.onreadystatechange = function () {
       if (request.readyState !== 4 || !current()) return;
       state.subs.cues = request.status === 200 ? parseVtt(request.responseText) : [];
@@ -3123,18 +4786,21 @@
         // La limpieza de caché puede retirar la copia calibrada. Recuperar la pista
         // original permite volver a validarla, sin aplicarle el desplazamiento viejo.
         for (var i = 0; i < state.subs.list.length; i++) {
-          if (!state.subs.list[i].automatic && state.subs.list[i].key === chosen.key) {
+          if (!state.subs.list[i].automatic && !state.subs.list[i].manual_only &&
+              state.subs.list[i].key === chosen.key) {
             state.subs.track = i; state.subs.sync = 0; state.subs.manual = false;
             fetchCues(i); return;
           }
         }
       }
+      if (!state.subs.cues.length && probarSiguiente()) return;
       state.subs.status = state.subs.cues.length ? state.subs.cues.length + ' líneas' : 'no se pudo leer el subtítulo';
-      paintSubtitle(); prepararSubtitulos();
+      paintSubtitle(); prepararSubtitulos(); actualizarPanelSubs();
     };
     request.ontimeout = function () {
-      if (!current()) return;
+      if (!current() || probarSiguiente()) return;
       state.subs.cues = []; state.subs.status = 'el subtítulo tardó demasiado';
+      actualizarPanelSubs();
     };
     request.send(null);
   }
@@ -3146,7 +4812,7 @@
     if (play && play.source && state.subs.serverPending && !state.subs.disabled) {
       var pollKey = play.source + ':' + state.audio.track;
       if (!state.subs.pollDeadline || state.subs.pollKey !== pollKey) {
-        state.subs.pollKey = pollKey; state.subs.pollDeadline = Date.now() + 12000;
+        state.subs.pollKey = pollKey; state.subs.pollDeadline = Date.now() + 17000;
       }
       if (Date.now() >= state.subs.pollDeadline) {
         state.subs.serverPending = false; state.subs.preparationState = 'failed';
@@ -3159,7 +4825,7 @@
         state.subs.autoTimer = window.setTimeout(function () {
           state.subs.autoTimer = null;
           if (pendingGen === state.generacion) pedirSubtitulos(false);
-        }, 500);
+        }, state.subs.pollDeadline - Date.now() > 13000 ? 500 : 1000);
       }
       return;
     }
@@ -3191,6 +4857,7 @@
     var audioTrack = state.audio.track, syncRequestId = ++state.subs.syncRequestId;
     state.subs.syncing = true; state.subs.status = 'sincronizando automáticamente…';
     if (!automatic) { closeMenu(); trabajando('Sincronizando subtítulos…'); }
+    else actualizarPanelSubs();
     api('playback/subtitles/sync', 'POST', {
       source_id: fuente, subtitle_source_id: chosen.source_id, recover: !!automatic
     }, function (data) {
@@ -3200,23 +4867,24 @@
       if (state.subs.list[state.subs.track] !== chosen || revision !== state.subs.manualRevision ||
           audioTrack !== state.audio.track) {
         delete state.subs.autoAttempts[fuente + ':' + chosen.source_id + ':' + audioTrack];
-        prepararSubtitulos(); return;
+        prepararSubtitulos(); actualizarPanelSubs(); return;
       }
       if (data.pending) {
         state.subs.serverPending = true; state.subs.preparationState = data.state || 'searching';
         state.subs.status = data.message || 'Buscando otras alternativas…';
-        prepararSubtitulos(); return;
+        prepararSubtitulos(); actualizarPanelSubs(); return;
       }
       if (data.changed && data.item) {
         data.item.key = data.item.key || chosen.key || null;
         state.subs.list.push(data.item); state.subs.track = state.subs.list.length - 1;
-        state.subs.sync = 0; fetchCues(state.subs.track);
+        state.subs.provisional = false; state.subs.sync = 0; fetchCues(state.subs.track);
         saveProgress(false);
       } else if (chosen.validation_required && !chosen.verified &&
           (!chosen.manual_only || /mismatch$|identity_unverified/.test(data.reason || ''))) {
         state.subs.cues = []; el('subtitle').textContent = '';
       }
       state.subs.status = data.message || 'subtítulos sincronizados';
+      actualizarPanelSubs();
       if (!automatic) {
         trabajando(state.subs.status, true);
         window.setTimeout(function () { trabajando(''); }, 5000);
@@ -3224,11 +4892,14 @@
     }, function (mensaje) {
       if (gen !== state.generacion || syncRequestId !== state.subs.syncRequestId) return;
       state.subs.syncing = false;
-      if (state.subs.list[state.subs.track] !== chosen || revision !== state.subs.manualRevision) return;
+      if (state.subs.list[state.subs.track] !== chosen || revision !== state.subs.manualRevision) {
+        actualizarPanelSubs(); return;
+      }
       state.subs.status = mensaje || 'no se pudieron sincronizar los subtítulos';
       if (chosen.validation_required && !chosen.verified && !chosen.manual_only) {
         state.subs.cues = []; el('subtitle').textContent = '';
       }
+      actualizarPanelSubs();
       if (!automatic) {
         trabajando(state.subs.status, true);
         window.setTimeout(function () { trabajando(''); }, 5000);
@@ -3252,6 +4923,16 @@
       cue: null, samples: 0, max: 0, total: 0, sentAt: Date.now(), first: true };
   }
 
+  // Avanzar solo por frases vencidas. Al retroceder se vuelve al origen
+  // para respetar también los solapamientos y los límites inclusivos.
+  function fraseActual(cues, at) {
+    var i = at >= cues.ultimoTiempo ? cues.indice : 0;
+    while (i < cues.length && cues[i].start <= at && cues[i].end < at) i++;
+    cues.indice = i;
+    cues.ultimoTiempo = at;
+    return i < cues.length && cues[i].start <= at && at <= cues[i].end ? cues[i] : null;
+  }
+
   function paintSubtitle() {
     var box = el('subtitle'), play = state.playing;
     if (!play || state.subs.track < 0 || !state.subs.cues.length) {
@@ -3265,12 +4946,8 @@
       return;
     }
     var at = posicion() + state.subs.sync;
-    var text = '', active = null;
-    for (var i = 0; i < state.subs.cues.length; i++) {
-      var cue = state.subs.cues[i];
-      if (cue.start > at) break;
-      if (at <= cue.end) { text = cue.text; active = cue; break; }
-    }
+    var active = fraseActual(state.subs.cues, at);
+    var text = active ? active.text : '';
     if (box.textContent !== text) box.textContent = text;
     if (!state.subs.render) resetSubtitleClock('start');
     var render = state.subs.render;
@@ -3291,8 +4968,18 @@
     if (render.samples && Date.now() - render.sentAt >= 30000) flushSubtitleMeasurement();
   }
 
+  function validSize(size) {
+    return typeof size === 'number' && size >= SIZE_MIN && size <= SIZE_MAX && size % SIZE_STEP === 0;
+  }
+
   function applySubtitleStyle(raised) {
-    el('subtitle').className = 'subtitle subtitle-' + state.subs.style + (raised ? ' raised' : '');
+    // 100 % conserva los 40 px originales. La muestra usa exactamente la misma escala.
+    el('subtitle').style.fontSize = el('subtitle-preview').style.fontSize = (40 * state.subs.size / 100) + 'px';
+    var panel = state.menu >= 0 && state.menuTipo === 'subs';
+    el('subtitle').className = 'subtitle subtitle-' + state.subs.style +
+      (panel ? ' con-panel' : raised ? ' raised' : '');
+    el('subtitle').style.visibility = panel && state.seccionSubs === 2 ? 'hidden' : '';
+    el('subtitle-preview').hidden = !panel || state.seccionSubs !== 2;
   }
 
   /* Audio embebido y subtítulos externos son responsabilidades distintas. */
@@ -3310,24 +4997,32 @@
       if (state.audio.error) options.push({ label: 'Reintentar lectura de audio', buscarAudio: true });
       return options;
     }
+    if (state.seccionSubs === 2) {
+      options.push({ ajuste: true, size: true });
+      for (var s = 0; s < CAPTION_STYLES.length; s++) {
+        options.push({ label: CAPTION_STYLES[s].label, captionStyle: CAPTION_STYLES[s].id });
+      }
+      return options;
+    }
+    if (state.seccionSubs === 1) {
+      var chosen = state.subs.list[state.subs.track];
+      if (!chosen) return [{ label: 'Elige una pista para ajustar la sincronización.', disabled: true }];
+      if (chosen.source_id) {
+        options.push({ label: state.subs.syncing ? 'Sincronizando…' : 'Sincronizar automáticamente',
+                       autoSync: true, disabled: state.subs.syncing });
+      }
+      options.push({ ajuste: true });
+      options.push({ label: 'Restablecer a 0,0 s', reset: true });
+      return options;
+    }
     for (var i = 0; i < state.subs.list.length; i++) {
       options.push({ label: (state.subs.list[i].label || ('Español ' + (i + 1))) +
         (state.subs.list[i].manual_only ? ' · sincronía sin comprobar' :
           state.subs.list[i].validation_required && !state.subs.list[i].verified ? ' · sin confirmar' : ''), pick: i });
     }
     options.push({ label: 'Sin subtítulos', pick: -1 });
-    options.push({ label: state.subs.serverPending ? 'Buscando alternativas…' : 'Volver a buscar subtítulos',
+    options.push({ label: state.subs.serverPending || state.buscandoSubs ? 'Buscando alternativas…' : 'Buscar más subtítulos',
       buscar: true, disabled: !!state.subs.serverPending || state.buscandoSubs });
-    var chosen = state.subs.list[state.subs.track];
-    if (chosen && chosen.source_id) {
-      options.push({ label: state.subs.syncing ? 'Sincronizando…' : 'Sincronizar automáticamente', autoSync: true });
-    }
-    options.push({ label: 'Atrasar el texto 0,5 s', shift: -500 });
-    options.push({ label: 'Adelantar el texto 0,5 s', shift: 500 });
-    options.push({ label: 'Centrar el texto', shift: 0, reset: true });
-    for (var s = 0; s < CAPTION_STYLES.length; s++) {
-      options.push({ label: CAPTION_STYLES[s].label, captionStyle: CAPTION_STYLES[s].id });
-    }
     return options;
   }
 
@@ -3416,12 +5111,26 @@
     return html + '</span>';
   }
 
+  function marcaVersion(indice, activa) {
+    if (state.playing.localKaraoke) return activa ? '<em>EN USO</em>' : '';
+    if (activa) return '<em class="actual">● En reproducción</em>';
+    if (state.versionCheck && state.versionCheck.indice === indice) {
+      return '<em class="verificando"><i></i>Comprobando</em>';
+    }
+    if (state.versionInfo && state.versionInfo.indice === indice) {
+      return '<em class="aviso">' + escape(state.versionInfo.texto) + '</em>';
+    }
+    var estado = state.items[indice].estadoVersion;
+    if (estado === 'fallida') return '<em class="fallida">× Fallida</em>';
+    return estado === 'probada' ? '<em class="probada">✓ Probada</em>' : '';
+  }
+
   function contenidoVersion(option, indice, activa) {
     // Valores en tarjetas separadas: capacidad medida y demanda del video son
     // cifras distintas y deben poder compararse desde el sofá sin confundirlas.
     return '<span class="version-data"><span class="version-title">' +
-      (indice === 0 ? 'Recomendada' : 'Alternativa ' + (indice + 1)) +
-      (activa ? '<em>EN USO</em>' : '') + '</span>' +
+      (indice === 0 && state.items[indice].estadoVersion !== 'fallida' ? 'Recomendada' : 'Alternativa ' + (indice + 1)) +
+      marcaVersion(indice, activa) + '</span>' +
       '<span class="version-metrics"><span class="version-metric version-quality">' +
       '<b>Imagen</b><strong>' + escape(option.resolucion) + '</strong><small>' +
       medidorCalidad(option.nivel) + escape(option.grado) + '</small></span>' +
@@ -3441,18 +5150,156 @@
   function openMenu(tipo) {
     if (!state.playing) return;
     state.menuTipo = tipo || 'subs';
-    state.menu = 0; renderMenu(); el('subs').hidden = false;
+    el('subs').hidden = false;
+    if (state.menuTipo === 'subs') { cambiarSeccionSubs(0); return; }
+    state.menu = 0;
+    if (tipo === 'versiones') {
+      var actual = indiceActual();
+      state.menu = actual >= 0 ? actual : (state.playing.manualVersion || {}).elegida || 0;
+    }
+    renderMenu();
   }
 
-  function closeMenu() { state.menu = -1; el('subs').hidden = true; }
+  function closeMenu() {
+    cancelarVersion(); state.versionInfo = null;
+    state.menu = -1; el('subs').hidden = true;
+    state.seccionSubs = 0; state.ajustando = false;
+    applySubtitleStyle(!el('controls').hidden);
+  }
+
+  var SECCIONES_SUBS = ['Pistas', 'Sincronización', 'Estilo'];
+
+  function cambiarSeccionSubs(indice) {
+    if (indice < 0 || indice >= SECCIONES_SUBS.length) return;
+    state.seccionSubs = indice; state.ajustando = false; state.menu = 0;
+    var options = menuOptions();
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].pick === state.subs.track) state.menu = i;
+    }
+    renderMenu();
+  }
+
+  function pestanaSubs(indice) {
+    var tab = document.createElement('span');
+    tab.className = indice === state.seccionSubs ? 'activa' : '';
+    tab.textContent = SECCIONES_SUBS[indice];
+    tab.onclick = function () { cambiarSeccionSubs(indice); };
+    return tab;
+  }
+
+  function pintarTamano() {
+    var size = state.subs.size, bar = el('caption-range');
+    var pct = 100 * (size - SIZE_MIN) / (SIZE_MAX - SIZE_MIN);
+    bar.value = String(size);
+    bar.setAttribute('aria-valuetext', size + ' %');
+    bar.style.backgroundSize = pct + '% 100%';
+    el('caption-percent').textContent = size + ' %';
+  }
+
+  function ajustarTamano(size) {
+    if (!validSize(size) || size === state.subs.size) return;
+    state.subs.size = size;
+    try { localStorage.setItem(SIZE_STORE, String(size)); } catch (error) { /* conservar en memoria */ }
+    // Conservar el elemento mientras se arrastra o se mantiene pulsada una flecha.
+    pintarTamano();
+    applySubtitleStyle(false);
+  }
+
+  function filaTamano(line) {
+    line.className += ' tamano' + (state.ajustando ? ' editando' : '');
+    line.innerHTML = '<div class="tamano-titulo">Tamaño<strong id="caption-percent"></strong></div>';
+    var bar = document.createElement('input');
+    bar.type = 'range'; bar.id = 'caption-range'; bar.tabIndex = -1;
+    bar.min = SIZE_MIN; bar.max = SIZE_MAX; bar.step = SIZE_STEP;
+    bar.setAttribute('aria-label', 'Tamaño de subtítulos');
+    bar.onclick = function (event) { event.stopPropagation(); };
+    bar.oninput = function () { ajustarTamano(Number(bar.value)); };
+    bar.onchange = function () { ajustarTamano(Number(bar.value)); saveProgress(false); };
+    line.appendChild(bar);
+  }
+
+  function filaAjuste(line) {
+    var ms = state.subs.sync;
+    var valor = ms ? numeroVersion(Math.abs(ms) / 1000, 1) + ' s ' + (ms > 0 ? 'antes' : 'después') : 'Sin ajuste';
+    line.className += ' ajuste' + (state.ajustando ? ' editando' : '');
+    line.innerHTML = '<small>Ajuste manual · Pasos de 0,5 s</small><strong>' + valor + '</strong>' +
+      '<div class="regla"><i style="left:' + Math.max(0, Math.min(100, 50 - ms / 100)) + '%"></i></div>';
+    // El reloj suma el desfase al tiempo del video. Un valor positivo adelanta el texto.
+    var antes = document.createElement('span'), despues = document.createElement('span');
+    antes.textContent = 'Antes'; despues.textContent = 'Después';
+    antes.className = 'antes'; despues.className = 'despues';
+    antes.onclick = function (event) { event.stopPropagation(); ajustarTexto(state.subs.sync + 500); };
+    despues.onclick = function (event) { event.stopPropagation(); ajustarTexto(state.subs.sync - 500); };
+    line.appendChild(antes); line.appendChild(despues);
+  }
+
+  function actualizarPanelSubs() {
+    if (state.menu >= 0 && state.menuTipo === 'subs') renderMenu();
+  }
+
+  function renderPanelSubs(host, options) {
+    var previousTop = host.className === 'menu menu-subtitulos' && el('lista-subs') ? el('lista-subs').scrollTop : 0;
+    host.className = 'menu menu-subtitulos';
+    host.innerHTML = '<h2><span>CC</span>Subtítulos</h2>';
+    var tabs = document.createElement('div'), lista = document.createElement('div');
+    tabs.className = 'pestanas-subs'; lista.id = 'lista-subs'; lista.className = 'lista-subs';
+    for (var t = 0; t < SECCIONES_SUBS.length; t++) tabs.appendChild(pestanaSubs(t));
+    host.appendChild(tabs);
+    if (!state.seccionSubs && state.subs.status && (!state.subs.list.length || state.subs.serverPending ||
+        (state.subs.track >= 0 && !state.subs.cues.length))) {
+      var status = document.createElement('div');
+      status.className = 'estado-subs'; status.textContent = state.subs.status;
+      host.appendChild(status);
+    }
+    if (state.seccionSubs === 2) lista.className += ' estilos';
+    host.appendChild(lista);
+    // Una respuesta tardía puede reducir la lista o dejar la pista sin ajustes.
+    state.menu = Math.min(state.menu, options.length - 1);
+    var current = options[state.menu];
+    if (!current.ajuste) state.ajustando = false;
+    for (var i = 0; i < options.length; i++) {
+      var option = options[i], line = document.createElement('div');
+      var active = option.pick === state.subs.track || option.captionStyle === state.subs.style;
+      line.className = 'menu-item' + (active ? ' on' : '') + (i === state.menu ? ' focus' : '') +
+        (option.disabled ? ' inactiva' : '');
+      conPunteroMenu(line, i);
+      if (option.size) filaTamano(line);
+      else if (option.ajuste) filaAjuste(line);
+      else {
+        var prefix = '';
+        if (option.captionStyle) prefix = '<span class="caption-sample caption-sample-' +
+          escape(option.captionStyle) + '">Aa</span>';
+        if (option.autoSync) prefix = '<i class="onda"></i>';
+        if (option.buscar) { line.className += ' buscar-subs'; prefix = '<i class="lupa"></i>'; }
+        line.innerHTML = prefix + '<span class="nombre">' + escape(option.label) + '</span>' +
+          (active ? ICON.check : option.autoSync ? '›' : '');
+      }
+      lista.appendChild(line);
+    }
+    var pie = document.createElement('div');
+    pie.className = 'ayuda-subs';
+    pie.textContent = state.ajustando ? '← →  Ajustar      OK  Listo      Volver' :
+      '← →  Secciones     ↑ ↓  Opciones     ' + (current.ajuste ? 'OK  Ajustar' : current.disabled ? 'Volver' : 'OK  Elegir');
+    host.appendChild(pie);
+    var foco = lista.children[state.menu];
+    // Evitar que la fila se mueva bajo el puntero al recibir el foco.
+    lista.scrollTop = Math.min(foco.offsetTop, Math.max(previousTop,
+      foco.offsetTop + foco.offsetHeight - lista.clientHeight));
+    if (state.seccionSubs === 2) {
+      pintarTamano();
+      el('subtitle-preview').className = 'subtitle con-panel subtitle-' + (current.captionStyle || state.subs.style);
+    }
+    applySubtitleStyle(false);
+  }
 
   function renderMenu() {
     var options = menuOptions(), host = el('subs');
-    var versiones = state.menuTipo === 'versiones', audio = state.menuTipo === 'audio';
+    if (state.menuTipo === 'subs') { renderPanelSubs(host, options); return; }
+    var versiones = state.menuTipo === 'versiones';
     host.className = 'menu' + (versiones ? ' menu-versiones' : '');
     host.innerHTML = '';
     var title = document.createElement('h2');
-    title.textContent = versiones ? 'Versión del video' : audio ? 'Audio' : 'Subtítulos';
+    title.textContent = versiones ? 'Versión del video' : 'Audio';
     var sub = document.createElement('div'); sub.className = 'sub';
     var audioActual = '';
     for (var a = 0; a < state.audio.list.length; a++) {
@@ -3460,58 +5307,70 @@
         audioActual = state.audio.list[a].label || ('Pista ' + (a + 1)); break;
       }
     }
-    sub.textContent = versiones ? 'Fuentes válidas: 1080p estable, luego 720p y alternativas sin medir' :
-      audio ? (audioActual ? 'En reproducción: ' + audioActual +
-        (state.audio.list.length < 2 ? ' · Sin alternativas disponibles' : '') : state.audio.status) :
-        (state.subs.status || (state.buscandoSubs ? 'buscando subtítulos…' : 'sin pista')) +
-        (state.subs.sync ? '  ·  desfase ' + (state.subs.sync > 0 ? '+' : '') +
-         (state.subs.sync / 1000).toFixed(1) + ' s' : '');
+    sub.textContent = versiones ? (state.versionInfo ? state.versionInfo.detalle :
+      'Elige una versión para continuar desde el mismo punto') :
+      (audioActual ? 'En reproducción: ' + audioActual +
+        (state.audio.list.length < 2 ? ' · Sin alternativas disponibles' : '') : state.audio.status);
     host.appendChild(title); host.appendChild(sub);
+    var actual = versiones && (state.playing.localKaraoke || (state.playing.trace && state.playing.trace.first))
+      ? indiceActual() : -1;
     for (var i = 0; i < options.length; i++) {
       var line = document.createElement('div');
-      var active = versiones
-        ? options[i].fuente === state.attempt
-        : (options[i].audio !== undefined ? options[i].audio === state.audio.track :
-           options[i].captionStyle !== undefined ? options[i].captionStyle === state.subs.style :
-           options[i].pick !== undefined && options[i].pick === state.subs.track);
+      var active = versiones ? options[i].fuente === actual : options[i].audio === state.audio.track;
       line.className = 'menu-item' + (active ? ' on' : '') + (i === state.menu ? ' focus' : '');
+      if (versiones && state.items[i].estadoVersion === 'fallida') line.className += ' version-fallida';
       line.innerHTML = ICON.check + (versiones
         ? contenidoVersion(options[i], i, active)
-        : options[i].captionStyle
-          ? '<span class="caption-sample caption-sample-' + escape(options[i].captionStyle) + '">Aa</span>' +
-            '<span>' + escape(options[i].label) + '</span>'
-          : '<span>' + escape(options[i].label) + '</span>');
+        : '<span>' + escape(options[i].label) + '</span>');
       conPunteroMenu(line, i);
       host.appendChild(line);
     }
+    desplazarMenu(host);
+  }
+
+  function desplazarMenu(host) {
     // Mantener a la vista lo que tiene el foco: con doce versiones, moverse a ciegas
     // por debajo del borde es lo mismo que no poder elegir.
     var elegido = host.children[state.menu + 2];
     if (elegido && elegido.offsetTop !== undefined) {
-      var arriba = elegido.offsetTop - host.clientHeight / 2 + elegido.offsetHeight;
+      var arriba = elegido.offsetTop - (host.clientHeight - elegido.offsetHeight) / 2;
       host.scrollTop = arriba > 0 ? arriba : 0;
     }
   }
 
+  function moverMenu(indice) {
+    if (indice === state.menu) return;
+    var anterior = state.menu;
+    state.menu = indice;
+    if (state.menuTipo !== 'versiones') { renderMenu(); return; }
+    // En listas largas mover solo el foco, sin reconstruir las tarjetas ni la rueda.
+    var host = el('subs');
+    host.children[anterior + 2].className = host.children[anterior + 2].className.replace(' focus', '');
+    host.children[indice + 2].className += ' focus';
+    desplazarMenu(host);
+  }
+
   function conPunteroMenu(linea, indice) {
     linea.style.cursor = 'pointer';
-    linea.onmouseover = function () { if (state.menu !== indice) { state.menu = indice; renderMenu(); } };
+    linea.onmouseover = function () { moverMenu(indice); };
     linea.onclick = function () { state.menu = indice; chooseMenu(); };
   }
 
   function chooseMenu() {
     var option = menuOptions()[state.menu];
     if (!option || option.disabled) return;
-    if (option.fuente !== undefined) { closeMenu(); cambiarVersion(option.fuente); return; }
+    if (option.fuente !== undefined) { cambiarVersion(option.fuente); return; }
     if (option.audio !== undefined) { cambiarAudio(option.audio); return; }
     if (option.buscarAudio) { pedirAudio(); return; }
     if (option.buscar) { closeMenu(); pedirSubtitulos(true, true); return; }
     if (option.autoSync) { sincronizarSubtitulo(); return; }
     if (option.pick !== undefined) {
       state.subs.manualRevision++;
+      state.subs.provisional = false;
       state.subs.manual = true; state.subs.disabled = option.pick < 0; state.subs.restore = null;
       state.subs.manualAudio = state.audio.track;
       state.subs.manualSource = state.playing && state.playing.source;
+      if (state.subs.track !== option.pick) state.subs.sync = 0;
       state.subs.track = option.pick;
       if (option.pick >= 0) fetchCues(option.pick);
       else { state.subs.requestId++; state.subs.cues = []; el('subtitle').textContent = ''; }
@@ -3524,9 +5383,17 @@
       saveProgress(false);
       renderMenu(); return;
     }
+    if (option.ajuste) {
+      if (option.size && state.ajustando) saveProgress(false);
+      state.ajustando = !state.ajustando; renderMenu();
+    }
+    if (option.reset) ajustarTexto(0);
+  }
+
+  function ajustarTexto(ms) {
     state.subs.manualRevision++;
-    state.subs.manual = true; state.subs.restore = null;
-    state.subs.sync = option.reset ? 0 : state.subs.sync + option.shift;
+    state.subs.provisional = false; state.subs.manual = true; state.subs.restore = null;
+    state.subs.sync = ms;
     saveProgress(false);
     paintSubtitle();
     renderMenu();
@@ -3537,6 +5404,66 @@
   function clearNotice() {
     if (state.noticeTimer) { window.clearInterval(state.noticeTimer); state.noticeTimer = null; }
     state.notice = null; el('next').hidden = true;
+    ocultarSiguiente();
+  }
+
+  function ocultarSiguiente() {
+    state.upNext = null;
+    el('up-next').hidden = true;
+  }
+
+  function focoSiguiente(choice) {
+    state.upNext.choice = choice;
+    el('up-play').className = choice === 0 ? 'focus' : '';
+    el('up-stay').className = choice === 1 ? 'focus' : '';
+    el('up-key').hidden = choice >= 0;
+  }
+
+  function mostrarSiguiente(ep, final) {
+    var card = { ep: ep, final: final }, image = el('up-image');
+    state.upNext = card;
+    el('up-kicker').textContent = 'A CONTINUACIÓN  ·  T' + ep.season + ' E' + ep.episode;
+    el('up-title').textContent = ep.name || ep.title || 'Episodio ' + ep.episode;
+    el('up-series').textContent = state.item.name || '';
+    image.hidden = true;
+    image.onload = function () { if (state.upNext === card) image.hidden = false; };
+    image.onerror = function () { image.hidden = true; };
+    var art = ep.thumbnail || state.item.background || state.item.poster;
+    if (art) { image.src = art; if (image.complete && image.naturalWidth) image.hidden = false; }
+    el('up-clock').hidden = !final;
+    el('up-stay').hidden = final;
+    el('up-play').onclick = function () { if (state.upNext === card) aceptarSiguiente(ep); };
+    el('up-stay').onclick = function () { if (state.upNext === card) verCreditos(); };
+    focoSiguiente(final ? 0 : -1);
+    el('up-next').hidden = state.menu >= 0 || !!state.resumePrompt;
+  }
+
+  function verCreditos() {
+    state.playing.verCreditos = true;
+    ocultarSiguiente();
+  }
+
+  // Usar el mismo reloj y el mismo signo del ajuste que paintSubtitle.
+  // El silencio es solo una invitación: jamás dispara el cambio de capítulo.
+  function sugerirSiguiente(play, video, remaining) {
+    if (state.notice || play.finalizado) return;
+    var track = state.subs.list[state.subs.track], cues = state.subs.cues;
+    var disponible = NEXT.card && NEXT.credits && play.type === 'series' && !play.localKaraoke &&
+      !play.live && !play.verCreditos && !play.arrancando && !play.posicionSinConfirmar &&
+      !state.dead && !state.esperando && !state.salto && !state.audio.switching && !state.resumePrompt &&
+      !state.connectionLost && !video.paused && !video.seeking && state.menu < 0 &&
+      state.zone === 'none' && el('controls').hidden && !el('subtitle').textContent &&
+      !state.subs.disabled && track && track.verified && !state.subs.syncing && cues.length &&
+      remaining > 0 && remaining <= Math.min(90000, play.total * 0.05);
+    var last = disponible && cues[cues.length - 1].end;
+    if (!disponible || !last || posicion() + state.subs.sync < last + 8000) {
+      if (state.upNext) ocultarSiguiente();
+      return;
+    }
+    if (!state.upNext) {
+      var ep = nextEpisode();
+      if (ep) mostrarSiguiente(ep, false);
+    }
   }
 
   function renderNotice(title, line) {
@@ -3551,14 +5478,23 @@
   }
 
   function nextEpisode() {
+    if (!state.playing || state.playing.live) return null;
     var lista = episodios(), current = -1;
     for (var i = 0; i < lista.length; i++) if (lista[i].id === state.playing.video) current = i;
-    return current >= 0 && current + 1 < lista.length ? lista[current + 1] : null;
+    var ep = lista[current], next = current >= 0 && lista[current + 1];
+    if (!next || !next.id || next.id === ep.id) return null;
+    if (esKaraoke() || !ep.season || !ep.episode) return next;
+    if (next.season === ep.season && next.episode === ep.episode + 1) return next;
+    return next.season === ep.season + 1 && next.episode === 1 ? next : null;
   }
 
   function whenFinished() {
     if (state.salto || (state.playing && state.playing.posicionSinConfirmar)) return;
     var play = state.playing, total = duracion(), actual = posicion();
+    if (!play || play.finalizado || state.dead || (play.arrancando && play.transition)) return;
+    if (play.manualVersion && !play.source) return;
+    if (state.menu >= 0 && state.menuTipo === 'versiones') closeMenu();
+    if (play && play.live) { if (play.source) falloDirecto(play, 'playback_stalled'); return; }
     // Samsung puede anunciar `ended` si una entrega se corta. Con una duración conocida,
     // solo es un final real dentro del último 5 %, con un máximo de dos minutos.
     if (total > 0 && isFinite(total) && actual < total - Math.min(120000, total * 0.05)) {
@@ -3573,11 +5509,26 @@
     registrarReproduccion('ended', {});
     if (play && play.trace) play.trace.closed = true;
     var following = nextEpisode();
+    if (play.verCreditos) { stopPlayback(false); return; }
+    if (!following && play.type === 'series' && !esKaraoke()) {
+      ocultarSiguiente(); ocultarControles();
+      finalizar('No hay otro episodio consecutivo disponible.', [
+        { id: 'detail', label: 'Volver a la serie', icon: ICON.back, principal: true },
+        { id: 'episodes', label: 'Episodios', icon: ICON.episode }
+      ]); return;
+    }
     if (!following) { note(esKaraoke() ? 'Terminaste las canciones de este artista.' : 'Terminaste los episodios disponibles.'); return; }
+    if (!esKaraoke()) {
+      ocultarControles();
+      el('subtitle').textContent = '';
+    }
     if (state.chained >= CHAIN_LIMIT) { askPresence(following); return; }
+    if (NEXT.prepare && !esKaraoke() && !state.resumePrompt && state.menu < 0) {
+      play.nextTicket = prepararCatalogo(play, following);
+    }
     var name = esKaraoke() ? following.name : 'T' + following.season + ' E' + following.episode;
     countdown(NEXT_SECONDS, esKaraoke() ? 'Siguiente canción' : 'Siguiente episodio', name + ' empieza en ', function () {
-      state.chained++; playFollowing(following);
+      state.chained++; playFollowing(following, false, null, false, true);
     }, following);
   }
 
@@ -3591,31 +5542,61 @@
 
   function countdown(seconds, title, prefix, whenZero, following) {
     clearNotice();
-    state.notice = { left: seconds, act: whenZero, following: following || null };
+    var card = NEXT.card && !esKaraoke() && seconds === NEXT_SECONDS;
+    state.notice = { left: seconds, act: whenZero, following: following || null, card: card };
+    if (card) mostrarSiguiente(following, true);
     var paint = function () {
+      if (card) { el('up-seconds').textContent = String(state.notice.left); return; }
       renderNotice(title, prefix + state.notice.left + ' s  ·  OK acepta, Volver cancela');
     };
     paint();
     state.noticeTimer = window.setInterval(function () {
       if (!state.notice) return;
+      if (state.menu >= 0 || state.resumePrompt || state.connectionLost || state.assistantOpen) return;
       state.notice.left--;
       if (state.notice.left <= 0) { var act = state.notice.act; clearNotice(); act(); return; }
       paint();
     }, 1000);
   }
 
-  function playFollowing(following) {
+  function aceptarSiguiente(following) {
+    state.chained = 0;
+    playFollowing(following);
+  }
+
+  function playFollowing(following, restart, position, confirmed, automatic) {
+    var play = state.playing, next = nextEpisode();
+    if (!play || play.arrancando || !following || !next || following.id !== next.id) return;
     clearNotice();
-    state.playing.video = following.id;
-    if (esKaraoke()) playKaraokeLocal(following);
-    else playVideo('series', following.id, tituloReproduccion(following.id));
+    if (esKaraoke()) { playKaraokeLocal(following); return; }
+    var progress = progresoVideo(following.id);
+    if (!confirmed && progress && !progress.completed && progress.position_ms > 0) {
+      var resumeVideo = !play.finalizado && !el('video').paused;
+      if (resumeVideo) el('video').pause();
+      state.resumePrompt = { episodio: following, progreso: progress, following: true, resumeVideo: resumeVideo };
+      state.resumeChoice = 0; pintarEleccionEpisodio(); return;
+    }
+    // cerrarIntento guarda el ID y el reloj del capítulo saliente, nunca los del nuevo.
+    if (NEXT.prepare && !play.nextTicket) play.nextTicket = prepararCatalogo(play, following);
+    var language = null;
+    for (var i = 0; i < state.audio.list.length; i++) {
+      var track = state.audio.list[i];
+      if (track.stream_index === state.audio.track && track.language !== 'und' &&
+          /^[a-z]{2,3}(-[a-z]{2})?$/.test(track.language || '')) language = track.language;
+    }
+    playVideo('series', following.id, tituloReproduccion(following.id), restart, position,
+      { ticket: play.nextTicket, at: Date.now(), automatic: !!automatic, language: language });
   }
 
   /* Un corte a mitad puede ser el equipo soltando la sesión por inactividad, o una
      fuente que se cayó. Lo primero se avisa; lo segundo se resuelve solo. */
   function whenBroken() {
     var play = state.playing;
-    if (!play || state.dead) return;
+    if (!play || state.dead || play.finalizado) return;
+    if (play.live) {
+      if (play.source) falloDirecto(play, el('video').error && el('video').error.code === 3 ? 'decode_error' : 'player_error');
+      return;
+    }
     if (play.localKaraoke) {
       state.salto = null; trabajando('');
       note('No se pudo reproducir este archivo. Comprueba que sea MP4 con video H.264 y audio AAC.');
@@ -3625,8 +5606,10 @@
     // Un fallo durante un salto casi siempre es la lista vieja que dejó de existir:
     // el rescate ya está en marcha y cambiar de fuente ahora lo estropearía.
     if (state.salto && state.salto.servidor) return;
-    if (play.consultandoError) return;
-    registrarReproduccion('recovery_started', { error_code: 'player_error' });
+    if (play.consultandoError || play.esperaRed) return;
+    if (state.versionCheck) { cancelarVersion(); if (state.menu >= 0) renderMenu(); }
+    var causa = el('video').error && el('video').error.code === 3 ? 'decode_error' : 'player_error';
+    registrarReproduccion('recovery_started', { error_code: causa });
     if (play.trace) { play.trace.stableMs = 0; play.trace.stableSent = false; play.trace.recovering = true; }
     play.consultandoError = true;
     var gen = state.generacion;
@@ -3637,9 +5620,15 @@
       play.consultandoError = false;
       if (gen !== state.generacion || state.playing !== play || state.dead || state.salto) return;
       if (!data.active) {
+        if (play.manualVersion) { siguienteFuente('', 0, 'playback_stopped'); return; }
         trabajando('');
         note('La reproducción se interrumpió en ' + clock(rescate) +
              '. Pulsa Volver y ábrela otra vez para continuar.');
+        return;
+      }
+      if (data.source_id && data.source_id !== play.source) return;
+      if (data.source_error === 'upstream_missing' || data.source_error === 'upstream_rejected') {
+        siguienteFuente('La fuente dejó de estar disponible.', 0, data.source_error);
         return;
       }
       // La sesión sigue viva: lo que se rompió es la lista. Pedirla otra vez desde
@@ -3651,9 +5640,16 @@
         registrarReproduccion('error', { error_code: 'player_error' });
         siguienteFuente('', 0, 'player_error');
       }
-    }, function () {
+    }, function (mensaje, status) {
       play.consultandoError = false;
-      if (gen === state.generacion && state.playing === play && !state.salto) siguienteFuente();
+      if (gen !== state.generacion || state.playing !== play || state.salto) return;
+      if (!status) {
+        // Si el PC no responde, gastar la lista de proveedores no recupera la red.
+        play.esperaRed = true; play.esperaDesde = Date.now();
+        trabajando('Esperando conexión con la videoteca…');
+        return;
+      }
+      siguienteFuente(mensaje, status, causa);
     });
   }
 
@@ -3668,6 +5664,8 @@
   }
 
   function touchControls() {
+    if (state.notice && state.notice.card) return;
+    if (state.upNext) ocultarSiguiente();
     state.controlsUntil = Date.now() + 5000;
     // Los capítulos usan el mismo espacio inferior; al recorrerlos manda la lista.
     el('controls').hidden = state.zone === 'episodes' || state.zone === 'seasons';
@@ -3678,7 +5676,7 @@
     detenerAvance();
     state.controlsUntil = 0; state.zone = 'none';
     el('bar').className = 'bar';
-    el('scrub-time').hidden = true;
+    ocultarDestino();
     el('player-strip').hidden = true;
     el('controls').hidden = true;
     applySubtitleStyle(false);
@@ -3691,8 +5689,18 @@
   function vigilar() {
     var play = state.playing, video = el('video'), ahora = Date.now();
     if (!play || state.dead) return;
+    if ((play.channel || play.manualVersion) && !play.source && !play.arrancando) return;
     // Todavía preparando: el cartel de marca ya explica la espera.
     if (play.arrancando) {
+      if (play.live) {
+        // En Tizen, playing y una posición HLS no nula pueden preceder al primer avance.
+        if (play.medirCarga) play.medirCarga();
+        var anterior = play.liveClock;
+        play.liveClock = video.currentTime;
+        if (!video.paused && anterior !== null && video.currentTime > anterior &&
+            video.currentTime - anterior < 2) confirmarReproduccion();
+        return;
+      }
       if (video.currentTime > 0.2 && !video.paused) {
         confirmarReproduccion();
         return;
@@ -3725,6 +5733,8 @@
           play.trace.stableMs += avance * 1000;
           if (play.trace.first && !play.trace.stableSent && play.trace.stableMs >= 60000) {
             play.trace.stableSent = true;
+            if (play.live) aprenderTV(play, true);
+            play.rescates = 0;
             registrarReproduccion('stable', { duration_ms: Math.round(play.trace.stableMs) });
           }
         }
@@ -3739,8 +5749,21 @@
       comprobarSalto();
       return;
     }
+    if (play.esperaRed) {
+      if (state.lastServerResponse > play.esperaDesde) {
+        play.esperaRed = false;
+        if (video.paused || ahora - state.avanceEn > ATASCO_AVISO) whenBroken();
+        else trabajando('');
+      }
+      return;
+    }
     if (video.paused) { state.avanceEn = ahora; return; }
     var quieto = ahora - state.avanceEn;
+    // La pausa voluntaria ya salió arriba. Dar margen a dos segmentos de la señal.
+    if (play.live) {
+      var margen = Math.max(6000, Math.min(ATASCO_RESCATE, play.segmentSeconds * 2000));
+      if (quieto > margen) { falloDirecto(play, 'playback_stalled'); return; }
+    }
     if (quieto > ATASCO_RESCATE) {
       if (play.localKaraoke) {
         state.avanceEn = ahora;
@@ -3764,22 +5787,31 @@
   }
 
   function tick() {
+    if (state.section === 'tv') panelTV.tick();
     if (state.screen === 'player' && state.playing) {
       var video = el('video');
       vigilar();
       pintarBarra();
       var remaining = duracion() - posicion();
       if (!video.paused && !state.playing.nextSubtitles && !state.subs.disabled &&
+          state.playing.source && !state.playing.localKaraoke && !state.playing.arrancando &&
+          !state.salto && !state.playing.posicionSinConfirmar && !state.playing.finalizado &&
           !state.playing.live && posicion() > 30000 && remaining > 0 && remaining <= 120000 && nextEpisode()) {
         state.playing.nextSubtitles = true;
         api('playback/subtitles/next', 'POST', { source_id: state.playing.source }, function () {}, function () {});
       }
-      var visible = !(Date.now() > state.controlsUntil && state.menu < 0);
+      var visible = !(Date.now() > state.controlsUntil && state.menu < 0) ||
+        !!(state.salto && state.salto.mostrarDestino);
+      if (state.notice && state.notice.card) {
+        visible = false;
+        el('up-next').hidden = !!(state.menu >= 0 || state.resumePrompt || state.assistantOpen || state.connectionLost);
+      }
       if (!visible && (state.zone !== 'none' || !el('controls').hidden)) ocultarControles();
       else {
         el('controls').hidden = !visible || state.zone === 'episodes' || state.zone === 'seasons';
         applySubtitleStyle(visible);
       }
+      sugerirSiguiente(state.playing, video, remaining);
     }
     var now = new Date();
     el('clock').textContent = now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
@@ -3788,6 +5820,9 @@
     if (state.screen === 'home' && !state.playing && !state.assistantOpen &&
         catalogDay !== '' && catalogDay !== diaCatalogo()) {
       if (state.section === 'home') loadHome();
+      else if (conColecciones()) {
+        if (state.homeZone === 'hero') cargarColeccion(state.section);
+      }
       else if (state.section === 'movie' || state.section === 'series') cargarSeccion(state.section);
     }
   }
@@ -3838,12 +5873,30 @@
       else if (code === KEY_LEFT && state.finBoton > 0) { state.finBoton--; pintarFin(); }
       return;
     }
+    if (state.playing && (state.playing.channel || state.playing.manualVersion) && state.carga.activa) {
+      if (inList(KEY_BACK, code)) stopPlayback(true);
+      return;
+    }
     if (state.menu >= 0) {                      // el menú manda mientras está abierto
-      var total = menuOptions().length;
-      if (code === KEY_DOWN && state.menu < total - 1) { state.menu++; renderMenu(); }
-      else if (code === KEY_UP && state.menu > 0) { state.menu--; renderMenu(); }
+      if (state.menuTipo === 'subs') {
+        if (code === KEY_LEFT || code === KEY_RIGHT) {
+          var paso = code === KEY_LEFT ? -1 : 1;
+          if (!state.ajustando) cambiarSeccionSubs(state.seccionSubs + paso);
+          else if (state.seccionSubs === 2) ajustarTamano(state.subs.size + paso * SIZE_STEP);
+          else ajustarTexto(state.subs.sync - paso * 500);
+          return;
+        }
+        if (state.ajustando && inList(KEY_BACK, code)) { chooseMenu(); return; }
+        if (state.ajustando && state.seccionSubs === 2 && code === KEY_DOWN) saveProgress(false);
+      }
+      var total = state.menuTipo === 'versiones' ? state.items.length : menuOptions().length;
+      if (code === KEY_DOWN && state.menu < total - 1) moverMenu(state.menu + 1);
+      else if (code === KEY_UP && state.menu > 0) moverMenu(state.menu - 1);
       else if (code === KEY_OK) chooseMenu();
-      else if (inList(KEY_BACK, code)) closeMenu();
+      else if (inList(KEY_BACK, code)) {
+        if (state.playing.manualVersion && !state.playing.source && !state.playing.arrancando) finVersion();
+        else closeMenu();
+      }
       return;
     }
     if (state.notice) {                         // hay una pregunta en pantalla
@@ -3851,11 +5904,29 @@
         var following = state.notice.following || nextEpisode();
         clearNotice();
         if (following) { state.chained = 0; playFollowing(following); }
-      } else if (inList(KEY_BACK, code)) clearNotice();
+      } else if (inList(KEY_BACK, code)) {
+        clearNotice();
+        if (!esKaraoke()) stopPlayback(false);
+      }
       return;
     }
+    if (state.upNext) {
+      if (inList(KEY_BACK, code)) { verCreditos(); return; }
+      if (code === KEY_UP) { focoSiguiente(0); return; }
+      if (state.upNext.choice >= 0) {
+        if (code === KEY_DOWN) { focoSiguiente(1); return; }
+        if (code === KEY_OK) {
+          if (state.upNext.choice === 1) verCreditos(); else aceptarSiguiente(state.upNext.ep);
+          return;
+        }
+      }
+      ocultarSiguiente();
+    }
     // Las teclas de reproducción del mando siempre alternan, estés donde estés.
-    if (inList(KEY_PLAY, code) || inList(KEY_PAUSE, code)) { alternar(); return; }
+    if (inList(KEY_PLAY, code) || inList(KEY_PAUSE, code)) {
+      if (!state.playing || !state.playing.channel || state.playing.source) alternar();
+      return;
+    }
     if (inList(KEY_BACK, code)) {
       if (!el('controls').hidden || state.zone !== 'none') ocultarControles();
       else stopPlayback(!state.item);
@@ -3863,6 +5934,16 @@
     }
     // Las teclas multimedia, ya registradas en Tizen, también abren el recorrido.
     // Las flechas conservan su navegación normal en botones y listas de episodios.
+    if (state.playing && state.playing.channel && !state.playing.source) return;
+    if (state.playing && state.playing.live) {
+      if (code === KEY_OK) {
+        if (state.zone === 'buttons') activarBoton(state.button); else alternar();
+      } else if (code === KEY_LEFT || code === KEY_RIGHT || code === KEY_UP || code === KEY_DOWN) {
+        state.button = state.zone === 'buttons' && code === KEY_RIGHT ? 1 : 0;
+        state.zone = 'buttons'; renderControles(); touchControls();
+      }
+      return;
+    }
     var forward = code === 417, rewind = code === 412;
     if (forward || rewind || ((state.zone === 'none' || state.zone === 'bar') &&
         (code === KEY_RIGHT || code === KEY_LEFT))) {
@@ -3942,7 +6023,7 @@
     }
     if (state.assistantOpen) { tecladoAsistente(code, event); return; }
     if (inList(KEY_VOICE, code) && state.screen !== 'pair') {
-      abrirAsistente(); event.preventDefault(); return;
+      abrirAsistente(!state.assistantResults.length); event.preventDefault(); return;
     }
     if (state.screen === 'pair') {
       if (code >= 48 && code <= 57) { digit(code - 48); return; }
@@ -3960,12 +6041,29 @@
       return;
     }
     if (state.screen === 'home') {
+      if (state.section === 'tv' && state.homeZone === 'rows' && panelTV.key(code, inList(KEY_BACK, code))) {
+        event.preventDefault(); return;
+      }
       if (state.section === 'search' && state.homeZone !== 'nav') {
         tecladoBusqueda(code, event); return;
       }
+      if (state.section === 'animation' && origenDragon && inList(KEY_BACK, code) &&
+          state.homeZone !== 'assistant') { volverDeDragon(); event.preventDefault(); return; }
+      if (state.homeZone === 'universos') {
+        if (code === KEY_LEFT && acceso > 0) enfocarUniverso(acceso - 1);
+        else if (code === KEY_RIGHT && acceso < universos.length - 1) enfocarUniverso(acceso + 1);
+        else if (code === KEY_DOWN) enfocarFila(0);
+        else if (code === KEY_UP || inList(KEY_BACK, code)) { state.homeZone = 'hero'; focusCard(); }
+        else if (code === KEY_OK) abrirUniverso();
+        event.preventDefault(); return;
+      }
+      if (state.homeZone === 'hero' && conPortada()) {
+        if (tecladoPortada(code)) event.preventDefault();
+        return;
+      }
       if (state.homeZone === 'nav') {
         if (code === KEY_RIGHT && state.nav < NAV.length - 1) state.nav++;
-        else if (code === KEY_LEFT && state.nav > 0) state.nav--;
+        else if (code === KEY_LEFT && state.nav > -1) state.nav--;
         else if (code === KEY_DOWN) {
           if (state.section === 'search') { abrirBusqueda(); event.preventDefault(); return; }
           if (state.section === 'list' && guardados.length) {
@@ -3973,14 +6071,14 @@
             enfocarGuardados(); event.preventDefault(); return;
           }
           if (!state.rows.length) return;
-          state.homeZone = 'rows'; focusCard(); event.preventDefault(); return;
+          state.homeZone = portada.visible ? 'hero' : 'rows'; focusCard(); event.preventDefault(); return;
         } else if (code === KEY_OK) { activarNav(state.nav); return; }
         else if (inList(KEY_BACK, code) && state.section !== 'home') { loadHome(); return; }
         else return;
         renderNav(); event.preventDefault(); return;
       }
       if (state.homeZone === 'assistant') {
-        if (code === KEY_OK) abrirAsistente();
+        if (code === KEY_OK) nuevaConsultaIA();
         else if (code === KEY_RIGHT || inList(KEY_BACK, code)) {
           ocultarGPT(); focusCard();
         } else return;
@@ -3991,17 +6089,23 @@
       if (code === KEY_RIGHT && row && state.column < columnas(row) - 1) state.column++;
       else if (code === KEY_LEFT && state.column > 0) state.column--;
       else if (code === KEY_LEFT && state.column === 0) { mostrarGPT(); event.preventDefault(); return; }
-      else if (code === KEY_DOWN && state.row < state.rows.length - 1) { state.row++; state.column = 0; }
-      else if (code === KEY_UP && state.row > 0) { state.row--; state.column = 0; }
+      else if (code === KEY_DOWN && state.row < state.rows.length - 1) { enfocarFila(state.row + 1); event.preventDefault(); return; }
+      else if (code === KEY_UP && state.row > 0) { enfocarFila(state.row - 1); event.preventDefault(); return; }
+      else if (code === KEY_UP && conColecciones()) {
+        if (origenDragon) volverDeDragon(); else enfocarUniverso(acceso);
+        event.preventDefault(); return;
+      }
+      else if (code === KEY_UP && state.section === 'home' && portada.items.length) state.homeZone = 'hero';
       else if (code === KEY_UP && state.row === 0) { state.homeZone = 'nav'; renderNav(); event.preventDefault(); return; }
       else if (code === KEY_OK && row) { activarTarjeta(); return; }
       else if (inList(KEY_BACK, code)) {
-        if (state.section !== 'home') loadHome();
+        if (conColecciones()) enfocarUniverso(acceso);
+        else if (state.section !== 'home') loadHome();
         else { state.homeZone = 'nav'; renderNav(); }
         return;
       }
       else return;
-      focusCard(); event.preventDefault(); return;
+      focusCard(code === KEY_RIGHT || code === KEY_LEFT); event.preventDefault(); return;
     }
     if (state.screen === 'detail') { tecladoFicha(code); event.preventDefault(); return; }
     if (state.screen === 'player') { tecladoReproductor(code); event.preventDefault(); }
@@ -4012,9 +6116,19 @@
   function start() {
     document.addEventListener('keydown', onKey, false);
     document.addEventListener('keyup', onKeyUp, false);
+    function suspender() {
+      if (state.assistantZone === 'voz') cerrarAsistente(false);
+      detenerAvance(); detenerRelojPortada();
+      if (state.screen === 'player') saveProgress();
+    }
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden || document.visibilityState === 'hidden') detenerAvance();
+      if (document.hidden || document.visibilityState === 'hidden') suspender();
+      else {
+        if (portada.auto && portada.visible && state.screen === 'home') mostrarPortada();
+        reintentarProgreso(); refrescarContinuar();
+      }
     }, false);
+    if (window.addEventListener) window.addEventListener('pagehide', suspender, false);
     if (window.addEventListener) window.addEventListener('blur', detenerAvance, false);
     prepararNav();
     el('search-input').onfocus = function () {
@@ -4034,12 +6148,34 @@
       el('search-submit').className = 'search-submit focus';
     };
     el('search-submit').onclick = buscar;
-    el('gpt-launcher').onclick = abrirAsistente;
-    el('assistant-submit').onclick = enviarAsistente;
-    el('assistant-submit').onmouseover = seleccionarBuscarAsistente;
-    el('assistant-input').onfocus = function () {
-      if (state.assistantOpen) { state.assistantEditing = true; el('assistant-box').className = 'assistant-box focus'; }
+    el('gpt-launcher').onclick = nuevaConsultaIA;
+    el('voice-field').oninput = function () {
+      if (esferaIA) esferaIA.pulso();
     };
+    el('assistant-submit').onclick = enviarAsistente;
+    // El puntero solo resalta el botón por CSS. Cambiar de modo al pasar
+    // encima movía el botón antes del clic y cerraba el teclado nativo.
+    el('assistant-submit').onmousedown = function (event) { event.preventDefault(); };
+    el('assistant-submit').onfocus = function () {
+      if (state.assistantZone !== 'submit') seleccionarBuscarAsistente();
+    };
+    el('ia-edit').onclick = editarAsistente;
+    el('ia-close').onclick = function () { cerrarAsistente(true); };
+    el('assistant-input').onfocus = function () {
+      if (!state.assistantOpen || state.assistantBusy) return;
+      if (!state.assistantEditing) editarAsistente();
+    };
+    // El dictado puede insertar una frase completa sin eventos de teclas.
+    el('assistant-input').oninput = function () {
+      if (!state.assistantOpen || state.assistantBusy) return;
+      ajustarConsulta(); ayudaConsulta();
+      if (esferaIA) esferaIA.pulso();
+    };
+    if (window.addEventListener) window.addEventListener('resize', ajustarAsistente, false);
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+      window.visualViewport.addEventListener('resize', ajustarAsistente, false);
+      window.visualViewport.addEventListener('scroll', ajustarAsistente, false);
+    }
     el('connection-retry').onclick = reintentarConexion;
     el('brand-back').onclick = volverDesdeBrand;
     el('resume-continue').onmouseover = function () { state.resumeChoice = 0; pintarEleccionEpisodio(); };
@@ -4049,6 +6185,8 @@
     var video = el('video');
     try {
       var captionStyle = localStorage.getItem(CAPTION_STORE) || '';
+      var size = Number(localStorage.getItem(SIZE_STORE));
+      if (validSize(size)) state.subs.size = size;
       for (var c = 0; c < CAPTION_STYLES.length; c++) {
         if (CAPTION_STYLES[c].id === captionStyle) state.subs.style = captionStyle;
       }
@@ -4062,7 +6200,7 @@
     };
     video.addEventListener('timeupdate', function () {
       // También funciona si el navegador retrasa el intervalo de vigilancia.
-      if (state.screen === 'player' && state.salto) comprobarSalto();
+      if (state.screen === 'player' && state.salto) comprobarSalto(true);
       pintarBarra();
       paintSubtitle();
     }, false);
@@ -4074,7 +6212,10 @@
       resetSubtitleClock(transition && render && render.first ? render.context : 'seek');
     }, false);
     video.addEventListener('seeked', function () { comprobarSalto(); paintSubtitle(); }, false);
-    video.addEventListener('pause', flushSubtitleMeasurement, false);
+    video.addEventListener('pause', function () {
+      flushSubtitleMeasurement();
+      if (state.screen === 'player' && video.paused && !video.ended && state.playing && state.playing.source) saveProgress();
+    }, false);
     // Compatible con Tizen antiguo: el texto consulta el reloj del video cada 50 ms.
     // No depende de la frecuencia variable de timeupdate ni avanza durante una pausa.
     window.setInterval(function () {
@@ -4082,16 +6223,18 @@
     }, 50);
     // Buffering: decirlo enseguida y en pequeño, que es lo que hace cualquier servicio.
     video.addEventListener('waiting', function () {
+      if (state.playing && state.playing.channel && !state.playing.source) return;
       registrarAtasco();
       state.esperando = true;
-      if (!state.salto && state.playing && !state.playing.arrancando) trabajando('Cargando…');
+      if (!state.salto && state.playing && !state.playing.arrancando &&
+          !(state.playing.channel && state.carga.activa)) trabajando('Cargando…');
     }, false);
     video.addEventListener('playing', function () {
-      if (state.playing && state.playing.arrancando) confirmarReproduccion();
+      if (state.playing && !state.playing.live && state.playing.arrancando) confirmarReproduccion();
       state.esperando = false;
       terminarAtasco();
       if (!state.salto) trabajando('');
-      comprobarSalto();
+      comprobarSalto(true);
     }, false);
     video.addEventListener('canplay', function () { state.esperando = false; comprobarSalto(); }, false);
     video.addEventListener('ended', whenFinished, false);
@@ -4099,7 +6242,14 @@
     video.addEventListener('play', renderControles, false);
     video.addEventListener('pause', renderControles, false);
     window.setInterval(tick, 500);
-    window.setInterval(function () { if (state.screen === 'player') saveProgress(); }, 15000);
+    window.setInterval(function () {
+      var play = state.playing;
+      if (state.screen === 'player' && play && !video.paused && !document.hidden &&
+          play.watchedMs > (play.ultimoGuardado || 0) && !state.salto && !play.posicionSinConfirmar) {
+        saveProgress();
+        play.ultimoGuardado = play.watchedMs;
+      }
+    }, 5000);
     /* Una comprobación de vez en cuando permite avisar aun con la persona quieta en
        el catálogo. No hace falta preguntar si el equipo acaba de contestar, ni
        mientras hay una petición de verdad en vuelo, ni mientras la película avanza
@@ -4121,6 +6271,14 @@
     try { saved = localStorage.getItem(STORE) || ''; } catch (error) { saved = ''; }
     if (!saved) { renderCode(); show('pair'); return; }
     state.key = saved;
+    brandLoading('Conectando con tu videoteca…', '', 'home');
+    try { pendingProgress = JSON.parse(localStorage.getItem(PROGRESS_STORE) || '[]'); }
+    catch (error) { pendingProgress = []; }
+    if (!Array.isArray(pendingProgress)) pendingProgress = [];
+    pendingProgress = pendingProgress.slice(-5).filter(function (entry) {
+      return entry && typeof entry.session_id === 'string' && typeof entry.sequence === 'number';
+    });
+    window.setInterval(reintentarProgreso, 15000);
     try { journalQueue = JSON.parse(localStorage.getItem(JOURNAL_STORE) || '[]'); } catch (error) { journalQueue = []; }
     if (!Array.isArray(journalQueue)) journalQueue = [];
     journalQueue = journalQueue.slice(-200);
@@ -4132,7 +6290,7 @@
      clave sigue siendo buena: se avisa y se reintenta solo. Mandar a la pantalla de
      emparejar por un corte de red es perder el televisor por nada. */
   function arrancarSesion() {
-    api('providers', 'GET', null, function () { loadHome(); }, function (mensaje, status) {
+    api('providers', 'GET', null, function () { reintentarProgreso(); loadHome(); }, function (mensaje, status) {
       if (status === 401 || status === 403) { forgetKey(); return; }
       state.connectionFails = FALLOS_GRAVES; pintarConexion();
       window.setTimeout(arrancarSesion, LATIDO_CADA);

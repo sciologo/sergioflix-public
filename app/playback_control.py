@@ -88,6 +88,9 @@ class PlaybackControl:
         for task in tasks:task.cancel()
         await self.media_tools.stop(source_id)
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+        # Una pista de audio o un salto no deben cerrar el transporte de la sesión.
+        pool=state.pop('media_pool',None)
+        if pool is not None:await pool.aclose()
         info_hash=state['hash']
         if info_hash and not any(s['hash']==info_hash for s in self.sources.values()):
             await self.engine.stop(info_hash)
@@ -109,6 +112,9 @@ class PlaybackControl:
             'provider':state.get('provider','mediafusion'),'source_id':self.actors.get(actor)}
         if state.get('attempt_id'):
             result.update(attempt_id=state['attempt_id'],playback_id=state.get('playback_id'))
+        # Solo la causa técnica de la fuente activa, nunca su enlace.
+        if state.get('upstream_failure') and time.monotonic()-state.get('failure_time',0)<30:
+            result['source_error']=state['upstream_failure'].get('code')
         handle=self.engine.handles.get(state['hash'])
         if handle and handle.is_valid():
             status=handle.status()
@@ -117,6 +123,9 @@ class PlaybackControl:
 
     def expiry(self,state):
         """Cuánto aguanta una sesión sin que nadie pida nada, según lo que sea."""
+        # Una adaptación continua no puede quedar consumiendo CPU durante dos horas
+        # si el receptor desaparece. Solo los accesos del receptor renuevan su vida.
+        if state.get('live') and state.get('live_mode') in ('audio','video','video720'):return 90
         if state['stage'] in LIVE_STAGES:return STREAMING_TIMEOUT
         return WARM_TIMEOUT if state.get('warm') else IDLE_TIMEOUT
 

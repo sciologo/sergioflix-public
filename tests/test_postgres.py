@@ -71,7 +71,8 @@ def test_render_measurements_are_idempotent_and_have_weighted_summary(store):
         'average_lag_ms':40,'max_lag_ms':80}]
 
 
-def test_next_episode_prefetch_preserves_the_current_session_and_progress(store,monkeypatch):
+@pytest.mark.parametrize('case',['direct','expired','volatile','abandoned','different','revoked'])
+def test_next_episode_prefetch_preserves_the_current_session_and_progress(store,monkeypatch,case):
     import asyncio
     import httpx
     from fastapi.testclient import TestClient
@@ -90,8 +91,11 @@ def test_next_episode_prefetch_preserves_the_current_session_and_progress(store,
     first=playback.save_catalog(title,current,[{'provider':'penguplay','streams':[
         {'url':'https://cdn.example/current.mp4','name':'720p H264 AAC'}]}])[0]['source_id']
     async def catalog_detail(*_):return detail
-    async def streams(*_):return ([{'provider':'penguplay','streams':[
-        {'url':'https://cdn.example/next.mp4','name':'720p H264 AAC'}]}],[])
+    queries=[]
+    async def streams(*_):
+        queries.append(1)
+        url='https://cdn.example/next.mp4'+('?signed=temporary' if case=='volatile' else '')
+        return ([{'provider':'penguplay','streams':[{'url':url,'name':'720p H264 AAC'}]}],[])
     async def speeds(*_):return {}
     monkeypatch.setattr(Catalog,'detail',catalog_detail)
     monkeypatch.setattr(main_module,'gather_streams',streams)
@@ -117,6 +121,42 @@ def test_next_episode_prefetch_preserves_the_current_session_and_progress(store,
             assert conn.execute('SELECT video_id FROM playback_progress').fetchall()==[(current,)]
             assert conn.execute('SELECT video_id FROM playback_attempt').fetchall()==[(current,)]
             assert conn.execute('SELECT video_id FROM media_source WHERE id=%s',(prepared[1],)).fetchone()==(following,)
+
+        # Aun con el relevo, nunca se abre el episodio antes de confirmar.
+        actor=next(iter(owners))
+        entry=app.state.next_catalog[actor]
+        previous=entry['previous']
+        if case=='direct':
+            devices=Devices(store)
+            second={'X-API-Key':devices.exchange(devices.pairing())['api_key']}
+            second_video=playback.save_catalog(title,current,[{'provider':'penguplay','streams':[
+                {'url':'https://cdn.example/other.mp4','name':'720p H264 AAC'}]}])[0]['source_id']
+            assert browser.post('/api/playback/start',headers=second,json={'source_id':second_video}).status_code==200
+            assert len(app.state.control.actors)==2
+            assert browser.post('/api/playback/subtitles/next',headers=second,json={'source_id':first}).status_code==403
+            foreign=browser.get(f'/api/playback/sources/series/{following}?previous={previous}',headers=second)
+            assert foreign.status_code==200 and not foreign.json().get('reused')
+            assert app.state.next_catalog[actor] is entry
+            assert browser.post('/api/playback/stop',headers=second,json={'source_id':second_video}).status_code==200
+            assert app.state.control.actors==owners
+            queries.pop()
+        if case=='expired':entry['until']=0
+        if case=='different':previous='different-playback'
+        if case=='revoked':
+            with store.connect() as conn:
+                conn.execute("UPDATE media_source SET expires_at=now()-interval '1 minute' WHERE id=%s",(prepared[1],))
+        response=browser.post('/api/playback/stop',headers=headers,
+            json={'source_id':first,'handoff':case!='abandoned'})
+        assert response.status_code==200
+        path=f'/api/playback/sources/series/{following}?previous={previous}'
+        result=browser.get(path,headers=headers).json()
+        assert (result['items'][0]['source_id']==prepared[1]) == (case=='direct')
+        assert len(queries)==(1 if case=='direct' else 2)
+        assert not app.state.control.sources and not app.state.control.children
+        assert not browser.get(path,headers=headers).json().get('reused')
+        with store.connect() as conn:
+            assert conn.execute('SELECT video_id FROM playback_progress').fetchall()==[(current,)]
+            assert conn.execute('SELECT count(*) FROM playback_attempt WHERE video_id=%s',(following,)).fetchone()==(0,)
 
 
 def test_subtitle_decisions_survive_temporary_ids_without_rewriting_progress(store):
@@ -408,6 +448,26 @@ def test_playback_journal_survives_expired_sources_and_deduplicates_server_and_c
     assert summary['average_startup_ms']==2300
 
 
+def test_tv_statistics_group_alternatives_and_exclude_explicit_cancellation(store):
+    from app.playback_events import PlaybackEvents
+    source={'content_id':'tt1234567','video_id':'tt1234567','provider':'penguplay','fingerprint':'a'*32}
+    journal=PlaybackEvents(store)
+    for attempt,actor,chain in [('a','tv-0001','one'),('b','tv-0001','one'),('c','tv-0002','one'),('d','tv-0002','two')]:
+        journal.begin(actor,source,attempt,chain,'tv')
+    journal.record('tv-0001','a','1','error',error_code='upstream_rejected')
+    journal.record('tv-0001','b','1','first_frame')
+    journal.record('tv-0002','c','1','cancelled')
+    journal.record('tv-0002','d','1','error',error_code='upstream_rejected')
+    with store.connect() as conn:
+        conn.execute("UPDATE playback_attempt SET created_at=created_at-interval '20 seconds' WHERE attempt_id='a'")
+    result=journal.summary()
+    total=result['sessions'][0]
+    assert len(result['sessions'])==3 and total['device']=='Total'
+    assert total['total']==3 and total['failed']==1 and total['image']==1 and total['first']==0
+    assert total['median_s']>=20 and total['p90_s']>=20
+    assert result['causes']==[{'code':'upstream_rejected','attempts':2}]
+
+
 def test_journal_failure_claim_is_atomic_and_stability_does_not_clear_audio_rejection(store):
     from concurrent.futures import ThreadPoolExecutor
     from app.playback_events import PlaybackEvents
@@ -693,3 +753,86 @@ def test_accidental_opening_preserves_history_and_92_percent_completes(store):
     detail=library.detail_progress('tt1234567')['videos']['tt1234567']
     assert detail['completed'] and detail['progress']==1.0
     assert library.position('tt1234567')==0
+
+
+def test_catalog_es_un_solo_lote_y_resultado_persistente(store):
+    import asyncio
+    import httpx
+    from datetime import date
+    from app import translations as tr
+    from app.catalog_es import SpanishCatalog
+
+    month = date.today().replace(day=1)
+    calls = []
+
+    def fake(request):
+        calls.append(request.url.path)
+        if request.url.path == "/v1/files":
+            assert b"tt1234567" not in request.content
+            return httpx.Response(200, json={"id": "file-1"})
+        if request.url.path == "/v1/batches":
+            assert json.loads(request.content)["endpoint"] == "/v1/responses"
+            return httpx.Response(200, json={"id": "batch-1"})
+        if request.url.path == "/v1/batches/batch-1":
+            return httpx.Response(200, json={"status": "completed", "output_file_id": "file-2"})
+        assert request.url.path == "/v1/files/file-2/content"
+        return httpx.Response(200, json={"custom_id": "0", "response": {"status_code": 200, "body": {
+            "status": "completed", "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "Una historia."}]}]}}})
+
+    async def run():
+        async with httpx.AsyncClient(base_url=tr.API, transport=httpx.MockTransport(fake)) as client:
+            texts = [("tt1234567", "A story.")]
+            await asyncio.gather(*(tr.submit(client, store, month, texts) for _ in range(2)))
+            row, = tr.months(store)
+            assert row[1] == "submitted" and len(calls) == 2
+            await tr.poll(client, store, month, row[2], row[3])
+            await tr.submit(client, store, month, texts)
+            assert len(calls) == 4 and tr.months(store)[0][1] == "completed"
+
+    asyncio.run(run())
+    view = SpanishCatalog()
+    view.reload(store)
+    assert view.item({"id": "tt1234567"})["description"] == "Una historia."
+
+
+def test_compact_lists_preserve_art_progress_and_episode_details(store, monkeypatch):
+    from app import collections
+    key = "tt1234567"
+    series = {"id": key, "type": "series", "name": "Serie", "runtime": "50 min",
+              "poster": "poster", "background": "fondo", "description": "Sinopsis",
+              "episodes": [{"id": key + ":1:1", "overview": "Resumen"}]}
+    with store.connect() as conn:
+        conn.execute("UPDATE content SET media_type='series', data=%s::jsonb WHERE id=%s", (json.dumps(series), key))
+    monkeypatch.setattr(collections, "COLLECTIONS", [("Series", "series", [key])])
+    lib = Library(store)
+    lib.favorite(key, True)
+    session = lib.session(key, key + ":1:1", "tv")
+    assert lib.progress(session["session_id"], 1, 750000, 0, False, "tv")["accepted"]
+    assert lib.progress_map() == {key: 0.25}
+    for fetch in (lib.favorites, lib.continuing, lambda compact=False: collections.shelves(store, compact)[0]["items"]):
+        compact, original = fetch(True)[0], fetch()[0]
+        assert original["episodes"] == series["episodes"]
+        assert compact == {k: v for k, v in original.items() if k != "episodes"}
+    assert lib.continuing(True)[0]["progress"] == 0.25
+
+
+@pytest.mark.parametrize('channel,old', [('ChileVision.cl',149056), ('TVChile.cl',4566),
+                                         ('ADNTV.cl',14316), ('Mega.cl',36074)])
+def test_live_session_ignores_legacy_progress_without_erasing_it(store, channel, old):
+    from app.television import Television
+    source = Television(store, None)._save({'id':channel,'name':'TV','logo':'','categories':[],
+                                           'url':'https://example.org/master.m3u8'})['items'][0]['source_id']
+    video_id = 'tv:' + channel
+    with store.connect() as conn:
+        conn.execute("""INSERT INTO playback_progress(video_id,content_id,position_ms,duration_ms,session_id,sequence)
+                        VALUES (%s,%s,%s,0,'previous',1)""",(video_id,video_id,old))
+    player = Playback(store, Settings(live_devices='*'), None)
+    started = player.begin(source, 'screen')
+    assert started['position_ms'] == 0 and started['preferences'] == {}
+    lib = Library(store)
+    assert lib.progress(started['session_id'], 2, 5000, 0, False, 'screen')['accepted']
+    assert not lib.progress(started['session_id'], 3, 5000, 0, False, 'other')['accepted']
+    with store.connect() as conn:
+        assert conn.execute('SELECT position_ms,session_id FROM playback_progress WHERE video_id=%s',
+                            (video_id,)).fetchone() == (old,'previous')

@@ -24,17 +24,23 @@
     if (esperando) return;
     esperando = true;
     intentos++;
+    el('brand-note').textContent = 'Conectando con tu videoteca…';
+    el('donde').hidden = true;
     var actual = ++intento, terminado = false, senal = new Image();
     el('reintentar').textContent = intentos > 1 ? 'Comprobando…' : 'Reintentar';
     function completar(ok) {
       if (terminado || actual !== intento) return;
       terminado = true; esperando = false;
       if (ok) {
-        el('nota').textContent = 'Abriendo tu videoteca…';
-        window.location.replace(BASE + '/tv/');
+        el('reintentar').hidden = true;
+        // Sin espera artificial. El PC continúa el mismo dibujo aunque el ping sea inmediato.
+        var inicio = window.InicioTV ? '#inicio=' + window.InicioTV.desde : '';
+        window.location.replace(BASE + '/tv/' + inicio);
         return;
       }
-      el('nota').textContent = 'No encuentro el PC de la videoteca. Enciéndelo y pulsa Reintentar.';
+      el('brand-note').textContent = 'No encuentro el PC de la videoteca. Enciéndelo y pulsa Reintentar.';
+      el('donde').textContent = BASE;
+      el('donde').hidden = false;
       el('reintentar').textContent = 'Reintentar'; el('reintentar').hidden = false;
       proximo = window.setTimeout(probar, 5000);
     }
@@ -47,7 +53,6 @@
   function reintentar() {
     if (proximo) window.clearTimeout(proximo);
     intento++; esperando = false;
-    el('nota').textContent = 'Comprobando el PC de la videoteca…';
     el('reintentar').textContent = 'Comprobando…';
     probar();
   }
@@ -56,8 +61,8 @@
     if (proximo) window.clearTimeout(proximo);
     proximo = null;
     intento++; esperando = false;
-    el('reintentar').hidden = el('spinner').hidden = el('donde').hidden = true;
-    el('nota').textContent = 'Elige qué quieres abrir.';
+    el('reintentar').hidden = el('donde').hidden = true;
+    el('brand-note').textContent = 'Elige qué quieres abrir.';
     opciones.hidden = false;
     videoteca.focus();
   }
@@ -65,11 +70,11 @@
   function abrirJuegos() {
     if (abriendoJuegos) return;
     abriendoJuegos = true;
-    el('nota').textContent = 'Abriendo Juegos…';
+    el('brand-note').textContent = 'Abriendo Juegos…';
     function terminar(error) {
       abriendoJuegos = false;
       if (opciones.hidden) return;
-      el('nota').textContent = error
+      el('brand-note').textContent = error
         ? 'No se pudo abrir Juegos. Comprueba que Moonlight esté instalado en esta TV.'
         : 'Elige qué quieres abrir.';
       if (error) window.console.warn('No se pudo abrir Moonlight:', error.name);
@@ -85,7 +90,7 @@
 
   videoteca.onclick = function () {
     opciones.hidden = true;
-    el('spinner').hidden = el('donde').hidden = false;
+    el('donde').hidden = false;
     reintentar();
   };
   juegos.onclick = abrirJuegos;

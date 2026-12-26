@@ -145,3 +145,13 @@ def test_playlist_response_is_snapshot(tmp_path):
         assert not media.jobs
         await media.close()
     asyncio.run(scenario())
+
+
+def test_episode_language_never_copies_the_previous_file_track_number():
+    from app.media_tools import pick_audio
+    info={'streams':[{'index':4,'codec_type':'audio','tags':{'language':'spa'}},
+                     {'index':7,'codec_type':'audio','tags':{'language':'eng'}}]}
+    assert pick_audio(info,episode_language='eng')['index']==7
+    assert pick_audio(info,episode_language='en')['index']==7
+    assert pick_audio(info,episode_language='deu')['index']==4
+    assert pick_audio(info,4,'eng')['index']==4

@@ -6,12 +6,14 @@ resuelven, como cualquier otra fuente, a través del proxy local: el Chromecast 
 el teléfono nunca reciben la URL del emisor.
 """
 import asyncio
+import hashlib
 import json
 import re
 import secrets
 from urllib.parse import urljoin, urlsplit
 
-from app.providers.stremio import ProviderError, public_dns
+from app.providers.stremio import ProviderError
+from app import tv_chile
 
 CHANNELS_URL='https://iptv-org.github.io/api/channels.json'
 STREAMS_URL='https://iptv-org.github.io/api/streams.json'
@@ -121,6 +123,14 @@ def spanish_channels(feeds):
 
 
 _REFRESHING={}
+# Identidad opaca de una ruta, válida únicamente durante esta ejecución del servidor.
+_ROUTE_KEY=secrets.token_bytes(32)
+
+
+def route_id(channel_id, url):
+    path=urlsplit(url)._replace(query='',fragment='').geturl()
+    return hashlib.blake2s((channel_id+'|'+path).encode(),key=_ROUTE_KEY,digest_size=12).hexdigest()
+
 
 
 def _refreshed(section):
@@ -230,6 +240,8 @@ def normalize(channels,streams,logos=(),feeds=(),section='nacional'):
 class Television:
     def __init__(self,store,client):
         self.store,self.client=store,client
+        self._durations={}
+        self.destinations={}
 
     def cached(self,section='nacional'):
         with self.store.connect() as conn:
@@ -260,38 +272,86 @@ class Television:
         except Exception:
             raise ProviderError('tv_unavailable','No se pudo leer el índice de canales.') from None
 
+    def _refresh(self,section):
+        key=(id(self.store),section)
+        if key not in _REFRESHING:
+            task=asyncio.create_task(self._rebuild(section))
+            _REFRESHING[key]=task
+            task.add_done_callback(_refreshed(key))
+        return _REFRESHING[key]
+
+    async def close(self):
+        tasks=[task for (owner,_),task in _REFRESHING.items() if owner==id(self.store)]
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+
     async def channels(self,section='nacional'):
         """Los enlaces no salen de aquí: el teléfono recibe nombre, logo, país y categoría."""
         from starlette.concurrency import run_in_threadpool
         cached=await run_in_threadpool(self.cached,section)
-        if cached and cached[1]:
+        if cached:
             rows=cached[0]['items']
-        elif cached and section=='deportes':
-            # Verificar cada señal tarda segundos: se sirve la copia anterior y se renueva aparte.
-            rows=cached[0]['items']
-            if section not in _REFRESHING:
-                # Guardar la tarea la protege del recolector hasta que termine.
-                _REFRESHING[section]=asyncio.create_task(self._rebuild(section))
-                _REFRESHING[section].add_done_callback(_refreshed(section))
+            if not cached[1]:self._refresh(section)
         else:
-            try:rows=await self._rebuild(section)
-            except ProviderError:
-                if not cached:raise
-                rows=cached[0]['items']
+            rows=await asyncio.shield(self._refresh(section))
         return [{key:row.get(key,'') for key in
                  ('id','name','logo','country','categories','favorite','favorite_rank')} for row in rows]
 
-    async def source(self,channel_id):
-        """Convierte un canal en una fuente reproducible, igual que una película."""
+    async def source(self,channel_id,*,refresh=False):
+        """Preferir Deportes ya verificado sin reconstruirlo al abrir TV nacional."""
         from starlette.concurrency import run_in_threadpool
-        # Deportes va primero: sus rutas están verificadas, mientras que el mismo canal en
-        # Cable o TV nacional conserva las del índice tal cual (TyC Sports abría en un 403).
-        for section in ('deportes',)+tuple(section for section in SECTIONS if section!='deportes'):
+        missing=[]
+        for section in ('deportes','nacional','cable'):
+            if channel_id in CURATED_CHANNELS and CURATED_CHANNELS[channel_id]['section']!=section:
+                continue
             cached=await run_in_threadpool(self.cached,section)
-            rows=cached[0]['items'] if cached else await self._rebuild(section)
+            if not cached:
+                missing.append(section)
+                continue
+            channel=next((row for row in cached[0]['items'] if row['id']==channel_id),None)
+            if channel:
+                if refresh:
+                    channel=await self._renew(channel)
+                return await run_in_threadpool(self._save,channel)
+        # Solo un arranque sin catálogo necesita reconstruir. Probar primero el país.
+        for section in ('nacional','cable','deportes'):
+            if section not in missing:continue
+            rows=await asyncio.shield(self._refresh(section))
             channel=next((row for row in rows if row['id']==channel_id),None)
             if channel:return await run_in_threadpool(self._save,channel)
         raise ProviderError('channel_not_found','Ese canal ya no está disponible.',404)
+
+    async def _renew(self,channel):
+        """Renovar solo este canal. No extender la vigencia del resto del catálogo."""
+        key=channel['id']
+        old=channel.get('urls') or [channel['url']]
+        spec=CURATED_CHANNELS.get(key,{})
+        candidates=[]
+        try:
+            async with asyncio.timeout(3):
+                if key in RUDO_PAGES:
+                    candidates.append(await self._official_url(key))
+                    candidates.extend(channel.get('aliases',[]))
+                    candidates.extend(spec['urls'])
+                    # Los espejos adicionales validados siguen en old y se rotan
+                    # aunque la página oficial no responda.
+                elif spec.get('pluto') or key in PLUTO_SPORTS:
+                    entry=spec or PLUTO_SPORTS[key]
+                    route=pluto_route(await self._pluto(),entry['pluto'],entry.get('pluto_name',entry['name']))
+                    if route:candidates.append(route['url'])
+                else:
+                    # Solo las rutas publicadas para el identificador ya autorizado.
+                    candidates.extend(row.get('url') for row in await self._fetch(STREAMS_URL)
+                                      if isinstance(row,dict) and row.get('channel')==key)
+                candidates=list(dict.fromkeys(u for u in candidates if _usable(u) and u not in old))[:3]
+                checks=await asyncio.gather(*(self._playlist_works(u) for u in candidates))
+                working=[u for u,ok in zip(candidates,checks) if ok]
+                if working:return {**channel,'urls':working+old,'url':working[0]}
+        except (TimeoutError,ProviderError):
+            pass
+        # Un fallo de renovación no elimina la segunda ruta ya verificada.
+        rotated=old[1:]+old[:1]
+        return {**channel,'urls':rotated,'url':rotated[0]}
 
     async def _rebuild(self,section):
         from starlette.concurrency import run_in_threadpool
@@ -303,8 +363,25 @@ class Television:
             rows=sort_sports(await self._verified(pluto_sports(rows,pluto)))
         else:
             rows=await self._favorites(rows,section,pluto)
+        if not rows:
+            raise ProviderError('tv_unavailable','No se recibieron señales disponibles.')
         await run_in_threadpool(self.remember,rows,section)
+        # Ni la primera apertura sin caché ni las sintonías esperan a FFmpeg.
+        key=(id(self.store),'extra-cl')
+        if section=='nacional' and key not in _REFRESHING:
+            task=asyncio.create_task(self._extra_chile(rows))
+            _REFRESHING[key]=task
+            task.add_done_callback(_refreshed(key))
         return rows
+
+    async def _extra_chile(self,rows):
+        from copy import deepcopy
+        from starlette.concurrency import run_in_threadpool
+        updated=await tv_chile.enrich(self,deepcopy(rows))
+        order={name.lower():index for index,name in enumerate(FEATURED+['NTV'])}
+        updated.sort(key=lambda row:(row.get('favorite_rank',999),
+                      order.get(row['name'].lower(),len(order)),row['name'].lower()))
+        await run_in_threadpool(self.remember,updated[:MAX_CHANNELS])
 
     async def _pluto(self):
         """Abre una sesión de Pluto TV y devuelve ruta y logo de cada canal de su parrilla.
@@ -360,27 +437,17 @@ class Television:
             result.append(row)
         return result
 
+    def destination(self,url):
+        return tv_chile.identity(self.destinations.get(url,url))
+
     async def _read_text(self,url,limit=500_000):
         """Lee una página pública acotada; se usa solo para descubrir/validar HLS."""
         try:
-            current=url
-            for _ in range(5):
-                parts=urlsplit(current)
-                if parts.scheme!='https' or not parts.hostname:return ''
-                await public_dns(parts.hostname)
-                async with self.client.stream('GET',current,follow_redirects=False,
-                                              headers={'User-Agent':'Mozilla/5.0'}) as response:
-                    if response.status_code in (301,302,303,307,308):
-                        current=urljoin(current,response.headers.get('location',''))
-                        continue
-                    if response.status_code!=200:return ''
-                    chunks,size=[],0
-                    async for chunk in response.aiter_bytes():
-                        size+=len(chunk)
-                        if size>limit:return ''
-                        chunks.append(chunk)
-                    return b''.join(chunks).decode('utf-8-sig','replace')
-            return ''
+            final,data=await tv_chile.fetch(self.client,url,limit)
+            if '.m3u8' in urlsplit(url).path:
+                if len(self.destinations)>=512:self.destinations.pop(next(iter(self.destinations)))
+                self.destinations[url]=final
+            return data.decode('utf-8-sig','replace')
         except Exception:
             return ''
 
@@ -395,32 +462,34 @@ class Television:
         master=await self._read_text(url,1_000_000)
         if not master.lstrip().startswith('#EXTM3U'):return False
         if '#EXT-X-STREAM-INF' not in master:
+            self._duration(url,master)
             return not _withdrawn(master) and await self._segment_works(url,master)
         child=next((line.strip() for line in master.splitlines()
                     if line.strip() and not line.lstrip().startswith('#')), '')
         if not child:return False
-        child=urljoin(url,child)
+        child=urljoin(self.destinations.get(url,url),child)
         if not _usable(child):return False
         media=await self._read_text(child,1_000_000)
+        self._duration(url,media)
         return (media.lstrip().startswith('#EXTM3U') and not _withdrawn(media)
                 and await self._segment_works(child,media))
+
+    def _duration(self,url,media):
+        # El receptor adapta su vigilancia a la duración real de cada señal.
+        match=re.search(r'(?m)^#EXT-X-TARGETDURATION:(\d{1,3})\s*$',media)
+        if match:
+            if len(self._durations)>=512:self._durations.pop(next(iter(self._durations)))
+            self._durations[route_id('',url)]=min(30,max(1,int(match[1])))
 
     async def _segment_works(self,url,media):
         """Pide el comienzo del último fragmento: hay listas que responden y videos que no."""
         segment=next((line.strip() for line in reversed(media.splitlines())
                       if line.strip() and not line.lstrip().startswith('#')),'')
         if not segment:return False
-        target=urljoin(url,segment)
-        parts=urlsplit(target)
-        if parts.scheme!='https' or not parts.hostname or parts.username or parts.password:return False
+        target=urljoin(self.destinations.get(url,url),segment)
         try:
-            await public_dns(parts.hostname)
-            async with self.client.stream('GET',target,follow_redirects=True,
-                    headers={'User-Agent':'Mozilla/5.0','Range':'bytes=0-4095'}) as response:
-                if response.status_code not in (200,206):return False
-                async for chunk in response.aiter_bytes():
-                    return len(chunk)>0
-            return False
+            _,prefix=await tv_chile.fetch(self.client,target,4096,prefix=True)
+            return bool(prefix)
         except Exception:
             return False
 
@@ -452,7 +521,12 @@ class Television:
         for channel_id,row,urls in targets:
             working=[]
             for url in urls:
-                if checks[cursor]:working.append(url)
+                if checks[cursor]:
+                    destination=self.destination(url)
+                    if any(self.destination(u)==destination for u in working):
+                        row.setdefault('aliases',[]).append(url)
+                    else:
+                        working.append(url)
                 cursor+=1
             if not working:continue
             row['urls']=working;row['url']=working[0]
@@ -487,7 +561,9 @@ class Television:
                 conn.execute("""INSERT INTO media_source(id,content_id,video_id,encrypted_data,provider,rank_score)
                     VALUES (%s,%s,%s,%s,'tv',%s)""",
                     (source_id,content_id,content_id,data,100-index))
-                items.append({'source_id':source_id,
+                height,duration=channel.get('quality',{}).get(url,(0,5))
+                items.append({'source_id':source_id,'route_id':route_id(content_id,url),
+                    'height':height,'segment_seconds':self._durations.get(route_id('',url),duration),
                     'label':channel['name']+('' if index==0 else ' · alternativa '+str(index+1)),
                     'transport':'http','seeders':0,'provider':'tv','provider_name':'TV en directo',
                     'score':100-index,'reasons':['señal en directo'],'size_gb':None,

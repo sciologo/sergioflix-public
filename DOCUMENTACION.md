@@ -253,6 +253,14 @@ Referencias oficiales: [compilar con Gradle](https://developer.android.com/build
 El paquete instalado en la TV es un arranque pequeño. Abre `/tv/` en el servidor y
 la interfaz se actualiza desde allí. El JavaScript del televisor se mantiene en ES5.
 
+Desde la versión 1.0.6 el paquete incluye los estilos y las partículas de Inicio
+que copia `tizen/direccion.py` desde `tv/`. El fragmento local `#inicio=` conserva
+el instante de arranque al pasar a la página del PC. La portada aparece en cuanto
+está lista. Sin Canvas o con movimiento reducido se conserva la marca fija.
+La dirección del PC solo aparece en el lanzador si falla la conexión.
+Al preparar manualmente un paquete que ya usaba dictado, `python -m tizen.direccion --voz`
+conserva su parámetro de voz y sus permisos. El paquete normal no los solicita.
+
 1. Instala Tizen Studio, TV Extensions y Samsung Certificate Extension.
 2. Activa el modo desarrollador del televisor y configura la IP de tu PC siguiendo
    la [guía de Samsung para dispositivos](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html).
@@ -379,13 +387,54 @@ Desde que se abre el emulador, el joystick controla el menú de juegos y la part
 - En Buscar, escribe un título; Derecha o Abajo selecciona el botón y OK consulta.
   Izquierda permite editar, Arriba desde los resultados vuelve al botón y Backspace
   borra texto conservando la edición.
-- El acceso GPT permite describir una búsqueda cuando el asistente está configurado.
-  Las elecciones incluyen motivos; volver de una ficha recupera los resultados.
+- Desde el primer título de una fila, pulsa Izquierda y luego OK en el botón
+  circular **IA**. Escribe en el teclado del televisor o mantén pulsado el
+  micrófono del mando si admite dictado. **Hecho**, **OK** o **Buscar** envían
+  la consulta directamente. Para agregar otra frase, cierra el teclado con
+  **Cancelar** y elige **Continuar**. **Repetir última parte** sustituye solo
+  el último fragmento. **Volver** descarta el borrador sin enviarlo.
+  Órbita acompaña la escritura y la búsqueda. Al volver de una ficha se recuperan
+  las propuestas y la tarjeta seleccionada.
 - El reproductor permite reanudar, buscar otra fuente, cambiar audio y subtítulos
   y avanzar o retroceder. Algunas fuentes requieren preparación y otras fallan;
   la app utiliza los mecanismos de reintento disponibles.
+- En la TV abre **Subtítulos → Estilo**. En **Tamaño**, pulsa **OK** y usa
+  izquierda o derecha para ajustar de 50 % a 150 % en pasos de 5 %. El 100 %
+  conserva el tamaño original. **OK** o **Volver** termina el ajuste. Baja para
+  previsualizar estilos y pulsa **OK** para elegir. **Estándar** usa una sombra
+  fina y **Flotante** adapta el fondo al texto. Al reanudar se recuperan los
+  ajustes guardados con el progreso.
 - Cada cliente conserva autenticación y la biblioteca doméstica comparte favoritos
   e historial. El diseño actual no equivale a perfiles independientes por persona.
+- En Samsung, la TV envía el avance cada cinco segundos si el video ha avanzado,
+  al confirmar un salto, al pausar y al salir. La suspensión permite otro intento
+  si el sistema la notifica. Un corte de corriente puede impedir el último envío.
+  Se conservan hasta cinco posiciones pendientes en el almacenamiento del televisor
+  para reintentarlas mientras las sesiones sigan vigentes. La API exige 30 segundos
+  de visionado efectivo por sesión para actualizar la posición y considera terminado
+  un título al 92 %. La fila se consulta al volver al inicio y al reactivar la TV.
+  Consulta el [plan de mejora y pruebas de reproducción](MEJORAS-TV.md).
+
+### Diagnóstico de reproducción y de búsqueda inteligente
+
+El panel autenticado usa `GET /api/playback/analysis?days=7`. Los campos
+`sessions` y `causes` resumen las reproducciones de TV y los intentos distintos
+por causa. Un intento puede registrar más de una causa. En una sesión activa,
+`GET /api/playback/status` puede incluir `source_error` durante 30 segundos.
+Los errores de preparación conservan el código habitual y pueden añadir
+`cause` con el motivo detectado en el origen.
+
+Con autenticación de administrador, `POST /api/assistant/check` comprueba la
+visibilidad del modelo sin enviar consultas. El permiso para realizar búsquedas
+se comprueba al buscar. En el propio PC, la opción **Renovar clave de IA**
+envía `api_key` mediante `PUT /api/assistant/key`. La clave solo se escribe en
+el archivo local de configuración si el modelo responde correctamente. Una
+variable de entorno externa conserva la prioridad y bloquea la edición local.
+
+El supervisor comprueba el motor Docker, el contenedor, PostgreSQL y las
+migraciones antes de lanzar la API. Ante un fallo reintenta con pausas de 5 a
+120 segundos. Registra la etapa en `logs/supervisor.jsonl`. Al arrancar el
+servidor rota `logs/server.log` desde 16 MiB y conserva hasta tres copias.
 
 ## Configuración
 
@@ -406,6 +455,32 @@ Desde que se abre el emulador, el joystick controla el menú de juegos y la part
 Reinicia el backend para aplicar cambios de configuración. Cambiar una contraseña
 en `.env` no cambia automáticamente una base PostgreSQL ya inicializada. Cambiar
 la clave de cifrado sin migrar los datos impide leer los secretos previamente guardados.
+
+### Traducción mensual opcional
+
+Con PostgreSQL migrado y la clave de OpenAI configurada, ejecuta una sola vez
+`python -m app.translations --enable` en el servidor. Activa la primera tanda
+en ese momento. El servidor comprueba el día 1 de cada mes según el reloj del
+PC. Debe estar encendido ese día. Para suspender las tandas futuras, retira
+`private/catalog-es.enabled` tras recoger cualquier lote pendiente.
+
+Las sinopsis de catálogo tienen prioridad sobre los episodios de temporadas en
+curso. Se envían a OpenAI Batch el texto y un número de orden. Las fichas sin
+texto de origen y las que no caben quedan para otro mes. La navegación reutiliza
+PostgreSQL y los textos editoriales locales. Si una traducción aún no existe,
+se mantiene el original. Vuelve a abrir la TV para refrescar índices ya cargados.
+
+El límite de traducción es de US$0,50 por mes, incluida la primera tanda. La
+reserva usa como máximo US$0,45 y contempla la salida máxima de cada petición.
+Antes de cambiar el modelo o ante un cambio de precios, revisa los valores de
+`app/translations.py` contra las [tarifas Batch](https://developers.openai.com/api/docs/pricing).
+Los importes corresponden a tokens de traducción, sin impuestos ni otras funciones.
+
+`translation_month` guarda la reserva en nanodólares, estado, recuentos de tokens
+y resultados guardados. `catalog_es` conserva cada sinopsis por identificador.
+Un mes reservado no se reenvía, incluso si se corta la conexión. Si permanece
+en `reserved`, contrasta el mes con los lotes del proveedor antes de intervenir.
+El servidor recoge resultados cada cinco minutos sin iniciar otro lote.
 
 ## API y organización del código
 
@@ -449,6 +524,15 @@ errores controlados, evitando cuerpos, claves y URLs privadas. PostgreSQL contie
 también el diario de reproducción. `private/`, `cache/`, `logs/`, `dist/` y las
 herramientas locales forman parte de la instalación, no del código público.
 
+### Navegación del catálogo en TV
+
+Los GET de `/api/collections`, `/api/library/continue` y `/api/library/favorites`
+aceptan `?compact=true` para excluir los episodios de cada tarjeta. Sin ese
+parámetro conservan la respuesta completa. La ficha de contenido sigue
+entregando todos los episodios. La TV mantiene la resolución de los afiches,
+prepara los de la fila siguiente y reutiliza la primera página de populares
+del día al entrar en Películas o Series desde Inicio.
+
 ## Operación, actualización y respaldo
 
 Antes de actualizar, conserva `.env`, `private/` y un respaldo de PostgreSQL. Estos
@@ -456,6 +540,21 @@ datos permiten conservar acceso, descifrado, certificados, firma y biblioteca.
 Aplica las migraciones publicadas sin modificar archivos SQL ya aplicados. Programa
 los reinicios cuando no haya reproducción activa. Una actualización del servidor no
 debe renovar claves ni desinstalar clientes que conservan su autenticación.
+
+### Comprobar la versión de TV
+
+Desde el repositorio oficial, selecciona el commit aprobado para desplegar.
+Ejecuta `python -m tizen.verificar_tv` en el PC después de actualizar el servidor.
+Si el puerto es distinto, añade `--puerto` y su número. El comando compara lo que
+sirve el PC con los archivos de TV del commit actual y termina con error si
+detecta diferencias. En los tres catálogos compara identificadores, grupos y
+portadas porque el servidor puede traducir las fichas.
+
+Cierra y vuelve a abrir SergioFlix en cada televisor. Comprueba la navegación
+con el mando. El comando no puede comprobar la sesión abierta ni el paquete
+Tizen instalado. Registra el commit probado antes de actualizar otra instalación.
+
+### Respaldo
 
 Para exportar la base sin redirigir bytes binarios desde PowerShell:
 
@@ -469,6 +568,85 @@ Ese archivo contiene datos privados. Una restauración se realiza en una base va
 y separada, usando `psql -v ON_ERROR_STOP=1 -f ...`, y debe comprobarse antes de
 sustituir una instalación. Conserva por separado sus secretos y archivos locales.
 `docker compose down -v` elimina el volumen de la biblioteca: no es un paso de actualización.
+
+### TV en vivo en Samsung
+
+El piloto se controla en el servidor con variables de entorno. El modo se
+decide por el proveedor de la fuente validada y el dispositivo autenticado. Una
+película HLS mantiene su reanudación, pistas, avance y recuperación habituales.
+
+| Variable | Función |
+|---|---|
+| `VIDEO_LIVE_DEVICES` | Activa el flujo independiente de sintonía, reproducción, telemetría y recuperación |
+| `VIDEO_LIVE_ADAPTATION` | Permite además convertir el audio o la señal si falla la reproducción directa |
+| `VIDEO_LIVE_TVN_VIDEO` | Prioriza video progresivo H.264 con audio AAC desde el inicio de TVN en equipos con problemas de decodificación. Requiere ambas opciones anteriores |
+
+Las tres aceptan los identificadores de actor `device:<id>` separados por comas.
+El identificador se obtiene en el emparejamiento. No introducir la clave del
+equipo. `*` incluye todos los clientes, también Android y el administrador.
+El valor vacío conserva la ruta anterior de reproducción. La segunda opción
+solo se aplica a los equipos habilitados en la primera. Las mejoras del catálogo
+y del retorno a la lista se incluyen en el cliente de TV para todos.
+
+Aplicar primero a un equipo de prueba, reiniciar el servicio en una ventana
+adecuada y volver a abrir el cliente de TV para actualizar el JavaScript. Si hay
+alguna regresión, retirar ese actor de las tres variables y reiniciar el servicio.
+Para revertir los cambios compartidos del catálogo y del cliente, restaurar
+el código anterior del despliegue. Se conserva el esquema PostgreSQL.
+
+- `POST /api/tv/tune` sigue aceptando `channel_id`. El campo opcional `refresh`
+  permite renovar el canal actual si la ruta caduca. El cliente recibe modos
+  permitidos e identificadores opacos. Las direcciones del emisor quedan en el PC.
+- El directo comienza al presente. No escribe progreso, ni busca subtítulos
+  externos. El receptor conserva las pistas nativas que admita. El límite es
+  de tres intentos y 24 segundos por selección. La consulta del canal tiene
+  un límite de 15 s. La preparación de cada ruta dispone de 5 s en directo
+  o 13 s con adaptación. Desde que recibe la URL el televisor dispone de
+  8 o 10 s respectivamente, más 2 s una sola vez si avanzan el búfer o el
+  estado del reproductor. Siempre se respeta el límite total. Un reintento
+  requiere al menos 5 s disponibles en directo o 12 s con adaptación.
+  Chilevisión prueba sus rutas directas y, ante fallos de decodificación o
+  de arranque, puede adaptar video y audio si aún queda margen. Las señales
+  que logren un minuto de reproducción estable en dos ocasiones pueden tener
+  prioridad en ese televisor. Esta memoria local caduca en 30 minutos.
+- La renovación nacional consulta M3U.CL, Free-TV y Alplox en segundo plano.
+  Los candidatos se limitan a nombres y destinos revisados en `app/tv_chile.py`.
+  Se verifican movimiento, audio y avance de secuencia en memoria. Se registran
+  los recuentos en `tv_chile_refresh`. La altura anunciada (`height`) puede ser
+  cero si se desconoce. La resolución efectiva se mide en el televisor.
+- `POST /api/playback/cast` admite `live_mode` con `direct`, `audio`, `video` y
+  `video720` (altura máxima de 720 píxeles). Mega usa espejos para fallos de red
+  y adapta video ante errores de decodificación. TVN y Mega conservan primero
+  la resolución original y pueden reducirla si falla la conversión o el inicio.
+  Se esperan tres fragmentos completos, con un máximo de 11 s en el servidor.
+  La adaptación usa FFmpeg, una lista de seis fragmentos y un único proceso
+  de adaptación en directo simultáneo por PC. La modalidad de video requiere
+  un codificador H.264 libx264. Un segundo televisor puede usar la vía directa.
+  Una adaptación abandonada vence después de 90 segundos sin acceso, más el
+  intervalo del supervisor. Una pausa prolongada puede requerir reconectar.
+- Órbita muestra el progreso estimado de la selección. Los cambios de ruta
+  conservan el porcentaje y solo el avance del video completa el último tramo.
+  Las medianas locales de TV se guardan en `sergioflix.orbita.tv.v1`, separadas
+  del historial de películas. Volver cancela la carga y recupera el canal.
+- La auditoría `tv_player` identifica el intento y registra el modo, el estado
+  de red y del reproductor, resolución, espera, pausa, error, búfer y avance.
+  `src_ms` solo aparece después de entregar la URL y mide la espera en el televisor.
+  El cliente envía la muestra junto al evento del diario, sin direcciones de emisión.
+- En el evento `first_frame`, `elapsed_ms` mide el intento actual y `duration_ms`
+  incluye la espera desde la selección o desde el comienzo de la recuperación.
+  La señal de avance del reloj es un indicador del reproductor. Comprobar la
+  imagen y el sonido también en el equipo. `tv_tune_failed` cubre fallos previos
+  al primer intento. Revisar por separado las cancelaciones del usuario.
+- Verificar con `node tests/prueba-salto.js` y `python -m pytest -q` usando
+  PostgreSQL independiente. La prueba `tests/test_live_media.py` crea video
+  sintético en loopback y comprueba las dos adaptaciones, si existen FFmpeg
+  y FFprobe. No depende de que los canales externos estén disponibles.
+
+Antes de extender el piloto, comparar al menos 20 aperturas de cada canal
+principal por modelo, alternando caché fría y caliente. Comprobar 30 minutos
+continuos, Volver desde Inicio y TV, desconexión, cambios rápidos y una película
+o un episodio en el segundo equipo. Invertir ambos. Separar tiempo hasta imagen,
+audio, cortes, recuperación y consumo de CPU de la mera preparación del enlace.
 
 ## Pruebas y solución de problemas
 

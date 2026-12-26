@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 
-REVISION = 4
+REVISION = 5
 SAMPLE_BYTES = 65536
 
 
@@ -62,5 +62,5 @@ def verification(asset, embedded=False, hash_match=False, metrics=None):
             'timing': {'status': 'inherited' if embedded or hash_match else 'matched',
                        'method': 'container' if embedded else 'provider_hash' if hash_match else 'voice_activity',
                        **{key: value for key, value in (metrics or {}).items()
-                          if key in ('quality', 'samples', 'max_residual_seconds', 'scale', 'offset_seconds')}},
+                          if key in ('quality', 'samples', 'max_residual_seconds', 'scale', 'offset_seconds', 'mode')}},
             'content': {'status': 'not_reviewed'}}

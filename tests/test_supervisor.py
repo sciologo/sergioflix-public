@@ -74,6 +74,36 @@ def test_setup_failure_is_bounded_and_does_not_crash_supervisor(monkeypatch):
     assert supervisor._run_logged(["docker", "compose", "up"], None) == 124
 
 
+@pytest.mark.parametrize('step,stage',[(1,'docker_engine'),(2,'postgres_start'),(3,'postgres_ready'),(4,'migrate')])
+def test_setup_reports_the_component_and_stops_before_later_steps(step,stage,monkeypatch):
+    calls=[]
+    def run(command,log):
+        calls.append(command)
+        return int(len(calls)==step)
+    monkeypatch.setattr(supervisor,'_run_logged',run)
+    assert supervisor._prepare_service(None)==(stage,1)
+    assert len(calls)==step and calls[0][:2]==['docker','version']
+
+
+def test_server_log_is_archived_before_next_start(tmp_path):
+    path=tmp_path/'server.log'
+    with path.open('wb') as f:f.truncate(16*1024*1024)
+    supervisor._rotate_server_log(path)
+    assert not path.exists() and (tmp_path/'server.log.1').stat().st_size==16*1024*1024
+
+
+def test_repeated_upgrade_warnings_are_counted_but_other_errors_are_preserved(monkeypatch):
+    from app import observability
+    logged=[]
+    monkeypatch.setattr(observability,'audit',lambda event,**kw:logged.append((event,kw)))
+    f=observability.UpgradeWarnings()
+    msg=SimpleNamespace(msg='Unsupported upgrade request.')
+    assert f.filter(msg) and not f.filter(msg)
+    assert f.filter(SimpleNamespace(msg='Database unavailable'))
+    f.until=0
+    assert f.filter(msg) and logged==[('upgrade_warnings_suppressed',{'count':1})]
+
+
 @pytest.mark.parametrize("recovered,port_busy", [(True, False), (False, True)])
 def test_does_not_launch_duplicate_if_backend_recovers_during_setup(
         clock, monkeypatch, tmp_path, recovered, port_busy):

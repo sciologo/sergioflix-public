@@ -158,11 +158,13 @@ def entries(media_type,items):
     return [(item,media_type) if isinstance(item,str) else item for item in items]
 
 
-def shelves(store):
+def shelves(store, compact=False):
     with store.connect() as conn:
         ids=[identifier for _,media_type,items in COLLECTIONS
              for identifier,__ in entries(media_type,items)]
-        rows=conn.execute('SELECT id,data FROM content WHERE id=ANY(%s)',(ids,)).fetchall()
+        # Los carruseles no usan episodios. Excluirlos antes de transferir el JSON a Python.
+        rows=conn.execute("""SELECT id, CASE WHEN %s THEN data - 'episodes' ELSE data END
+            FROM content WHERE id=ANY(%s)""", (compact, ids)).fetchall()
     by_id=dict(rows)
     # El orden de cada lista es intencional (nota IMDb o año del premio) y se conserva.
     return [{'title':title,

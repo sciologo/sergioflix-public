@@ -47,6 +47,58 @@ def test_cache_cleanup_preserves_active_and_unmanaged_paths(tmp_path):
     assert active.exists() and other.exists() and not old.exists()
 
 
+def test_cache_counts_nested_files_and_evicts_oldest_first(tmp_path):
+    import os
+    import time
+    from app.cache_cleanup import cleanup
+    old, current = tmp_path/('a'*32), tmp_path/('b'*32)
+    (old/'nested').mkdir(parents=True)
+    (old/'nested'/'file').write_bytes(b'old')
+    current.mkdir()
+    (current/'part.ts').write_bytes(b'keep')
+    earlier = time.time()-300
+    for path in (old/'nested'/'file',old/'nested',old):
+        os.utime(path,(earlier,earlier))
+    cleanup(tmp_path,set(),budget=4)
+    assert not old.exists() and (current/'part.ts').read_bytes()==b'keep'
+
+
+def test_cache_keeps_a_folder_modified_during_inventory(tmp_path,monkeypatch):
+    from app import cache_cleanup
+    folder=tmp_path/('a'*32)
+    folder.mkdir()
+    inventory=cache_cleanup._inventory
+    def changed(path):
+        import os
+        result=inventory(path)
+        (folder/'new.ts').write_bytes(b'playing')
+        stamp=result[-1].st_mtime+2
+        os.utime(folder,(stamp,stamp))
+        return result
+    monkeypatch.setattr(cache_cleanup,'_inventory',changed)
+    cache_cleanup.cleanup(tmp_path,set(),budget=0)
+    assert (folder/'new.ts').exists()
+
+
+def test_cache_skips_linked_directories(tmp_path):
+    import os
+    from app.cache_cleanup import cleanup
+    outside=tmp_path/'unmanaged'
+    outside.mkdir()
+    (outside/'keep').write_bytes(b'keep')
+    folder=tmp_path/('b'*32)
+    folder.mkdir()
+    for link in (tmp_path/('a'*32),folder/'nested'):
+        if os.name=='nt':
+            # Las uniones de directorio no requieren permisos de enlace simbólico.
+            import _winapi
+            _winapi.CreateJunction(str(outside),str(link))
+        else:
+            link.symlink_to(outside,target_is_directory=True)
+    cleanup(tmp_path,set(),budget=0)
+    assert folder.exists() and (tmp_path/('a'*32)).exists() and (outside/'keep').exists()
+
+
 def test_native_hls_skips_ffmpeg_and_uses_the_local_proxy():
     """Un HLS del proveedor ya es adaptativo: reconvertirlo solo añade retraso y CPU."""
     import asyncio

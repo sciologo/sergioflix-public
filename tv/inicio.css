@@ -1,0 +1,19 @@
+/* El lanzador y la página del PC comparten coordenadas incluso antes de recibir datos. */
+#brand.inicio {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+  background: #07070a; color: #f2f1f4; text-align: center;
+  font-family: 'Segoe UI', 'Samsung One', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+#brand.inicio #constelacion, #brand.inicio .brand-mark, #brand.inicio .wordmark {
+  position: absolute; display: block; left: 50%; margin: 0; transform: translateX(-50%);
+}
+#brand.inicio #constelacion { top: 28.72vh; width: 49.12vh; height: 24.56vh; }
+#brand.inicio .brand-mark { top: 32.6vh; width: 16.8vh; height: 16.8vh; }
+#brand.inicio.pendiente .brand-mark { visibility: hidden; }
+#brand.inicio .wordmark { top: 52.18vh; width: 43vh; height: auto; }
+#brand.inicio #brand-note, #brand.inicio #brand-percent {
+  position: absolute; left: 10%; width: 80%; max-width: none; margin: 0; line-height: 1.35;
+}
+#brand.inicio #brand-note { top: 61.4vh; font-size: 2.78vh; color: #b2b0b9; }
+#brand.inicio #brand-percent { top: 67vh; color: #ff676e; font-size: 3.25vh; font-weight: 600; }
+#brand.inicio #brand-spinner { display: none; }

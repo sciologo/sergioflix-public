@@ -37,7 +37,7 @@ GENERIC_RELEASE_WORDS = {
 }
 SUBTITLECAT_HOST = "www.subtitlecat.com"
 # Un plazo por experiencia, incluidas alternativas: consultar el estado no lo renueva.
-PREPARATION_SECONDS = 10
+PREPARATION_SECONDS = 15
 SEARCH_SECONDS = 3
 SYNC_SECONDS = 4
 HARD_REJECTIONS = frozenset({'episode_mismatch', 'series_year_mismatch', 'series_country_mismatch',
@@ -224,12 +224,14 @@ class Subtitles:
         self.download_cache = {}
         self.asset_cache = {}
         self.preparations = {}
+        self.preparation_targets = {}
         self.candidates = {}
         self.ahead_task = None
         self.ready_items = {}
         self.preparation_states = {}
         self.fresh_searches = {}
         self.manual_items = {}
+        self.searching = {}
 
     def _remember_ready(self, source_id, audio, result):
         self.ready_items[(source_id, audio)] = [result['item']]
@@ -237,7 +239,7 @@ class Subtitles:
         return result
 
     async def close(self):
-        tasks = list(self.preparations.values())
+        tasks = list(self.preparations.values()) + list(self.searching.values())
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -334,7 +336,18 @@ class Subtitles:
         key = self._preparation_key(source_id)
         audio = key[1]
         existing = self.preparations.get(key)
-        if existing and (not existing.done() or not refresh): return existing
+        target = getattr(self.media_tools, 'targets', {}).get(source_id, 0)
+        # Una medida rápida solo describe el tramo cercano. Los saltos largos
+        # reutilizan textos, pero piden una nueva comparación en el destino.
+        moved = abs(target - self.preparation_targets.get(key, target)) >= 90000
+        if existing and not moved and (not existing.done() or not refresh):
+            return existing
+        if moved and not refresh:
+            if existing and not existing.done():
+                existing.cancel()
+            for item in self.manual_items.get(key, []):
+                item.pop('suggested_offset_ms', None)
+        self.preparation_targets[key] = target
         # La preparación del episodio siguiente siempre cede a una petición actual.
         if self.ahead_task and self.ahead_task is not asyncio.current_task() and not self.ahead_task.done():
             self.ahead_task.cancel()
@@ -355,6 +368,7 @@ class Subtitles:
             if len(self.preparations) <= 32: break
             if saved.done() and old != key:
                 self.preparations.pop(old, None)
+                self.preparation_targets.pop(old, None)
                 self.preparation_states.pop(old, None)
                 self.manual_items.pop(old, None)
         return task
@@ -363,11 +377,11 @@ class Subtitles:
         """Prepara antes de mostrar texto, sin crear una sesión ni modificar el progreso."""
         key = self._preparation_key(source_id)
         try:
-            async with asyncio.timeout(PREPARATION_SECONDS):
+            async with asyncio.timeout(PREPARATION_SECONDS) as budget:
                 control = getattr(self.playback, 'control', None)
                 if control:
-                    async with control.operation(source_id): return await self._prepare(source_id)
-                return await self._prepare(source_id)
+                    async with control.operation(source_id): return await self._prepare(source_id, budget)
+                return await self._prepare(source_id, budget)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -379,40 +393,76 @@ class Subtitles:
         finally:
             self.fresh_searches.pop(key, None)
 
-    async def _prepare(self, source_id):
+    async def _prepare(self, source_id, budget):
+        # Transferir el mismo vencimiento a las etapas para poder identificar
+        # cuál agotó el plazo incluso en la última ronda.
+        deadline = budget.when()
+        budget.reschedule(None)
         key = self._preparation_key(source_id)
         seen = set(self.fresh_searches.get(key, ()))
+        tracks = None
+        phase = 'search'
         reason = 'no_compatible_subtitles'
-        # El segundo intento consulta de nuevo los proveedores; nunca vuelve a
-        # calibrar las mismas candidatas solo porque cambiaron sus IDs temporales.
+        # Conservar la búsqueda si el plazo venció descargando o calibrando.
+        # Una comprobación terminada e inconclusa sí necesita otras candidatas.
         for attempt in range(2):
+            reuse = attempt and tracks and reason in ('subtitle_download_timeout', 'subtitle_sync_timeout',
+                                                       'audio_read_timeout', 'reference_changed')
             if attempt:
-                self._forget_search(source_id)
+                if not reuse:
+                    self._forget_search(source_id)
+                    self.candidates.pop(source_id, None)
                 self._preparation_state(key, 'retrying', reason=reason,
-                    message='Buscando otras alternativas para esta versión…')
-                audit('subtitle_search_retry', reason=reason)
+                    message='Comprobando las pistas disponibles…' if reuse else 'Buscando otras alternativas para esta versión…')
+                current_source = await run_in_threadpool(self.playback.source, source_id)
+                audit('subtitle_check_retry' if reuse else 'subtitle_search_retry', reason=reason,
+                      video_id=current_source.get('video_id'), source_fingerprint=current_source.get('fingerprint'))
             try:
-                # La primera ronda necesita buscar, descargar y comprobar. Reservar
-                # solo el último 20 % para recuperar fallos evita cortarla a los 5 s.
-                async with asyncio.timeout(PREPARATION_SECONDS * (.8 if not attempt else .2)):
-                    tracks = await self.tracks(source_id)
+                # 10 s para la preparación inicial y al menos 5 s de reserva.
+                # El segundo intento puede aprovechar todo el tiempo sobrante.
+                async with asyncio.timeout_at(deadline if attempt else deadline - PREPARATION_SECONDS / 3) as stage:
+                    if not reuse:
+                        phase = 'search'
+                        tracks = await self.tracks(source_id)
                     self.candidates[source_id] = tracks
                     while len(self.candidates) > 32: self.candidates.pop(next(iter(self.candidates)))
                     ready = [track for track in tracks if track.get('sync_token') or
                              (not track.get('source_id') and not track.get('validation_required'))]
                     if ready:
                         return self._preparation_state(key, 'ready', ready, message='Subtítulos disponibles.')
+                    phase = 'download'
                     await self._prepare_alternatives(source_id, tracks)
                     self._preparation_state(key, 'searching' if not attempt else 'retrying',
                         message='Comprobando la sincronía de los subtítulos encontrados.')
-                    result = await self.resolve(source_id, None, tracks=tracks, seen=seen)
+                    phase = 'sync'
+                    # Las pistas internas y las vinculadas por el proveedor al archivo
+                    # conservan la ruta directa. No esperan un análisis de voz.
+                    direct = [track for track in tracks if track.get('verified') or track.get('hash_match')]
+                    items = [item for item in self.manual_items.get(key, [])
+                             if item['key'] not in seen and not self._coverage_reason(
+                                 item['_end_seconds'], self._known_duration(source_id, {}))]
+                    if items and hasattr(self.media_tools, 'origins'):
+                        if key[1] is None:
+                            # El cast volverá a entrar con el índice definitivo.
+                            return self._preparation_state(key, 'available')
+                        if direct:
+                            inherited = await self.resolve(source_id, None, tracks=direct, seen=seen)
+                            if inherited.get('verified'):
+                                return self._preparation_state(key, 'ready', [inherited['item']])
+                        stage.reschedule(deadline)
+                        result = await self._compare_available(source_id, key, items)
+                        if not result.get('verified') and result.get('reason') != 'reference_changed':
+                            reason = result.get('reason', 'weak_alignment')
+                            break
+                    else:
+                        result = await self.resolve(source_id, None, tracks=tracks, seen=seen)
                     if result.get('verified'):
                         return self._preparation_state(key, 'ready', [result['item']], message='Subtítulos disponibles.')
                     next_reason = result.get('reason', 'no_compatible_subtitles')
                     if next_reason != 'no_compatible_subtitles' or reason == 'no_compatible_subtitles':
                         reason = next_reason
             except (TimeoutError, ProviderError) as error:
-                reason = error.code if isinstance(error, ProviderError) else 'search_timeout'
+                reason = error.code if isinstance(error, ProviderError) else 'subtitle_' + phase + '_timeout'
         state = 'unavailable' if reason in HARD_REJECTIONS | {'no_compatible_subtitles','identity_unverified'} else 'failed'
         messages = {
             'subtitle_search_timeout': 'La consulta a los proveedores no terminó a tiempo. Puedes volver a buscar.',
@@ -483,6 +533,21 @@ class Subtitles:
     async def _search(self, source):
         """Una búsqueda por episodio; el filtrado de montaje se hace por edición."""
         key = self._search_key(source)
+        # El cast puede confirmar la pista de audio mientras llegan los proveedores.
+        # La consulta de texto no cambia al pasar de audio desconocido al índice real.
+        task = self.searching.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(self._search_once(source, key))
+            self.searching[key] = task
+            def discard(done):
+                if not done.cancelled():
+                    done.exception()
+                if self.searching.get(key) is done:
+                    self.searching.pop(key, None)
+            task.add_done_callback(discard)
+        return await asyncio.shield(task)
+
+    async def _search_once(self, source, key):
         cached = self.search_cache.get(key)
         if cached and time.monotonic() - cached[0] < 300:
             return cached[1]
@@ -691,6 +756,13 @@ class Subtitles:
         source = await run_in_threadpool(self.playback.source, source_id)
         approved = None if self._preparation_key(source_id) in self.fresh_searches else await self.approved(source_id, source)
         if approved: return [approved]
+        if (self._preparation_key(source_id) not in self.fresh_searches and
+                source_id in self.candidates and self.candidates[source_id] and
+                self._preparation_key(source_id)[1] is not None and
+                ((source_id, None) in self.manual_items or self._preparation_key(source_id) in self.manual_items)
+                and not self.candidates[source_id][0].get('sync_token')):
+            # Los textos y el orden ya obtenidos son de la misma fuente de video.
+            return self.candidates[source_id]
         searches = await asyncio.gather(self._search(source),
             asyncio.wait_for(self._embedded(source_id, source), SEARCH_SECONDS), return_exceptions=True)
         rows = [row for found in searches if isinstance(found, list) for row in found]
@@ -766,6 +838,7 @@ class Subtitles:
                 "provider": row["provider"],
                 "validation_required": True,
                 "verified": bool(row.get('embedded')),
+                "hash_match": bool(row.get('hash_match')),
                 "verification": verification({'status':'approximate','method':'metadata'}, embedded=True)
                     if row.get('embedded') else {'revision': REVISION,
                         'identity': {'status': 'unverified' if row.get('identity_reason') else 'supported'},
@@ -859,12 +932,20 @@ class Subtitles:
         key = self._preparation_key(source_id)
         self.manual_items.setdefault(key, [])
         known = {item['key'] for item in self.manual_items[key]}
+        source = await run_in_threadpool(self.playback.source, source_id)
+        asset, audio_key, _ = await self.asset_context(source_id, source)
         async def check(track):
             if not track.get('source_id') or track.get('verified') or track.get('key') in known: return
             try:
                 async with asyncio.timeout(SEARCH_SECONDS):
-                    _, end, expected = await self._manual_vtt(track['source_id'])
-                self.manual_items[key].append(dict(track, manual_only=True,
+                    body, end, expected = await self._manual_vtt(track['source_id'])
+                body_hash = hashlib.sha256(body.encode()).hexdigest()
+                alignment_key = digest([source['video_id'], asset['key'], audio_key, body_hash])
+                # La identidad aproximada incluye el ID efímero: no cruza ediciones.
+                if key != self._preparation_key(source_id):
+                    return
+                self.manual_items[key].append(dict(track, manual_only=True, alignment_key=alignment_key,
+                    _body_hash=body_hash, _timings=_timings(body, 'vtt'),
                     url=track['url'] + '?manual=true', _end_seconds=end, _expected_duration_ms=expected))
                 self._preparation_state(key, 'searching', message='Hay alternativas en español; comprobando sincronía.')
             except (ProviderError, TimeoutError, KeyError) as error:
@@ -875,7 +956,6 @@ class Subtitles:
         await asyncio.gather(*(check(track) for track in tracks))
         order = {track['key']: index for index, track in enumerate(tracks) if track.get('key')}
         self.manual_items[key].sort(key=lambda item: order.get(item.get('key'), 0))
-        source = await run_in_threadpool(self.playback.source, source_id)
         audit('subtitle_options', video_id=source['video_id'], count=len(self.manual_items[key]))
 
     async def _download_embedded(self, stream):
@@ -1054,7 +1134,8 @@ class Subtitles:
                 continue
             # Una cancelación del plazo no es una comprobación terminada. El
             # reintento puede aprovechar la inspección que ya alcanzó a terminar.
-            seen.add(identity)
+            if result.get('reason') not in ('audio_read_timeout','subtitle_sync_timeout','reference_changed'):
+                seen.add(identity)
             if result.get('verified'):
                 return result
             if result.get('reason') == 'reference_changed':
@@ -1062,7 +1143,71 @@ class Subtitles:
         return {'changed': False, 'verified': False, 'reason': result.get('reason','no_compatible_subtitles'),
                 'message': 'No encontramos subtítulos compatibles con esta versión.'}
 
-    async def sync(self, video_source_id, subtitle_source_id):
+    async def _measure_tracks(self, source_id, key, items, preview=True):
+        """Calibrar un lote sin volver a abrir el audio por cada subtítulo."""
+        from app.subtitle_match import measure
+        media = self.media_tools
+        audio = key[1]
+        info = await media.inspect(source_id)
+        duration = self._known_duration(source_id, {})
+        source = await run_in_threadpool(self.playback.source, source_id)
+        folder = media.root / source_id
+        version = media.playlist_version(folder)
+        cached = media.origins.get(source_id)
+        origin = cached[1] if cached and cached[0] == version else None
+        stream = next((f'0:{s["index"]}' for s in info.get('streams', [])
+                       if s.get('codec_type') == 'audio' and s.get('index') == audio), None)
+        if not stream or not duration:
+            return {'accepted': False, 'reason': 'reference_changed'}
+
+        def valid():
+            return (self._preparation_key(source_id) == key and
+                    media.playlist_version(folder) == version)
+
+        def suggest(selected, metrics):
+            # Solo una propuesta local. No guardar como sincronía de toda la edición.
+            if not preview or not valid():
+                return
+            for item in items:
+                if item['key'] == selected:
+                    item['suggested_offset_ms'] = -round(metrics['offset_seconds'] * 1000)
+                    rows = self.manual_items[key]
+                    rows.insert(0, rows.pop(rows.index(item)))
+                    self._preparation_state(key, 'searching', message='Verificando el resto del episodio…')
+                    break
+
+        started = time.monotonic()
+        result = await measure(candidates={i['key']: i['_timings'] for i in items},
+            duration=duration, near=media.targets.get(source_id, 0)/1000, folder=folder, origin_ms=origin,
+            url=media.source_url(source_id), stream=stream, ffmpeg=executable('ffmpeg'),
+            preview=suggest, valid=valid, video_id=source['video_id'])
+        audit('subtitle_alignment', video_id=source['video_id'], count=len(items),
+              elapsed_ms=round((time.monotonic()-started)*1000), subtitle_key=result.get('key'),
+              status='accepted' if result['accepted'] else 'inconclusive', **result)
+        if not valid():
+            return {'accepted': False, 'reason': 'reference_changed'}
+        return result
+
+    async def _compare_available(self, source_id, key, items):
+        # Solo la ganadora llega a la persistencia. Revalidar el archivo antes de publicar.
+        async with self.sync_lock:
+            result = await self._measure_tracks(source_id, key, items)
+        if not result['accepted']:
+            return {'verified': False, 'reason': result['reason']}
+        winner = next(item for item in items if item['key'] == result['key'])
+        return await self.sync(source_id, winner['source_id'],
+                               measured=(key, winner['_body_hash'], result))
+
+    @staticmethod
+    def _write_alignment(srt, path, match):
+        subtitles = pysubs2.SSAFile.from_string(srt, format_='srt')
+        for cue in subtitles:
+            cue.start = max(0, round(cue.start * match['scale'] + 1000 * match['offset_seconds']))
+            cue.end = round(cue.end * match['scale'] + 1000 * match['offset_seconds'])
+        subtitles.events = [cue for cue in subtitles if cue.end > cue.start]
+        subtitles.save(str(path), encoding='utf-8')
+
+    async def sync(self, video_source_id, subtitle_source_id, measured=None):
         video = await run_in_threadpool(self.playback.source, video_source_id)
         subtitle = await run_in_threadpool(self.playback.source, subtitle_source_id)
         if (
@@ -1088,6 +1233,8 @@ class Subtitles:
         if selected != audio:
             return {'changed': False, 'verified': False, 'reason': 'reference_changed'}
         subtitle_hash = hashlib.sha256(vtt.encode()).hexdigest()
+        if measured and (measured[0] != (video_source_id, audio) or measured[1] != subtitle_hash):
+            return {'changed':False, 'verified':False, 'reason':'reference_changed'}
         identity = f"sync-v{REVISION}:{video['video_id']}:{asset['key']}:{audio_key}:{subtitle_hash}"
         token = hashlib.sha256(identity.encode()).hexdigest()[:40]
         output_path = self.sync_root / f"{token}.vtt"
@@ -1145,6 +1292,13 @@ class Subtitles:
                 if inherited:
                     await run_in_threadpool(synced_srt.write_text, srt, 'utf-8')
                     metrics = {'accepted': True}
+                elif measured or (audio is not None and hasattr(self.media_tools, 'origins')):
+                    # La acción manual analiza únicamente la opción solicitada.
+                    metrics = measured[2] if measured else await self._measure_tracks(
+                        video_source_id, (video_source_id, audio),
+                        [{'key': self._key(stream), '_timings': timings}], preview=False)
+                    if metrics['accepted']:
+                        await run_in_threadpool(self._write_alignment, srt, synced_srt, metrics)
                 else:
                     metrics = await self._run_sync(video_source_id, input_path, synced_srt, audio)
                 if self.media_tools and self.media_tools.audio_selections.get(video_source_id) != audio:
@@ -1225,7 +1379,8 @@ class Subtitles:
             raise ProviderError("source_expired", "El subtítulo sincronizado ya no está disponible.", 410)
         try:
             metrics = json.loads(await run_in_threadpool(path.with_suffix('.json').read_text, 'utf-8'))
-            if metrics.get('verification_revision') != REVISION:
+            # Admitir enlaces v4 ya entregados, sin reutilizar su calibración en nuevas sesiones.
+            if metrics.get('verification_revision') not in (4, REVISION):
                 raise ValueError('old_validation')
         except (OSError, ValueError):
             raise ProviderError('subtitle_revalidation_required', 'Esta pista necesita verificarse de nuevo.', 410) from None

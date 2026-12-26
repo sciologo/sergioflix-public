@@ -1,0 +1,9 @@
+Santiago, Javier Vieras (jvieras). CC BY 2.0
+https://commons.wikimedia.org/wiki/File:Santiago_-_Flickr_-_jvieras.jpg
+https://creativecommons.org/licenses/by/2.0/
+La portada encuadra la imagen y superpone degradados y partículas.
+
+Logotipos para identificar canales, de sus respectivos titulares.
+Fuentes del catálogo local y directorios de IPTV-org y Alplox.
+https://github.com/iptv-org/database
+https://github.com/Alplox/json-teles/blob/main/countries/cl.json

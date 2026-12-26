@@ -241,3 +241,67 @@ def test_tuning_prefers_the_verified_sports_routes_over_cable():
             return channel
 
     assert asyncio.run(CachedTelevision(None, None).source('TyCSports.ar'))['urls'] == ['https://verificada.example/index.m3u8']
+
+
+def test_national_channel_does_not_require_sports_rebuild():
+    class National(Television):
+        def cached(self, section='nacional'):
+            if section == 'nacional':
+                return ({'items': [{'id': 'TVN.cl'}]}, True)
+
+        async def _rebuild(self, section):
+            pytest.fail('una sintonía nacional no debe reconstruir ' + section)
+
+        def _save(self, channel):
+            return channel
+
+    assert asyncio.run(National(None, None).source('TVN.cl'))['id'] == 'TVN.cl'
+
+
+def test_refresh_only_selected_channel_prefers_a_new_verified_route():
+    class Renewal(Television):
+        def cached(self, section='nacional'):
+            return ({'items':[{'id':'TVN.cl','url':'https://old.example/live.m3u8'}]},True)
+
+        async def _official_url(self, key):
+            assert key=='TVN.cl'
+            return 'https://new.example/tvn.m3u8'
+
+        async def _playlist_works(self, url):
+            return 'new.example' in url
+
+        def _save(self, channel):
+            return channel
+
+    changed=asyncio.run(Renewal(None,None).source('TVN.cl',refresh=True))
+    assert changed['urls']==['https://new.example/tvn.m3u8','https://old.example/live.m3u8']
+
+
+def test_expired_cache_is_immediate_and_refresh_is_shared():
+    class Stale(Television):
+        calls=0
+        def cached(self, section='nacional'):
+            return ({'items':[{'id':'TVN.cl','url':'https://private.example/channel.m3u8'}]},False)
+
+        async def _rebuild(self, section):
+            self.calls+=1
+            await asyncio.Event().wait()
+
+    async def run():
+        tv=Stale(None,None)
+        try:
+            rows=await asyncio.wait_for(asyncio.gather(tv.channels(),tv.channels()),1)
+            assert rows[0][0]['id']=='TVN.cl' and 'url' not in rows[0][0]
+            assert tv.calls==1
+        finally:
+            await tv.close()
+
+    asyncio.run(run())
+
+
+def test_route_identity_ignores_rotating_tokens_but_separates_channels():
+    from app.television import route_id
+    url='https://example.org/live/stream.m3u8'
+    assert route_id('a',url+'?signature=one')==route_id('a',url+'?signature=two')
+    assert route_id('a',url)!=route_id('b',url)
+    assert route_id('a',url)!=route_id('a',url.replace('live','another'))

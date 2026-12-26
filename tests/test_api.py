@@ -381,6 +381,41 @@ def test_pages_do_not_allow_external_frames_or_send_referrers():
         assert "media-src 'self'" in television.headers['content-security-policy']
 
 
+def test_model_diagnosis_and_renewal_are_authorized_local_and_do_not_echo_secrets(tmp_path,monkeypatch):
+    from app import main
+    monkeypatch.delenv('VIDEO_OPENAI_API_KEY',raising=False)
+    config=tmp_path/'.env'
+    config.write_text('OTHER=value\nVIDEO_OPENAI_API_KEY=old\n',encoding='utf-8')
+    valid='test-new-'+'z'*30
+    def respond(req):
+        assert req.method=='GET' and req.url.path=='/v1/models/test-model'
+        if req.headers.get('authorization')=='Bearer '+valid:
+            return httpx.Response(200,json={'id':'test-model'})
+        return httpx.Response(401,json={'error':{'message':'never echo this'}})
+    settings=Settings(api_key=KEY,encryption_key=Fernet.generate_key().decode(),database_url='postgresql://unused',
+                      openai_api_key='old',openai_model='test-model',_env_file=None)
+    app=create_app(settings,MemoryStore(),httpx.MockTransport(respond),no_dns)
+    monkeypatch.setattr(main,'ROOT',tmp_path)
+    headers={'X-API-Key':KEY}
+    with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as connection:
+        assert connection.post('/api/assistant/check').status_code==401
+        diag=connection.post('/api/assistant/check',headers=headers)
+        assert diag.json()['code']=='assistant_credentials' and 'never echo' not in diag.text
+        bad=connection.put('/api/assistant/key',headers=headers,json={'api_key':'bad'*12})
+        assert bad.status_code==422 and 'badbad' not in bad.text and 'KEY=old' in config.read_text()
+        good=connection.put('/api/assistant/key',headers=headers,json={'api_key':valid})
+        assert good.json()['ok'] and valid not in good.text
+        assert 'OTHER=value' in config.read_text() and valid in config.read_text()
+        assert connection.post('/api/assistant/check',headers=headers).json()['ok']
+    with TestClient(app,base_url='http://127.0.0.1',client=('192.168.1.8',50000)) as remote:
+        assert remote.put('/api/assistant/key',headers=headers,json={'api_key':valid}).status_code==403
+
+
+def test_assistant_distinguishes_permissions_and_expired_access():
+    from app.assistant import access_problem
+    assert len({access_problem(code)[0] for code in (401,403,404,429,500)})==5
+
+
 def test_assistant_fails_cleanly_when_its_private_key_is_not_configured():
     with client() as browser:
         response = browser.post(
@@ -750,8 +785,8 @@ def test_proxy_cause_is_journaled_once_and_not_replaced_by_ffprobe_failure():
             assert connection.get('/media/'+source_id).status_code==502
         async def failed_probe(*args):raise ProviderError('video_probe_failed','Inspección fallida.',504)
         connection.app.state.media_tools.cast_path=failed_probe
-        assert connection.post('/api/playback/cast',json={'source_id':source_id},
-                               headers={'X-API-Key':KEY}).status_code==504
+        result=connection.post('/api/playback/cast',json={'source_id':source_id},headers={'X-API-Key':KEY})
+        assert result.status_code==504 and result.json()['cause']=='upstream_missing'
         assert store.source_failures==[('f'*32,'upstream_missing')]
         errors=[entry for entry in connection.app.state.playback_events.events.values() if entry[0]=='error']
         assert len(errors)==1 and errors[0][2]['error_code']=='upstream_missing'
@@ -861,6 +896,14 @@ def test_progress_preferences_are_authenticated_validated_and_optional(monkeypat
         headers={'X-API-Key':KEY}
         assert browser.put('/api/playback/progress',json=body,headers=headers).json()['accepted']
         assert calls[-1][-1]['subtitle_offset_ms']==-2500
+        assert calls[-1][-1]['subtitle_size'] is None  # Televisores anteriores.
+        for size in (50, 115, 150):
+            prefs = {**body['preferences'], 'subtitle_style': 'standard', 'subtitle_size': size}
+            assert browser.put('/api/playback/progress', json={**body, 'preferences': prefs}, headers=headers).status_code == 200
+            assert calls[-1][-1]['subtitle_size'] == size and calls[-1][-1]['subtitle_style'] == 'standard'
+        for size in (45, 101, 155):
+            prefs = {**body['preferences'], 'subtitle_size': size}
+            assert browser.put('/api/playback/progress', json={**body, 'preferences': prefs}, headers=headers).status_code == 422
         assert browser.put('/api/playback/progress',json=body | {'preferences':body['preferences'] |
             {'subtitle_sync_token':'../private/file'}},headers=headers).status_code==422
         assert browser.put('/api/playback/progress',json=body | {'preferences':body['preferences'] |
@@ -868,3 +911,213 @@ def test_progress_preferences_are_authenticated_validated_and_optional(monkeypat
         del body['preferences']
         assert browser.put('/api/playback/progress',json=body,headers=headers).json()['accepted']
         assert calls[-1][-1] is None
+
+
+def test_spanish_synopsis_across_series_catalog_and_detail(monkeypatch):
+    async def page(self, *args, **kwargs):
+        return {"items": [{"id": "tt0108778", "description": "English"}]}
+
+    async def detail(self, *args, **kwargs):
+        return {"id": "tt0108778", "description": "English", "name": "Friends"}
+
+    monkeypatch.setattr("app.catalog.Catalog.page", page)
+    monkeypatch.setattr("app.catalog.Catalog.detail", detail)
+    monkeypatch.setattr("app.library.Library.detail_progress", lambda self, key: {})
+    headers = {"X-API-Key": KEY}
+    with client() as browser:
+        section = browser.get("/tv/series.json").json()
+        es = section["titles"]["tt0108778"]["description"]
+        assert es != "English"
+        assert browser.get("/api/content/series/tt0108778").status_code == 401
+        data = browser.get("/api/content/series/tt0108778", headers=headers).json()
+        assert data["description"] == es and data["name"] == "Friends"
+        items = browser.get("/api/catalog/series", headers=headers).json()["items"]
+        assert items[0]["description"] == es
+
+
+def test_tv_compact_lists_are_opt_in_and_authenticated(monkeypatch):
+    def items(_, compact):
+        data = {"id": "tt1234567", "name": "Serie", "poster": "poster"}
+        if not compact:
+            data["episodes"] = [{"id": "tt1234567:1:1"}]
+        return [data]
+
+    monkeypatch.setattr("app.library.Library.favorites", items)
+    monkeypatch.setattr("app.library.Library.continuing", items)
+    monkeypatch.setattr("app.collections.shelves", lambda store, c: [{"items": items(store, c)}])
+    with client() as browser:
+        for path in ("/api/library/favorites", "/api/library/continue", "/api/collections"):
+            assert browser.get(path + "?compact=true").status_code == 401
+            for query in ("", "?compact=true"):
+                row = browser.get(path + query, headers={"X-API-Key": KEY}).json()["items"][0]
+                if path == "/api/collections":
+                    row = row["items"][0]
+                assert ("episodes" in row) == (not query)
+                assert row["poster"] == "poster"
+
+
+def test_live_device_never_probes_or_seeks_for_an_old_client():
+    with client() as browser:
+        app=browser.app
+        _fake_playback(app,'a'*32)
+        player=app.state.playback
+        app.state.media_tools.lookup=player.source
+        player.settings.live_devices='admin-local'
+        source=player.source('a'*32)
+        source.update(provider='tv',video_id='tv:TVN.cl',content_id='tv:TVN.cl',
+                      stream={'url':'https://cdn.example/live.m3u8'})
+        def unexpected(*args,**kwargs):
+            raise AssertionError('tarea de película en TV en directo')
+        app.state.subtitles.start_prepare=app.state.subtitles.prepared=unexpected
+        app.state.media_tools.inspect=unexpected
+        headers={'X-API-Key':KEY}
+        body={'source_id':'a'*32,'position_ms':149056,'force_adapted':True,'audio_stream_index':2}
+        assert browser.post('/api/playback/start',json=body,headers=headers).json()['live']
+        result=browser.post('/api/playback/cast',json=body,headers=headers).json()
+        assert result['adapted'] is False and result['offset_ms']==0
+        for op in ('subtitles','audio'):
+            assert browser.get('/api/playback/'+op+'/'+'a'*32,headers=headers).status_code==200
+
+
+def test_live_pilot_is_per_device_and_adaptation_needs_its_own_opt_in():
+    settings=Settings(api_key=KEY,encryption_key=Fernet.generate_key().decode(),
+                      database_url='postgresql://unused',_env_file=None,
+                      live_devices='device:a, device:b', live_adaptation='device:b')
+    assert settings.live_enabled('device:a') and not settings.live_enabled('device:a',adaptation=True)
+    assert settings.live_enabled('device:b',adaptation=True)
+    assert not settings.live_enabled('device:c')
+    assert not settings.live_enabled('admin-local')
+
+
+def test_tvn_video_preference_requires_both_pilot_permissions_and_only_affects_tvn():
+    with client() as browser:
+        async def source(channel_id, *, refresh):
+            return {'items':[{'source_id':'a'*32}]}
+        browser.app.state.television.source=source
+        settings=browser.app.state.playback.settings
+        settings.live_tvn_video='device:a, admin-local'
+        def tune(channel='TVN.cl'):
+            return browser.post('/api/tv/tune',headers={'X-API-Key':KEY},json={'channel_id':channel}).json()
+        assert 'preferred_mode' not in tune()
+        settings.live_devices='admin-local'
+        assert 'preferred_mode' not in tune()
+        settings.live_adaptation='admin-local'
+        assert tune()['preferred_mode']=='video'
+        assert 'preferred_mode' not in tune('ChileVision.cl')
+        settings.live_tvn_video='device:b'
+        assert 'preferred_mode' not in tune()
+
+
+def test_tv_sample_is_sanitized_and_recorded_once_only_for_live_source(monkeypatch):
+    with client() as browser:
+        journal=browser.app.state.playback_events
+        attempt='sf-tv-attempt-0001'
+        journal.begin('admin-local',{'provider':'tv'},attempt,'p','tv')
+        rows=[]
+        monkeypatch.setattr('app.main.audit',lambda event,actor,**kw:rows.append(kw) if event=='tv_player' else None)
+        body={'attempt_id':attempt,'event_id':'1','event':'first_frame','buffer_ms':900,
+              'live_sample':{'mode':'video','ready_state':4,'network_state':2,'width':1920,'height':1080,
+                             'paused':False,'waiting':False,'advanced':True,'media_error':0,'src_ms':5200,
+                             'url':'https://private.invalid'}}
+        def send():
+            return browser.post('/api/playback/event',headers={'X-API-Key':KEY},json=body)
+        assert send().json()['accepted'] and not send().json()['accepted']
+        assert len(rows)==1 and rows[0]['src_ms']==5200 and rows[0]['buffer_ms']==900
+        assert 'url' not in rows[0] and 'live_sample' not in journal.events[(attempt,'client-1')][2]
+        body['attempt_id']='sf-movie-attempt-2'
+        journal.begin('admin-local',{'provider':'movie'},body['attempt_id'],'p','tv')
+        assert send().json()['accepted'] and len(rows)==1
+        body['live_sample']['ready_state']=5
+        assert send().status_code==422
+
+
+def test_tv_mode_cannot_force_video_adaptation_on_a_movie():
+    with client() as browser:
+        app=browser.app
+        _fake_playback(app,'a'*32)
+        app.state.playback.settings.live_devices='*'
+        app.state.playback.settings.live_adaptation='*'
+        async def movie_path(source,position,duration,force,audio):
+            assert position==30000 and force
+            return {'offset_ms':position,'adapted':True}
+        app.state.media_tools.cast_path=movie_path
+        headers={'X-API-Key':KEY}
+        body={'source_id':'a'*32,'live_mode':'video','position_ms':30000,'force_adapted':True}
+        response=browser.post('/api/playback/start',json=body,headers=headers)
+        assert response.status_code==200 and not response.json().get('live')
+        assert browser.post('/api/playback/cast',json=body,headers=headers).json()['offset_ms']==30000
+
+
+def test_version_check_validates_identity_without_replacing_the_active_player():
+    with client() as connection:
+        state=connection.app.state
+        current,candidate='a'*32,'b'*32
+        headers={'X-API-Key':KEY}
+        _fake_playback(connection.app,current)
+        assert connection.post('/api/playback/start',json={'source_id':current},headers=headers).status_code==200
+        source=state.playback.source(candidate)
+        player=state.control.sources[current]
+        path='/api/playback/version/check'
+        data=dict(current_id=current,source_id=candidate,video_id=source['video_id'],fingerprint=source['fingerprint'])
+        assert connection.post(path,json=data).status_code in (401,403)
+        def check(**changes):
+            return connection.post(path,json={**data,**changes},headers=headers)
+        assert check().json()=={'available':True}
+        assert check(video_id='tt7654321').status_code==409
+        assert check(fingerprint='1'*32).status_code==409
+        assert check(current_id='x'*32).status_code==409
+        # La otra TV puede estar viendo el mismo capítulo de forma independiente.
+        other='c'*32
+        connection.portal.call(state.control.activate,'otra-tv',other,source)
+        assert check(current_id=other).status_code==409
+        assert check(source_id=other).status_code==410
+        assert state.control.actors['otra-tv']==other
+        assert check().status_code==200
+        connection.portal.call(state.control.stop,'otra-tv',other)
+        source['stream']['_probe_rejected']=True
+        assert check().json()['code']=='upstream_rejected'
+        state.control.revoke(player['actor'],candidate)
+        assert check().status_code==410
+        assert state.control.sources=={current:player}
+        assert state.control.actors[player['actor']]==current
+        connection.portal.call(state.control.stop,player['actor'],current)
+        source['stream']['_probe_rejected']=False
+        assert check(current_id=None,source_id='d'*32).status_code==200
+        assert not state.control.sources
+
+
+def test_tv_movie_platforms_and_series_indexes():
+    from app.catalog_es import editorial
+    with client() as browser:
+        films = browser.get('/tv/peliculas.json').json()
+        shows = browser.get('/tv/series.json').json()
+    for section, kind in [(shows, 'series'), (films, 'movie')]:
+        for row in list(section['groups'].values()) + section['covers']:
+            assert len(row) == len(set(row)) > 0
+            assert all(section['titles'][key].get('type', 'movie') == kind for key in row)
+        platforms = ['netflix', 'prime', 'hbo', 'disney', 'apple', 'paramount']
+        if kind == 'movie':
+            platforms += ['hulu', 'peacock']
+        ids = set()
+        for key in platforms:
+            group = section['groups'][key]
+            assert len(group) > 12 and ids.isdisjoint(group)
+            ids.update(group)
+    assert all(films['titles'][key]['description'] for row in films['covers'] for key in row)
+    assert 'tt16311594' in films['groups']['apple'] and 'tt6654210' in films['groups']['paramount']
+    assert 'tt11280740' in shows['groups']['apple'] and 'tt16358384' in shows['groups']['paramount']
+    # Evitar búsquedas en bloque de todos los originales durante la tanda mensual.
+    assert len(set(films['titles']) & editorial().keys()) < 300
+
+
+def test_tv_guide_requires_pairing_and_accepts_open_event(monkeypatch):
+    async def snapshot():
+        return {"now": 123, "channels": {}, "updating": True}
+
+    with client() as browser:
+        monkeypatch.setattr(browser.app.state.tv_guide, "snapshot", snapshot)
+        assert browser.get("/api/tv/guide").status_code == 401
+        headers = {"X-API-Key": KEY}
+        data = browser.get("/api/tv/guide", headers=headers).json()
+        assert data == {"now": 123, "channels": {}, "updating": True}
+        assert browser.post("/api/events", headers=headers, json={"event": "tv_guide_opened"}).status_code == 204

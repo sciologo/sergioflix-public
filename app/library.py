@@ -34,9 +34,11 @@ class Library:
             row=conn.execute('SELECT preferences FROM playback_progress WHERE video_id=%s',(video_id,)).fetchone()
         return row[0] if row else {}
 
-    def favorites(self):
+    def favorites(self, compact=False):
         with self.store.connect() as conn:
-            rows=conn.execute("SELECT c.data FROM library l JOIN content c ON c.id=l.content_id WHERE l.favorite ORDER BY l.updated_at DESC").fetchall()
+            rows=conn.execute("""SELECT CASE WHEN %s THEN c.data - 'episodes' ELSE c.data END
+                FROM library l JOIN content c ON c.id=l.content_id WHERE l.favorite
+                ORDER BY l.updated_at DESC""", (compact,)).fetchall()
         return [row[0] for row in rows]
 
     def favorite(self,content_id,enabled):
@@ -47,12 +49,13 @@ class Library:
                 ON CONFLICT(content_id) DO UPDATE SET favorite=EXCLUDED.favorite,updated_at=now()""",(content_id,enabled))
         return {"favorite":enabled}
 
-    def continuing(self):
+    def continuing(self, compact=False):
         with self.store.connect() as conn:
-            rows=conn.execute("""SELECT c.data,p.video_id,p.position_ms,p.duration_ms,p.updated_at,p.completed FROM
+            rows=conn.execute("""SELECT CASE WHEN %s THEN c.data - 'episodes' ELSE c.data END,
+                p.video_id,p.position_ms,p.duration_ms,p.updated_at,p.completed FROM
                 (SELECT DISTINCT ON(content_id) * FROM playback_progress
                  WHERE position_ms>0 ORDER BY content_id,updated_at DESC) p
-                JOIN content c ON c.id=p.content_id WHERE c.media_type<>'tv'""").fetchall()
+                JOIN content c ON c.id=p.content_id WHERE c.media_type<>'tv'""", (compact,)).fetchall()
         return [{**row[0],"video_id":row[1],"position_ms":row[2],"duration_ms":row[3],
                  "progress":watched_fraction(row[0],row[2],row[3])}
                 for row in sorted(rows,key=lambda r:r[4],reverse=True)
@@ -66,7 +69,8 @@ class Library:
         vista por haberla abierto.
         """
         with self.store.connect() as conn:
-            rows=conn.execute("""SELECT DISTINCT ON(p.content_id) p.content_id,p.position_ms,p.duration_ms,p.completed,c.data
+            rows=conn.execute("""SELECT DISTINCT ON(p.content_id) p.content_id,p.position_ms,p.duration_ms,p.completed,
+                jsonb_build_object('runtime', c.data->'runtime')
                 FROM playback_progress p JOIN content c ON c.id=p.content_id
                 WHERE p.position_ms>0 AND c.media_type<>'tv'
                 ORDER BY p.content_id,p.updated_at DESC""").fetchall()
@@ -95,6 +99,14 @@ class Library:
                 FROM playback_progress p JOIN content c ON c.id=p.content_id WHERE p.video_id=%s""",(video_id,)).fetchone()
         return 0 if not row or watched_fraction(row[3],row[0],row[1],row[2])>=1 else row[0]
 
+    def live_session(self, content_id, video_id, actor):
+        """Sesión válida para clientes anteriores, sin leer ni reservar progreso."""
+        session_id = 'live:' + secrets.token_urlsafe(24)
+        with self.store.connect() as conn:
+            conn.execute("""INSERT INTO playback_session(id,video_id,content_id,actor)
+                            VALUES (%s,%s,%s,%s)""", (session_id,video_id,content_id,actor))
+        return {'session_id':session_id, 'position_ms':0, 'preferences':{}}
+
     def session(self,content_id,video_id,actor):
         session_id=secrets.token_urlsafe(24)
         with self.store.connect() as conn:
@@ -112,6 +124,12 @@ class Library:
         return {"session_id":session_id,"position_ms":position,"preferences":row[4] if row else {}}
 
     def progress(self,session_id,sequence,position,duration,completed,actor,watched_ms=None,preferences=None):
+        if session_id.startswith('live:'):
+            # Acusar recibo solo al titular, sin actualizar la videoteca.
+            with self.store.connect() as conn:
+                valid = conn.execute("""SELECT 1 FROM playback_session WHERE id=%s AND actor=%s
+                                        AND expires_at>now()""", (session_id,actor)).fetchone()
+            return {'accepted':bool(valid)}
         if duration and position>duration+10000:
             raise ProviderError("invalid_progress","La posición excede la duración.",422)
         completed=bool(completed or (duration and position/duration>=COMPLETED_FRACTION))

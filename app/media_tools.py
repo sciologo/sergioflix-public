@@ -5,6 +5,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -87,7 +88,6 @@ async def bounded_lock(lock):
 
 def executable(name):
     found=next((ROOT/'tools').glob('*/bin/'+name+'.exe'),None)
-    # En otras instalaciones se pueden usar FFmpeg y FFprobe instalados en PATH.
     if not found: found=shutil.which(name)
     if not found: raise ProviderError('media_tools_missing','Faltan las herramientas de video de la videoteca.',503)
     return str(found)
@@ -167,7 +167,7 @@ def verify_audio_languages(info,original_languages):
             'Esta edición no contiene audio original ni español. Se intentará otra fuente.',422)
 
 
-def pick_audio(info,preferred_index=None):
+def pick_audio(info,preferred_index=None,episode_language=None):
     """La pista de audio con la que conviene convertir.
 
     Espanol si lo hay. Si no, la primera que no sea un doblaje de los que no queremos,
@@ -181,6 +181,13 @@ def pick_audio(info,preferred_index=None):
         return next((s for s in audio if s.get('index')==preferred_index),None)
 
     def idioma(track):return str((track.get('tags') or {}).get('language') or '').lower()
+
+    if episode_language and episode_language!='und':
+        match=next((s for s in audio if idioma(s)==episode_language),None)
+        language=AUDIO_CODES.get(episode_language.split('-')[0])
+        if not match and language:
+            match=next((s for s in audio if AUDIO_CODES.get(idioma(s).split('-')[0])==language),None)
+        if match:return match
 
     spanish=next((s for s in audio if idioma(s) in ('spa','es','es-es','es-mx','esp')),None)
     if spanish:return spanish
@@ -216,6 +223,17 @@ def native_hls(stream):
     return path.endswith('.m3u8') or 'mpegurl' in declared
 
 
+def live_ready(folder):
+    # FFmpeg publica el índice por cambio de nombre. Exigir tres fragmentos ya
+    # cerrados evita entregar a Tizen una ventana que aún no puede precargar.
+    try:
+        index=(folder/'index.m3u8').read_text(encoding='ascii')
+        parts=re.findall(r'(?m)^part[0-9]{6,9}\.ts$',index)
+        return len(parts)>=3 and all((folder/name).stat().st_size>=188 for name in parts[-3:])
+    except OSError:
+        return False
+
+
 class MediaTools:
     def __init__(self,settings,lookup=None):
         self.settings=settings
@@ -228,6 +246,8 @@ class MediaTools:
         self.audio_selections={}
         # Segundo del video en el que empieza cada conversión: adelantar = reconvertir desde ahí.
         self.offsets={}
+        self.origins = {}  # fuente -> (generación, origen en la línea original)
+        self.targets = {}
         self.lock=asyncio.Lock()
         # La selección de audio y la preparación deben corresponder a una sola operación.
         # Este candado por fuente no bloquea la entrega de fragmentos ni otras películas.
@@ -261,6 +281,7 @@ class MediaTools:
             if task.done() and self.probes.get(source_id) is task:self.probes.pop(source_id,None)
 
     async def _inspect(self,source_id):
+        started=time.monotonic()
         async with bounded_lock(self.limit):
             command=[executable('ffprobe'),'-v','error','-rw_timeout','120000000',
                 '-protocol_whitelist','http,tcp,crypto','-analyzeduration','5000000','-probesize','8000000',
@@ -286,6 +307,8 @@ class MediaTools:
                     raise ProviderError('video_invalid','Esta fuente no contiene un video válido. Se intentará otra.',422)
             except (ValueError,UnicodeError,json.JSONDecodeError):
                 raise ProviderError('video_invalid','Esta fuente no contiene un video válido. Se intentará otra.',422) from None
+            from app.observability import audit
+            audit('playback_probe_ready',elapsed_ms=round((time.monotonic()-started)*1000))
             return info
 
     async def original_stream(self,source_id):
@@ -301,13 +324,13 @@ class MediaTools:
         verify_audio_languages(info,source.get('original_languages'))
 
     async def cast_path(self,source_id,start_ms=0,expected_duration_ms=0,force_adapted=False,
-                        audio_stream_index=None):
+                        audio_stream_index=None,episode_language=None):
         lock=self.preparations.setdefault(source_id,asyncio.Lock())
         async with lock:
-            return await self._cast_path(source_id,start_ms,expected_duration_ms,force_adapted,audio_stream_index)
+            return await self._cast_path(source_id,start_ms,expected_duration_ms,force_adapted,audio_stream_index,episode_language)
 
     async def _cast_path(self,source_id,start_ms=0,expected_duration_ms=0,force_adapted=False,
-                        audio_stream_index=None):
+                        audio_stream_index=None,episode_language=None):
         """`start_ms` es el segundo del video que debe quedar al principio de la lista.
 
         Una fuente que necesita conversión solo se puede ver desde donde FFmpeg ya
@@ -327,20 +350,21 @@ class MediaTools:
                     'content_type':'application/vnd.apple.mpegurl','adapted':False,'offset_ms':0,'cast_verified':False}
             info=await self.inspect(source_id)
             verify_audio_languages(info,source['original_languages'])
-            chosen=pick_audio(info)
+            chosen=pick_audio(info,episode_language=episode_language)
             first=default_audio(info)
             if chosen is None or chosen is first:
                 return {'stream_url':f'http://{self.settings.lan_ip}:{self.settings.media_port}/media/{source_id}',
                     'content_type':'application/vnd.apple.mpegurl','adapted':False,'offset_ms':0,'cast_verified':False,
-                    'audio_tracks':audio_choices(info),'audio_stream_index':chosen.get('index') if chosen else None}
+                    'audio_tracks':audio_choices(info,chosen.get('index') if chosen else None),'audio_stream_index':chosen.get('index') if chosen else None}
         info=await self.inspect(source_id)
         await self.validate_source_audio(source_id,info)
         preferred=audio_stream_index if audio_stream_index is not None else self.audio_selections.get(source_id)
-        chosen=pick_audio(info,preferred)
+        chosen=pick_audio(info,preferred,episode_language)
         if audio_stream_index is not None and chosen is None:
             raise ProviderError('audio_track_not_found','Esa pista de audio ya no está disponible.',422)
         chosen_index=chosen.get('index') if chosen else None
         await self.select_audio(source_id,chosen_index)
+        self.targets[source_id] = max(0, int(start_ms))
         tracks=audio_choices(info,chosen_index)
         direct=cast_compatible(info) and 'mp4' in info.get('format',{}).get('format_name','')
         try:total=int(float(info.get('format',{}).get('duration',0))*1000)
@@ -360,7 +384,9 @@ class MediaTools:
                 'content_type':'video/mp4','adapted':False,'offset_ms':0,'duration_ms':total,'cast_verified':False,
                 'audio_tracks':tracks,'audio_stream_index':chosen_index}
         wanted=max(0,min(int(start_ms),max(0,total-15000) if total else int(start_ms)))
-        offset=await self.convert_from(source_id,wanted)
+        requested = await self.convert_from(source_id, wanted)
+        version = self.playlist_version(self.root / source_id)
+        offset = await self.timeline_origin(source_id, version, requested, info)
         playlist=(self.root/source_id/'index.m3u8').read_text()
         ready=sum(float(n) for n in re.findall(r'#EXTINF:([0-9.]+)',playlist))
         # Lo pedido puede caer dentro de lo ya convertido: entonces no se reconvierte, se
@@ -368,7 +394,6 @@ class MediaTools:
         # que ya incluye el recorte, así que la barra y los subtítulos siguen cuadrando.
         skip=max(0,wanted-offset)
         _,cut=self.cut_playlist(playlist,skip) if skip else (playlist,0)
-        version=self.playlist_version(self.root/source_id)
         from app.observability import audit
         audit('playback_prepared',target_ms=wanted,offset_ms=offset+cut,
               available_ms=int(ready*1000),conversion=version)
@@ -502,6 +527,40 @@ class MediaTools:
         try:return int((self.root/source_id/'offset').read_text())
         except (OSError,ValueError):return None
 
+    def _preroll(self, folder, requested):
+        """Al copiar H.264, -ss puede conservar el GOP anterior al primer audio convertido."""
+        part = folder / 'part000000.ts'
+        if not part.is_file():
+            return 0
+        try:
+            result = subprocess.run([executable('ffprobe'), '-v', 'error', '-protocol_whitelist', 'file',
+                '-f', 'mpegts', '-show_entries', 'stream=codec_type,start_time', '-of', 'json', str(part)],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=0.45,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            pts = {s['codec_type']: float(s['start_time']) for s in json.loads(result.stdout)['streams']
+                   if s.get('codec_type') in ('audio', 'video')}
+            delta = round((pts['audio'] - pts['video']) * 1000)
+            # Ignorar el retardo del códec, marcas imposibles y audio ausente.
+            return delta if 120 <= delta <= min(requested, 15000) else 0
+        except (OSError, subprocess.SubprocessError, ValueError, OverflowError, KeyError, ProviderError):
+            return 0
+
+    async def timeline_origin(self, source_id, version, requested, info):
+        cached = self.origins.get(source_id)
+        if cached and cached[0] == version:
+            return cached[1]
+        folder = self.root / source_id
+        delta = 0
+        if requested and cast_video_compatible(info):
+            delta = await asyncio.to_thread(self._preroll, folder, requested)
+            self.require_version(source_id, version)
+        origin = requested - delta
+        self.origins[source_id] = (version, origin)
+        if delta:
+            from app.observability import audit
+            audit('playback_preroll', target_ms=requested, offset_ms=origin, conversion=version)
+        return origin
+
     async def convert_from(self,source_id,offset):
         """Devuelve el punto en que empieza la lista disponible.
 
@@ -520,7 +579,11 @@ class MediaTools:
             # Nunca prometer escenas anteriores al material que existe. Una conversión
             # interrumpida tampoco puede reaprovecharse para recuperar el reproductor.
             available=self.converted_ms(source_id)
-            if not failed and current<=offset and (offset<current+available or (offset==current and source_id in self.jobs)):
+            # No ofrecer los segundos de imagen sin audio como zona reutilizable.
+            version = self.playlist_version(self.root / source_id)
+            cached = self.origins.get(source_id)
+            origin = cached[1] if cached and cached[0] == version else current
+            if not failed and current<=offset and (offset<origin+available or (offset==current and source_id in self.jobs)):
                 from app.observability import audit
                 audit('playback_conversion',target_ms=offset,offset_ms=current,reason='reuse')
                 await self.segment(source_id,'index.m3u8')
@@ -528,9 +591,85 @@ class MediaTools:
             await self.stop_conversion(source_id)
         from app.observability import audit
         audit('playback_conversion',target_ms=offset,offset_ms=offset,reason='rebuild')
+        self.origins.pop(source_id, None)
         self.offsets[source_id]=offset
         await self.segment(source_id,'index.m3u8')
         return offset
+
+    async def live_path(self,source_id,mode):
+        """HLS directo o ventana móvil independiente de las conversiones de películas."""
+        local=self.source_url(source_id)
+        base=f'http://{self.settings.lan_ip}:{self.settings.media_port}'
+        result={'content_type':'application/vnd.apple.mpegurl','offset_ms':0,
+                'adapted':mode!='direct','live_mode':mode,'cast_verified':False}
+        if mode=='direct':
+            return {**result,'stream_url':base+'/media/'+source_id}
+        async with bounded_lock(self.lock):
+            job=self.jobs.get(source_id)
+            if not job:
+                # Reservar capacidad para la videoteca. Nunca desalojar su conversión.
+                if len(self.jobs)>=MAX_JOBS or any(j.get('live') for j in self.jobs.values()):
+                    raise ProviderError('cast_busy','Hay otra adaptación en curso.',409)
+                if shutil.disk_usage(self.root).free<1024**3:
+                    raise ProviderError('disk_full','No hay espacio para adaptar la señal.',507)
+                temp=tempfile.TemporaryDirectory(prefix='directo-',dir=self.root,ignore_cleanup_errors=True)
+                folder=Path(temp.name)
+                filters='yadif=mode=send_frame:deint=interlaced'
+                if mode=='video720':
+                    filters+=",scale=-2:'min(720,ih)':flags=fast_bilinear"
+                # Fragmentos de video autónomos con GOP cerrado desde el primer cuadro.
+                video=['-c:v','copy'] if mode=='audio' else [
+                    '-vf',filters,'-c:v','libx264','-preset','superfast','-flags','+cgop',
+                    '-threads','2','-crf','18','-pix_fmt','yuv420p','-force_key_frames','expr:gte(t,n_forced*2)']
+                # FFmpeg solo lee el proxy local. La lista nunca crece con las horas de emisión.
+                command=[executable('ffmpeg'),'-nostdin','-hide_banner','-loglevel','error','-progress','pipe:1',
+                         '-protocol_whitelist','http,tcp,crypto','-rw_timeout','6000000',
+                         '-threads','2','-filter_threads','1','-analyzeduration','1500000','-probesize','3000000',
+                         # Una conexión ociosa del proxy puede vencer entre fragmentos de 5-6 s.
+                         # Solo cambia FFmpeg → loopback. El proxy conserva su pool por emisión.
+                         '-http_persistent','0','-live_start_index','-3',
+                         '-i',local,'-map','0:v:0','-map','0:a:0?',*video,
+                         '-c:a','aac','-ac','2','-b:a','160k','-sn','-f','hls','-hls_time','2',
+                         '-hls_list_size','6','-hls_delete_threshold','3',
+                         '-hls_flags','delete_segments+temp_file+omit_endlist',
+                         '-hls_segment_filename',str(folder/'part%06d.ts'),str(folder/'index.m3u8')]
+                process=await asyncio.create_subprocess_exec(*command,stdout=asyncio.subprocess.PIPE,
+                    # En Windows, la videoteca y la interfaz conservan prioridad bajo carga.
+                    stderr=asyncio.subprocess.DEVNULL,creationflags=(
+                        getattr(subprocess,'CREATE_NO_WINDOW',0) | getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)))
+                job={'process':process,'access':time.monotonic(),'seconds':0,'error':None,'live':temp,'mode':mode}
+                self.jobs[source_id]=job
+                job['monitor']=asyncio.create_task(self.monitor(job,{}))
+            elif job.get('mode')!=mode:
+                raise ProviderError('cast_busy','Vuelve a sintonizar el canal.',409)
+        try:
+            async with asyncio.timeout(11):
+                while True:
+                    if job['process'].returncode is not None:
+                        raise ProviderError('cast_conversion_failed','La emisión no se pudo adaptar.',502)
+                    if live_ready(Path(job['live'].name)):break
+                    await asyncio.sleep(.08)
+        except BaseException:
+            await self.release(source_id)
+            raise
+        return {**result,'stream_url':base+'/cast/'+source_id+'/index.m3u8'}
+
+    def live_segment(self,source_id,filename):
+        """Una petición atrasada jamás inicia una conversión de archivo."""
+        job=self.jobs.get(source_id)
+        if not job or not job.get('live') or job['process'].returncode is not None:
+            raise ProviderError('cast_expired','La señal ha terminado.',410)
+        if filename!='index.m3u8' and not re.fullmatch(r'part\d{6,9}\.ts',filename):
+            raise ProviderError('not_found','Fragmento no disponible.',404)
+        job['access']=time.monotonic()
+        file=Path(job['live'].name)/filename
+        try:
+            if filename=='index.m3u8':
+                return Response(file.read_bytes(),media_type='application/vnd.apple.mpegurl',
+                                headers={'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'})
+            return FragmentResponse(file)
+        except FileNotFoundError:
+            raise ProviderError('cast_expired','El fragmento ya no está en directo.',410) from None
 
     async def release(self,source_id):
         """Suelta el proceso de una conversión sin borrar lo que ya dejó en disco."""
@@ -542,6 +681,7 @@ class MediaTools:
             try:await asyncio.wait_for(job['process'].wait(),3)
             except TimeoutError:job['process'].kill();await job['process'].wait()
         if job.get('monitor'):await asyncio.gather(job['monitor'],return_exceptions=True)
+        if job.get('live'):await asyncio.to_thread(job['live'].cleanup)
 
     async def stop_conversion(self,source_id):
         """Detiene solo la conversión: la inspección y la fuente siguen sirviendo."""
@@ -604,6 +744,7 @@ class MediaTools:
         job['monitor']=asyncio.create_task(self.monitor(job,info))
 
     async def segment(self,source_id,filename,skip_ms=0,version=None):
+        launched=None
         if filename!='index.m3u8' and not re.fullmatch(r'part\d{6}\.ts',filename):
             raise ProviderError('not_found','Fragmento no disponible.',404)
         self.source_url(source_id)
@@ -641,13 +782,18 @@ class MediaTools:
             # minuto— los fragmentos del video que ya se está viendo tienen que salir igual.
             info=await self.inspect(source_id)
             from app.cache_cleanup import cleanup
+            from app.observability import audit
+            checking=time.monotonic()
             await asyncio.to_thread(cleanup,self.root,set(self.jobs)|set(self.offsets)|{source_id},12*1024**3)
+            audit('playback_cache_checked',elapsed_ms=round((time.monotonic()-checking)*1000))
             if shutil.disk_usage(self.root).free<12*1024**3:
                 raise ProviderError('disk_full','No hay espacio suficiente para preparar el video de la TV.',507)
             await self.recycle()
             async with bounded_lock(self.lock):
                 # Otra petición pudo crear el mismo trabajo mientras se inspeccionaba.
-                if source_id not in self.jobs:await self.launch(source_id,folder,info)
+                if source_id not in self.jobs:
+                    launched=time.monotonic()
+                    await self.launch(source_id,folder,info)
         job=self.jobs[source_id];job['access']=time.monotonic()
         file=folder/filename
         try:
@@ -658,6 +804,11 @@ class MediaTools:
                     ready=exists
                     if exists and filename=='index.m3u8':
                         playlist=file.read_text()
+                        # Medir la primera publicación sin reducir la reserva ni añadir esperas.
+                        if launched is not None and '#EXTINF:' in playlist:
+                            audit('playback_first_segment',elapsed_ms=round((time.monotonic()-launched)*1000),
+                                  conversion=self.playlist_version(folder))
+                            launched=None
                         ready=playlist.count('#EXTINF:')>=SEGMENT_WARMUP or '#EXT-X-ENDLIST' in playlist
                     if job['process'].returncode is not None and job.get('monitor'):
                         await job['monitor']
@@ -687,6 +838,8 @@ class MediaTools:
         tasks=list(self.probes.values())
         for task in tasks:task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
+        for key in list(self.jobs):
+            if self.jobs[key].get('live'):await self.release(key)
         for job in self.jobs.values():
             if job['process'].returncode is None:job['process'].terminate();await job['process'].wait()
         await asyncio.gather(*(j['monitor'] for j in self.jobs.values() if 'monitor' in j),return_exceptions=True)
@@ -712,7 +865,9 @@ class MediaTools:
         if task and not task.done():
             task.cancel();await asyncio.gather(task,return_exceptions=True)
         self.offsets.pop(source_id,None)
+        self.origins.pop(source_id, None)
         self.audio_selections.pop(source_id,None)
+        self.targets.pop(source_id, None)
         await self.release(source_id)
         self.preparations.pop(source_id,None)
         # La inspección se conserva: describe el archivo, no la sesión, y volver a abrir

@@ -16,10 +16,10 @@ import pysubs2
 from ffsubsync.aligners import FFTAligner, MaxScoreAligner
 from ffsubsync.speech_transformers import VideoSpeechTransformer, make_subtitle_speech_pipeline
 
-RATE = 100
+from app.subtitle_match import RATE, window_match
+
 WINDOW = 20
 MAX_OFFSET = 120
-MIN_CORRELATION = 0.30
 MAX_RESIDUAL = 1.5
 
 
@@ -98,35 +98,6 @@ def speech_signal(subtitles, scale, offset, length):
         if end > start:
             signal[start:min(length, end, start + 10 * RATE)] = 1
     return signal
-
-
-def window_match(signal, start, voice, radius=12):
-    """Correlación normalizada: una ventana hablada no gana solo por tener más texto."""
-    n, margin = len(voice), int(radius * RATE)
-    if n < (WINDOW - 2) * RATE or not 0.08 < np.mean(voice) < 0.92:
-        raise ValueError("insufficient_dialogue")
-    low = start * RATE - margin
-    candidate = signal[low: start * RATE + n + margin]
-    if low < 0 or len(candidate) != n + 2 * margin:
-        raise ValueError("incomplete_subtitle_sample")
-    centered = voice - np.mean(voice)
-    size = 1 << (len(candidate) + n - 2).bit_length()
-    convolution = np.fft.irfft(
-        np.fft.rfft(candidate, size) * np.fft.rfft(centered[::-1], size), size
-    )[n - 1:len(candidate)]
-    cumulative = np.r_[0, np.cumsum(candidate)]
-    sums = cumulative[n:] - cumulative[:-n]
-    variance = np.maximum(0, sums - sums * sums / n)
-    denominator = np.sqrt(variance * np.sum(centered ** 2))
-    scores = np.divide(convolution, denominator, out=np.full_like(convolution, -1), where=denominator > 0)
-    best = int(np.argmax(scores))
-    # Exige un pico distinguible de otras frases, además de una puntuación positiva.
-    other = scores.copy()
-    other[max(0, best - RATE):best + RATE + 1] = -1
-    confidence = float(scores[best])
-    if confidence < MIN_CORRELATION or confidence - float(np.max(other)) < 0.04:
-        raise ValueError("ambiguous_dialogue_match")
-    return (best - margin) / RATE, confidence
 
 
 def align(subtitles, input_path, reference, samples):
