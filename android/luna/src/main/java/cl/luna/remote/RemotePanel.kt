@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.text.InputType
@@ -72,27 +73,19 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     }
     val more = icon(R.drawable.ic_more,"Opciones")
     val wifi = icon(R.drawable.ic_wifi,"Comprobar WiFi de la TV")
-    private fun target(name: String, logo: Int) = label(14).apply {
-        text = name
-        setTypeface(typeface,Typeface.BOLD)
-        setCompoundDrawablesWithIntrinsicBounds(logo,0,0,0)
-        compoundDrawablePadding = dp(5)
-        gravity = Gravity.CENTER
-        isSingleLine = true
-        setPadding(dp(8),0,dp(8),0)
-    }
-    val sergio = target("SergioFlix IA",R.drawable.ic_sergio)
-    val youtube = target("YouTube",R.drawable.ic_youtube)
+    val sergio = icon(R.drawable.ic_sergio,"SergioFlix IA")
+    val youtube = icon(R.drawable.ic_youtube,"YouTube")
 
     fun destination(isSergio: Boolean, isYoutube: Boolean) {
         for (view in listOf(sergio,youtube)) {
             val active = if (view === sergio) isSergio else isYoutube
             view.isSelected = active
-            view.setTextColor(if (active) Color.WHITE else muted)
-            view.alpha = if (active) 1f else .72f
+            view.alpha = if (active) 1f else .6f
+            // El fondo es compacto, pero cada icono conserva 48 dp de zona táctil.
+            val thumb = shape(if (active) 0xff414147.toInt() else 0,18,if (active) 0x36ffffff else 0)
             view.background = RippleDrawable(ColorStateList.valueOf(0x44ffffff),
-                shape(if (active) 0xff39393f.toInt() else 0,24,if (active) 0x44ffffff else 0),
-                shape(Color.WHITE,24))
+                InsetDrawable(thumb,dp(3),dp(9),dp(3),dp(9)),
+                InsetDrawable(shape(Color.WHITE,18),dp(3),dp(9),dp(3),dp(9)))
         }
         val name = if (isSergio) "SergioFlix IA" else if (isYoutube) "YouTube" else "la TV"
         text.hint = if (isSergio) name else "Buscar en $name"
@@ -131,7 +124,12 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     )
     private val deck = FrameLayout(context)
     private val head = row(56)
-    val destinations = row(48)
+    private val moon = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        setImageResource(R.drawable.ic_moon)
+        setColorFilter(red)
+    }
+    val destinations = LinearLayout(context)
     private val field = row(64)
     private val hint = label(13)
     private val actions: LinearLayout
@@ -141,19 +139,15 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
         setBackgroundColor(dark)
         isVerticalScrollBarEnabled = false
         addView(column,LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL))
-        head.item(ImageView(context).apply {
-            scaleType = ImageView.ScaleType.CENTER
-            setImageResource(R.drawable.ic_moon)
-            setColorFilter(red)
-        },48)
+        head.item(moon,32)
         head.item(state)
+        head.item(destinations,96,48)
         head.item(wifi,48,48)
         head.item(more,48)
-        destinations.background = shape(0xff19191d.toInt(),26)
-        destinations.setPadding(dp(4),dp(4),dp(4),dp(4))
+        destinations.background = InsetDrawable(shape(0xff1e1e22.toInt(),18),0,dp(6),0,dp(6))
+        destinations.setPadding(0,0,0,0)
         destinations.item(youtube)
         destinations.item(sergio)
-        (destinations.layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8)
         field.background = shape(0xff19191d.toInt(),24,0x36ffffff)
         field.setPadding(dp(4),0,dp(7),0)
         field.item(keyboard,48)
@@ -203,8 +197,8 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val availableWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom -
-            (if (destinations.visibility == VISIBLE) dp(56) else 0)
+        val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
+        moon.visibility = if (availableWidth < dp(350) && destinations.visibility == VISIBLE) GONE else VISIBLE
         val compact = height < dp(610)
         column.layoutParams.width = minOf(availableWidth,dp(438))
         // Reservar el espacio de escritura antes de calcular el tamaño del mando.

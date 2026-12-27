@@ -1,4 +1,4 @@
-# Luna Remote 0.11 | Mando WiFi y Bluetooth
+# Luna Remote 0.12 | Mando WiFi y Bluetooth
 
 ## WiFi y SergioFlix IA
 
@@ -6,7 +6,8 @@ El icono WiFi verde indica que el MU6100 respondió en la red local. Se actualiz
 cada 15 segundos con Luna en primer plano. Tócalo para reconectar o abrir los
 ajustes de red si no responde. Las flechas, OK y el mouse siguen usando Bluetooth.
 
-El selector **YouTube | SergioFlix IA** dirige la lupa y el dictado. Luna recuerda
+En la barra superior, toca el ícono de **YouTube** o la **S de SergioFlix IA**
+para dirigir la lupa y el dictado. El fondo resalta el destino activo. Luna recuerda
 la elección al cerrarse. Cambiar el destino conserva el borrador. Solo al buscar
 se abre la aplicación seleccionada en el MU6100. Cambiar a mouse conserva el
 destino. Si prefieres escribir en el navegador por Bluetooth usa **⋯ → Escritura**.
