@@ -3,3 +3,5 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = "Videoteca"
 include(":app")
 
+// El mando tiene su propio certificado y se compila solo bajo pedido.
+if (providers.gradleProperty("luna").isPresent) include(":luna")

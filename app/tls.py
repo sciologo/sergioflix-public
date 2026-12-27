@@ -10,8 +10,7 @@ from cryptography.x509.oid import NameOID
 from app.settings import ROOT
 
 
-def generate(host_ip):
-    directory=ROOT / 'private'
+def generate(host_ip, directory=ROOT / 'private'):
     directory.mkdir(exist_ok=True)
     cert_path,key_path=directory/'server.crt',directory/'server.key'
     if cert_path.exists() or key_path.exists():
