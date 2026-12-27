@@ -115,12 +115,16 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
         hint = "Buscar en la TV"
         setHintTextColor(muted)
         setTextColor(Color.WHITE)
-        textSize = 21f
+        textSize = 16f
         setTypeface(typeface,Typeface.BOLD)
         setPadding(dp(8),0,dp(6),0)
         background = null
         isSingleLine = true
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // Una sola consulta para el teclado (Buscar), con dos líneas visuales dentro de la barra.
+        setHorizontallyScrolling(false)
+        maxLines = 2
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
         imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI
         isSaveEnabled = false

@@ -62,8 +62,8 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.17"
+        versionCode = 18
+        versionName = "0.18"
         resValue("string","frame_pin",framePin)
         resValue("string","sergio_url",if (sergioCert) "https://${config["host"]}:8443/api/" else "")
         resValue("string","mu_ip",muIp)
