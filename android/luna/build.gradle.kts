@@ -45,8 +45,8 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12"
+        versionCode = 13
+        versionName = "0.13"
         resValue("string","sergio_url",if (sergioCert) "https://${config["host"]}:8443/api/" else "")
         resValue("string","youtube_ip",youtubeIp)
         resValue("string", "server", "https://${config["host"]}:8743")

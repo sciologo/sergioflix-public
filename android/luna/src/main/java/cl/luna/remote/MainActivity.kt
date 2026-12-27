@@ -156,6 +156,12 @@ class MainActivity : Activity() {
     private fun liveEnabled() = !sergio && inputMode.sendChanges
     private fun networkSearch() = sergio || directSearch()
 
+    // YouTube acepta Enter, pero ignora el clic del mouse. El mouse sigue
+    // disponible para el navegador hasta volver a navegar en YouTube.
+    private fun restoreYoutubeOk() {
+        if (!sergio && youtube() && !pad.tvMode) ui.showMode(true)
+    }
+
     private fun selectSergio(enabled: Boolean) {
         detach()
         sergio = enabled
@@ -163,6 +169,7 @@ class MainActivity : Activity() {
         prefs.edit().putBoolean("sergio",enabled).putBoolean("directSearch",true)
             .putString("inputMode",inputMode.name).apply()
         ui.destination(enabled,!enabled)
+        restoreYoutubeOk()
         message.text = instructions()
     }
 
@@ -362,6 +369,7 @@ class MainActivity : Activity() {
             if (streaming && code == Hid.ENTER && !live.submit) search()
             return
         }
+        if (code in 79..82) restoreYoutubeOk()
         hideKeyboard()
         if (attached) detach(clear = true)
         write(listOf(Hid.key(code)))
@@ -432,6 +440,7 @@ class MainActivity : Activity() {
     // No limpiar el borrador. La siguiente petición sustituye la búsqueda completa.
     private fun searchOnWifi(query: String) {
         hideKeyboard()
+        restoreYoutubeOk()
         pad.release()
         sending = true
         val useSergio = sergio
@@ -653,6 +662,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        restoreYoutubeOk()
         tvConnection.start()
         if (!pairing && remote == null && prefs.contains("host") && btPermissions.all {
                 checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin(false)

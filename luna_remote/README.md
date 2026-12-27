@@ -1,4 +1,4 @@
-# Luna Remote 0.12 | Mando WiFi y Bluetooth
+# Luna Remote 0.13 | Mando WiFi y Bluetooth
 
 ## WiFi y SergioFlix IA
 
@@ -103,9 +103,11 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
 4. Desliza el dedo por el centro para mover la selección o usa las flechas.
    Toca **OK** para elegir. Mantén el centro pulsado para volver o usa la flecha
    curva. En YouTube deja activo el modo de flechas si no aparece el puntero.
-5. Al actualizar desde 0.5 se inicia en **YouTube** con **OK**, aunque antes se
-   usara el mouse. Si el centro dice **Clic**, toca el icono de TV para volver
-   a YouTube. El cambio es manual. Luna no sabe qué aplicación está en pantalla.
+5. Con **YouTube** seleccionado, Luna vuelve a **OK** al abrir el mando, tocar
+   el selector de YouTube, buscar por WiFi o pulsar una flecha. También puedes
+   pasar de **Clic** a **OK** tocando el icono de TV a la derecha del micrófono.
+   El mouse sigue disponible para el navegador. Para buscar por teclado Bluetooth,
+   sigue estos pasos.
    Abre **Buscar** en la TV y espera a que el campo esté vacío y tenga el foco.
    Escribe y corrige en el celular. La lupa envía el texto y confirma con Enter.
    El MU6100 puede interpretar Backspace como Volver. Este perfil no transmite
