@@ -1,4 +1,4 @@
-# Luna Remote 0.8 | Teclado y mouse Bluetooth
+# Luna Remote 0.9 | Teclado y mouse Bluetooth
 
 ## Buscar directamente en YouTube del MU6100
 
@@ -7,7 +7,20 @@ elige **⋯ → Escritura → YouTube**. El mensaje debe indicar **MU6100 por Wi
 Escribe o dicta, toca la lupa y revisa los resultados. Edita la frase en el celular
 y vuelve a tocar la lupa para sustituir la consulta completa. No hace falta
 vaciar el campo de la TV, mover la selección, usar Bluetooth ni encender el PC.
-**Buscar al dictar** envía el resultado final sin pulsar la lupa si está activado.
+Para dictar, toca una vez el botón rojo, espera la ventana de voz de Android
+y di la consulta. Desde 0.9 la búsqueda por voz en el MU6100 por WiFi se
+confirma automáticamente al recibir la frase final. Para revisarla primero,
+desactiva **⋯ → Buscar al dictar**. La preferencia de WiFi es independiente
+de Enter por Bluetooth. La ventana del sistema puede pausar temporalmente
+el mando Bluetooth mientras Android reconoce la voz.
+
+Si no se abre el dictado del sistema, mantén pulsado el micrófono de Luna.
+El dictado integrado solicita el permiso de audio del teléfono y muestra
+«Habla ahora» cuando el servicio está preparado. Android debe disponer de un
+servicio de reconocimiento de voz compatible con español de Chile. Puede
+requerir Internet. Si falta, Luna ofrece abrir el teclado del celular.
+Luna no guarda el audio ni registra la transcripción. Cancelar no inicia
+una búsqueda y los resultados parciales nunca se envían al televisor.
 
 La búsqueda usa DIAL directamente desde Android. Solo se habilita al compilar con
 un único UN55MU6100 en la configuración privada y una IP local válida. Reserva
@@ -61,7 +74,7 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
    El MU6100 puede interpretar Backspace como Volver. Este perfil no transmite
    las correcciones ni ofrece el borrado remoto. Si ya hay texto en la TV,
    usa las flechas y **OK** sobre Borrar en el teclado de YouTube.
-6. **Dictar** pide permiso de micrófono. En YouTube revisa el dictado y toca
+6. En el modo Bluetooth, **Dictar** pide permiso de micrófono. Revisa la frase y toca
    la lupa o activa **Buscar al dictar** en **⋯** para enviar y confirmar
    automáticamente. El reconocedor del sistema usa es-CL y puede requerir Internet.
    Sin conexión queda un borrador. El botón rojo permite detener el envío o dictado.

@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.*
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +25,8 @@ class MainActivity : Activity() {
     private val adapter by lazy { getSystemService(BluetoothManager::class.java)?.adapter }
     private var remote: BluetoothRemote? = null
     private var speech: Dictation? = null
+    private var voicePrompt: AlertDialog? = null
+    private val voiceRequest = 4
     private var connected = false
     private var sending = false
     private var connecting = false
@@ -101,6 +105,11 @@ class MainActivity : Activity() {
                 else -> dictate()
             }
         }
+        // El reconocimiento integrado también se puede abrir sin cambiar de actividad.
+        ui.mic.setOnLongClickListener {
+            if (!sending && speech == null) dictateInline()
+            true
+        }
         ui.search.setOnClickListener { search() }
         text.setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_SEARCH ||
@@ -140,7 +149,9 @@ class MainActivity : Activity() {
         message.text = instructions()
     }
 
-    private fun autoEnter() = prefs.getBoolean("enter",false)
+    // El ritmo YouTube puede desactivar Enter en un teclado físico. DIAL no usa Enter.
+    private fun voicePreference() = if (directSearch()) "wifiVoiceSearch" else "enter"
+    private fun autoEnter() = prefs.getBoolean(voicePreference(),directSearch())
 
     private fun instructions() = when {
         directSearch() -> "YouTube · MU6100 por WiFi · Toca la lupa"
@@ -215,7 +226,8 @@ class MainActivity : Activity() {
             message.text = "Usa la misma distribución que en la TV"
         }
         items["Buscar al dictar · " + if (autoEnter()) "Sí" else "No"] = {
-            prefs.edit().putBoolean("enter", !autoEnter()).apply()
+            prefs.edit().putBoolean(voicePreference(), !autoEnter()).apply()
+            message.text = if (autoEnter()) "Buscar al dictar activado" else "Revisa el dictado antes de buscar"
         }
         if (connected) {
             if (!liveEnabled() && !directSearch()) items["Escribir frase sin buscar"] = { transmit(false) }
@@ -458,8 +470,7 @@ class MainActivity : Activity() {
         wifiSearch?.interrupt()
         wifiSearch = null
         val cancelDictation = speech != null && connected
-        speech?.cancel()
-        speech = null
+        closeVoice()
         pad.release()
         remote?.stop()
         val interrupted = sending
@@ -471,46 +482,98 @@ class MainActivity : Activity() {
     }
 
     private fun dictate() {
+        hideKeyboard()
+        Log.i("Luna","Solicitud de dictado")
+        // El diálogo nativo es visible incluso si no hay un RecognitionService
+        // disponible para Luna. Solo Android captura audio en este recorrido.
+        if (directSearch()) {
+            try {
+                startActivityForResult(Dictation.request(),voiceRequest)
+                return
+            } catch (_: ActivityNotFoundException) {
+                Log.i("Luna","Sin actividad de voz del sistema")
+            } catch (_: SecurityException) {
+                Log.i("Luna","Dictado del sistema no disponible")
+            }
+        }
+        dictateInline()
+    }
+
+    private fun closeVoice() {
+        voicePrompt?.dismiss()
+        voicePrompt = null
+        speech?.cancel()
+        speech = null
+    }
+
+    private fun voiceError(reason: String, permission: Boolean = false) {
+        if (isFinishing || isDestroyed) return
+        message.text = reason
+        voicePrompt?.dismiss()
+        voicePrompt = AlertDialog.Builder(this).setTitle("Dictado de voz")
+            .setMessage(reason)
+            .setNegativeButton("Cerrar",null)
+            .setNeutralButton("Teclado") { _,_ -> ui.keyboard.performClick() }
+            .apply {
+                if (permission) setPositiveButton("Permisos") { _,_ ->
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:$packageName")))
+                }
+                else setPositiveButton("Reintentar") { _,_ -> dictate() }
+            }.show()
+    }
+
+    private fun dictateInline() {
+        if (sending || speech != null) return
+        hideKeyboard()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),2)
             return
         }
-        if (sending) return
-        hideKeyboard()
         val host = remote?.device
-        speech = Dictation(this) { phrase, error ->
-            speech?.cancel()
-            speech = null
+        voicePrompt = AlertDialog.Builder(this).setTitle("Dictar")
+            .setMessage("Preparando el micrófono…")
+            .setNegativeButton("Cancelar") { _,_ -> stopInput() }
+            .setOnCancelListener { stopInput() }.show()
+        speech = Dictation(this, { voicePrompt?.setMessage(it) }) { phrase, error ->
+            closeVoice()
             refresh()
-            if (phrase.isNullOrBlank()) message.text = error
-            else if (phrase.length > 200) message.text = "La frase supera los 200 caracteres. Dicta una más corta."
-            else {
-                setDraft(phrase)
-                if (directSearch()) {
-                    if (autoEnter()) searchOnWifi(phrase)
-                    else message.text = "MU6100 · Revisa el dictado y toca la lupa"
-                } else if (host != null && remote?.device == host) {
-                    when {
-                        liveEnabled() -> stream(phrase,autoEnter())
-                        youtube() && !autoEnter() -> message.text = "Revisa el dictado y toca la lupa"
-                        else -> transmit(autoEnter())
-                    }
-                } else {
-                    detach()
-                    message.text = "Borrador listo · Conecta la TV y toca la lupa"
-                }
-            }
+            if (phrase.isNullOrBlank()) voiceError(error)
+            else acceptVoice(phrase,host)
         }
-        message.text = "Escuchando…"
         refresh()
         speech?.start()
+    }
+
+    private fun acceptVoice(phrase: String, host: BluetoothDevice?) {
+        if (phrase.isBlank() || phrase.length > 200 || phrase.any { it.isISOControl() }) {
+            voiceError("Usa una frase de hasta 200 caracteres.")
+            return
+        }
+        if (sending || speech != null) return
+        Log.i("Luna","Dictado final recibido")
+        setDraft(phrase)
+        if (directSearch()) {
+            if (autoEnter()) search()
+            else message.text = "MU6100 · Revisa el dictado y toca la lupa"
+        } else if (host != null && remote?.device == host) {
+            when {
+                liveEnabled() -> stream(phrase,autoEnter())
+                youtube() && !autoEnter() -> message.text = "Revisa el dictado y toca la lupa"
+                else -> transmit(autoEnter())
+            }
+        } else {
+            detach()
+            message.text = "Borrador listo · Conecta la TV y toca la lupa"
+        }
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (results.isEmpty() || results.any { it != PackageManager.PERMISSION_GRANTED }) {
-            message.text = "Permiso denegado. Puedes activarlo en Ajustes de Android."
-        } else if (code == 1) begin(true) else if (code == 2) dictate()
+            if (code == 2) voiceError("Para dictar en Luna, permite el micrófono en los ajustes de la app.",true)
+            else message.text = "Permiso denegado. Puedes activarlo en Ajustes de Android."
+        } else if (code == 1) begin(true) else if (code == 2) dictateInline()
     }
 
     override fun onStart() {
@@ -535,7 +598,10 @@ class MainActivity : Activity() {
         }
         remote?.close()
         connecting = choose
-        remote = BluetoothRemote(this,bluetooth,{ state.text = "Conectar Bluetooth"; message.text = it }, {
+        remote = BluetoothRemote(this,bluetooth,{
+            state.text = "Conectar Bluetooth"
+            if (wifiSearch == null && speech == null) message.text = it
+        }, {
             val saved = bluetooth.bondedDevices.firstOrNull { it.address == prefs.getString("host",null) }
             if (connecting || saved == null) chooseHost(bluetooth)
             else remote?.connect(saved)
@@ -544,11 +610,13 @@ class MainActivity : Activity() {
             connected = true
             prefs.edit().putString("host",device.address).apply()
             state.text = "●  ${device.name ?: "TV Bluetooth"}"
-            message.text = instructions()
+            if (wifiSearch == null && speech == null) message.text = instructions()
             refresh()
         }, {
             connected = false
-            stopInput()
+            // La conexión HID puede cambiar al regresar del diálogo de Android.
+            if (wifiSearch != null || (directSearch() && speech != null)) refresh()
+            else stopInput()
         })
         remote?.start()
     }
@@ -577,6 +645,16 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(code: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(code,resultCode,data)
+        if (code == voiceRequest) {
+            if (resultCode == RESULT_CANCELED) {
+                message.text = "Dictado cancelado · Mantén pulsado el micrófono para dictar en Luna"
+                return
+            }
+            val phrase = Dictation.finalText(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS))
+            if (resultCode == RESULT_OK && phrase != null) acceptVoice(phrase,null)
+            else voiceError("Android no devolvió una frase. Mantén pulsado el micrófono para dictar en Luna.")
+            return
+        }
         if (code == 3) {
             pairing = false
             if (!connected) state.text = if (resultCode > 0)
