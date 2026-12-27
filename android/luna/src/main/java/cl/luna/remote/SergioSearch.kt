@@ -39,15 +39,15 @@ internal class SergioSearch(private val base: String, private val prefs: SharedP
         return true
     }
 
-    fun send(ip: String, query: String): String {
+    fun send(tv: TvTarget, query: String): String {
         val phrase = query.trim()
         if (phrase.length !in 2..200 || phrase.any { it.isISOControl() })
             return "Usa entre 2 y 200 caracteres."
         val token = key ?: return "Toca la S para vincular SergioFlix."
-        if (!SamsungTv.open(ip,youtube = false)) return "No se pudo abrir SergioFlix en el MU6100."
-        val data = JSONObject().put("target",ip).put("prompt",phrase)
+        if (!SamsungTv.open(tv,youtube = false)) return "No se pudo abrir SergioFlix en ${tv.name}."
+        val data = JSONObject().put("target",tv.ip).put("prompt",phrase)
         return when (post("luna/buscar",data,token).first) {
-            204 -> "SergioFlix · Consulta recibida en la TV"
+            204 -> "SergioFlix · Consulta recibida en ${tv.name}"
             401 -> {
                 prefs.edit().remove("sergioKey").apply()
                 "Vuelve a vincular SergioFlix con la lupa."

@@ -1,17 +1,25 @@
-# Luna Remote 0.14 | Mando WiFi y Bluetooth
+# Luna Remote 0.15 | Mando WiFi y Bluetooth
 
 El ícono S Play Esencial identifica a Luna Remote en Android y en la cabecera del mando.
 
 ## WiFi y SergioFlix IA
 
-El icono WiFi verde indica que el MU6100 respondió en la red local. Se actualiza
-cada 15 segundos con Luna en primer plano. Tócalo para reconectar o abrir los
-ajustes de red si no responde. Las flechas, OK y el mouse siguen usando Bluetooth.
+Toca **WiFi** en la cabecera y elige **MU6100 · 55″** o **The Frame · 43″**.
+El indicador verde significa que el modelo elegido respondió. Se actualiza cada
+15 segundos con la app en primer plano. Selecciona **Reconectar** para comprobarlo
+de inmediato. Luna conserva tu elección incluso si apagas la TV. La actualización
+mantiene el MU6100 como destino inicial cuando están configuradas ambas TV.
+
+Las búsquedas de voz y texto, el volumen y el silencio por WiFi se dirigen a la
+pantalla elegida. Para las flechas, OK y el mouse, toca **Conectar Bluetooth**
+y vincula el teléfono con el televisor elegido como teclado la primera vez.
+Al cambiar de pantalla, Luna suelta el enlace anterior y recupera el de la nueva
+TV si ya lo conoce. Los vínculos se guardan por separado.
 
 En la barra superior, toca el ícono de **YouTube** o la **S de SergioFlix IA**
 para dirigir la lupa y el dictado. El fondo resalta el destino activo. Luna recuerda
 la elección al cerrarse. Cambiar el destino conserva el borrador. Solo al buscar
-se abre la aplicación seleccionada en el MU6100. Cambiar a mouse conserva el
+se abre la aplicación seleccionada en esa TV. Cambiar a mouse conserva el
 destino. Si prefieres escribir en el navegador por Bluetooth usa **⋯ → Escritura**.
 
 Para usar SergioFlix por primera vez genera
@@ -20,34 +28,34 @@ código para el televisor** y escríbelo en Luna. Es de un solo uso y dura cinco
 minutos. Si vuelves a abrir el diálogo necesitarás un código vigente.
 
 La TV debe estar encendida, con SergioFlix instalado y vinculado, y el servidor
-del PC debe tener su asistente configurado. Luna abre SergioFlix en el MU6100
+del PC debe tener su asistente configurado. Luna abre SergioFlix en la TV elegida
 al enviar. El mensaje de recepción confirma que la TV inició la consulta.
 El resultado de la IA aparece en la TV. Una película en curso puede pausarse.
 
 ### Activar la integración en una instalación doméstica
 
-1. En el servidor, guarda la IPv4 local del MU6100 en `private/luna-tv.ip`
+1. En el servidor, guarda las IPv4 locales en `private/luna-tv.ip`, una por línea,
    y reinicia el servicio. Actualiza también la carpeta `tv/` y vuelve a abrir
    SergioFlix en Tizen. Sin ese archivo las rutas de Luna quedan desactivadas.
 2. Antes de compilar, copia solo el certificado público `private/server.crt` a
    `private/luna/android-res/raw/sergio_server.crt`. El host de Luna debe ser
    el del servidor HTTPS de SergioFlix en el puerto 8443. Sin ese certificado
    se oculta la S. El APK personal y las direcciones locales quedan fuera de Git.
-3. El servidor usa un único proceso para HTTPS y HTTP local. Solo la TV indicada
+3. El servidor usa un único proceso para HTTPS y HTTP local. Solo la TV de destino
    y autenticada puede recoger la consulta. Se mantiene en memoria hasta recibir
    confirmación o durante 20 segundos. Una espera anterior de la TV se invalida
    al volver del segundo plano. El teléfono conserva su clave en datos privados.
 
-## Buscar directamente en YouTube del MU6100
+## Buscar directamente en YouTube
 
-Con el celular y el UN55MU6100 en la misma red doméstica, selecciona **YouTube**.
+Con el celular y la TV en la misma red doméstica, selecciona **YouTube**.
 En una instalación sin selector, elige **⋯ → Escritura → YouTube** y activa
-la búsqueda por WiFi. El mensaje debe indicar **MU6100 por WiFi**.
+la búsqueda por WiFi. El mensaje debe indicar el nombre de la TV y **por WiFi**.
 Escribe o dicta, toca la lupa y revisa los resultados. Edita la frase en el celular
 y vuelve a tocar la lupa para sustituir la consulta completa. No hace falta
 vaciar el campo de la TV, mover la selección, usar Bluetooth ni encender el PC.
 Para dictar, toca una vez el botón rojo, espera la ventana de voz de Android
-y di la consulta. Desde 0.9 la búsqueda por voz en el MU6100 por WiFi se
+y di la consulta. Desde 0.9 la búsqueda por voz mediante WiFi se
 confirma automáticamente al recibir la frase final. Para revisarla primero,
 desactiva **⋯ → Buscar al dictar**. La preferencia de WiFi es independiente
 de Enter por Bluetooth. La ventana del sistema puede pausar temporalmente
@@ -62,26 +70,27 @@ Luna no guarda el audio ni registra la transcripción. Cancelar no inicia
 una búsqueda y los resultados parciales nunca se envían al televisor.
 
 La búsqueda usa DIAL directamente desde Android. Solo se habilita al compilar con
-un único UN55MU6100 en la configuración privada y una IP local válida. Reserva
-su IP en el router. La dirección está en el APK. DIAL usa HTTP local sin cifrado
-en esa dirección, por lo que solo debe usarse en la red doméstica de confianza.
+una entrada por modelo compatible en `private/luna/config.json` (UN55MU6100 o
+QN43LS03AAGXZS). Asigna a cada uno una IPv4 local distinta y resérvala en el
+router. Las direcciones están en el APK. DIAL usa HTTP local sin cifrado
+en esas direcciones, por lo que solo debe usarse en la red doméstica de confianza.
 Antes del envío, Luna comprueba el modelo y que YouTube esté visible. Una respuesta
 positiva indica que el receptor aceptó el pedido. El mando no puede leer la pantalla.
-No hay reenvío por teclado si falla la red. El destino WiFi es el MU6100 aunque el
-mando Bluetooth se conecte a otro equipo. En **⋯ → Búsqueda** puedes volver al
+No hay reenvío por teclado si falla la red. La selección de pantalla es independiente
+del selector de aplicaciones. En **⋯ → Búsqueda** puedes volver al
 teclado Bluetooth. El modo **Mando WiFi** con servidor del PC es independiente.
 
-## Volumen del MU6100
+## Volumen de la TV seleccionada
 
 Los botones −, altavoz y + ajustan volumen y silencio directamente por WiFi
-en el MU6100 configurado, aunque no haya Bluetooth ni esté abierto YouTube.
+en la TV elegida, aunque no haya Bluetooth ni esté abierto YouTube.
 La barra de estado muestra la lectura devuelta por la TV. No es necesario
 que el PC esté encendido. Este ajuste es independiente de la búsqueda y del
 modo de puntero. Si vas a controlar otro equipo, selecciona **⋯ → Volumen →
 TV conectada por Bluetooth**. Con esa opción se usa HID Consumer Control
 y su efecto depende del receptor.
 
-Luna comprueba el modelo y usa el servicio UPnP RenderingControl del MU6100
+Luna comprueba el modelo y usa el servicio UPnP RenderingControl de la TV
 por HTTP local en el puerto 9197. Lee el nivel antes de ajustarlo y después
 del cambio. Los toques rápidos en la misma dirección se agrupan y el nivel
 se limita al intervalo 0 a 100. Si falla la conexión, se cancelan los toques

@@ -61,3 +61,35 @@ def test_luna_delivery(tmp_path, monkeypatch):
             raise AssertionError("Se volvió a entregar la consulta")
 
     asyncio.run(exercise())
+
+
+def test_two_tvs_are_independent(tmp_path, monkeypatch):
+    app = FastAPI()
+    target = tmp_path / "tv.ip"
+    first, second = "192.168.0.100", "192.168.0.101"
+    target.write_text(first + "\n\n" + second + "\n")
+    monkeypatch.setattr(luna, "audit", lambda *args: None)
+
+    async def authorized():
+        return "device:test"
+
+    luna.register(app, authorized, target)
+
+    def client(ip):
+        transport = httpx.ASGITransport(app=app, client=(ip, 1234))
+        return httpx.AsyncClient(transport=transport, base_url="https://local/api/luna/")
+
+    async def exercise():
+        async with client("192.168.0.9") as mobile, client(first) as tv1, client(second) as tv2:
+            task1 = asyncio.create_task(mobile.post("buscar", json={"target": first, "prompt": "Cine"}))
+            task2 = asyncio.create_task(mobile.post("buscar", json={"target": second, "prompt": "Series"}))
+            b = (await tv2.post("recibir")).json()
+            a = (await tv1.post("recibir")).json()
+            assert (a["prompt"], b["prompt"]) == ("Cine", "Series")
+            assert (await tv2.post("confirmar/" + a["id"])).status_code == 409
+            assert (await tv1.post("confirmar/" + a["id"])).status_code == 204
+            assert (await task1).status_code == 204 and not task2.done()
+            assert (await tv2.post("confirmar/" + b["id"])).status_code == 204
+            assert (await task2).status_code == 204
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=4))

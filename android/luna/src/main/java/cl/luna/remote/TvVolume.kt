@@ -3,7 +3,7 @@ package cl.luna.remote
 import java.io.IOException
 import java.util.ArrayDeque
 
-/** RenderingControl anunciado por el MU6100. El nivel siempre parte del valor real. */
+/** RenderingControl de la TV seleccionada. El nivel siempre parte del valor real. */
 internal object TvVolume {
     private const val SERVICE = "urn:schemas-upnp-org:service:RenderingControl:1"
     private val level = Regex("<CurrentVolume>\\s*([0-9]{1,3})\\s*</CurrentVolume>")
@@ -20,9 +20,9 @@ internal object TvVolume {
         return count
     }
 
-    fun send(ip: String, key: Int, steps: Int): String {
-        if (!SamsungTv.isMu6100(ip)) throw IOException("Modelo distinto")
-        return change(key,steps) { action, argument -> call(ip, action, argument) }
+    fun send(tv: TvTarget, key: Int, steps: Int): String {
+        if (!SamsungTv.matches(tv)) throw IOException("Modelo distinto")
+        return change(key,steps) { action, argument -> call(tv.ip, action, argument) }
     }
 
     fun change(key: Int, steps: Int = 1, request: (String,String) -> String): String {

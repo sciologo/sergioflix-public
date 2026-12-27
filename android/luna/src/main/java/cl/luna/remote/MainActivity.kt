@@ -38,16 +38,17 @@ class MainActivity : Activity() {
     private val state get() = ui.state
     private val text get() = ui.text
     private val live = LiveText()
-    private val youtubeIp by lazy { getString(R.string.youtube_ip) }
+    private val profiles by lazy { TvTarget.profiles(getString(R.string.mu_ip),getString(R.string.frame_ip)) }
+    private lateinit var tv: TvTarget
     private var sergio = false
     private val service by lazy { SergioSearch(getString(R.string.sergio_url),prefs) }
-    private val tvConnection by lazy { TvConnection(ui.wifi,youtubeIp) }
+    private val tvConnection by lazy { TvConnection(ui.wifi,profiles,{ tv },::selectTv) }
     private var wifiSearch: Thread? = null
     private var volumeJob: Thread? = null
     private val volumeQueue = java.util.ArrayDeque<Int>()
-    private fun wifiVolume() = youtubeIp.isNotEmpty() && prefs.getBoolean("wifiVolume",true)
+    private fun wifiVolume() = tv.ip.isNotEmpty() && prefs.getBoolean("wifiVolume",true)
 
-    private fun directSearch() = youtube() && youtubeIp.isNotEmpty() &&
+    private fun directSearch() = youtube() && tv.ip.isNotEmpty() &&
         prefs.getBoolean("directSearch",true)
 
     private var inputMode = Hid.InputMode.YOUTUBE
@@ -64,6 +65,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        tv = profiles.firstOrNull { it.model == prefs.getString("tvModel",null) } ?: profiles.first()
         pace = Hid.Pace.values().firstOrNull { it.name == prefs.getString("pace", null) } ?: Hid.Pace.TV
         inputMode = Hid.InputMode.values().firstOrNull { it.name == prefs.getString("inputMode",null) }
             ?: Hid.InputMode.YOUTUBE
@@ -77,10 +79,10 @@ class MainActivity : Activity() {
         }
         setContentView(ui)
         sergio = prefs.getBoolean("sergio",false) && service.paired &&
-            youtubeIp.isNotEmpty() && getString(R.string.sergio_url).isNotEmpty()
+            tv.ip.isNotEmpty() && getString(R.string.sergio_url).isNotEmpty()
         ui.destination(sergio,!sergio && directSearch())
-        if (youtubeIp.isEmpty()) ui.wifi.visibility = View.GONE
-        if (youtubeIp.isEmpty() || getString(R.string.sergio_url).isEmpty()) ui.destinations.visibility = View.GONE
+        if (tv.ip.isEmpty()) ui.wifi.visibility = View.GONE
+        if (tv.ip.isEmpty() || getString(R.string.sergio_url).isEmpty()) ui.destinations.visibility = View.GONE
         ui.youtube.setOnClickListener { selectSergio(false) }
         ui.sergio.setOnClickListener {
             if (!service.paired) linkSergio() else selectSergio(true)
@@ -227,8 +229,8 @@ class MainActivity : Activity() {
     private fun autoEnter() = prefs.getBoolean(voicePreference(),networkSearch())
 
     private fun instructions() = when {
-        sergio -> "SergioFlix IA · Dicta o toca la lupa"
-        directSearch() -> "YouTube · MU6100 por WiFi · Toca la lupa"
+        sergio -> "SergioFlix IA · ${tv.name} · Dicta o busca"
+        directSearch() -> "YouTube · ${tv.name} por WiFi · Toca la lupa"
         !connected -> "Conecta el mando para usar el teclado"
         youtube() -> "YouTube · Edita aquí y busca con la lupa"
         !liveEnabled() -> "Por frase · Toca la lupa para enviar y buscar"
@@ -257,15 +259,15 @@ class MainActivity : Activity() {
         items[if (connected) "Desconectar TV" else "Conectar Bluetooth"] = {
             if (connected) disconnect() else begin(true)
         }
-        if (youtubeIp.isNotEmpty()) {
-            items[if (wifiVolume()) "Volumen · MU6100 por WiFi" else "Volumen · Bluetooth"] = {
+        if (tv.ip.isNotEmpty()) {
+            items[if (wifiVolume()) "Volumen · ${tv.name} por WiFi" else "Volumen · Bluetooth"] = {
                 AlertDialog.Builder(this).setTitle("Control de volumen")
-                    .setSingleChoiceItems(arrayOf("MU6100 por WiFi","TV conectada por Bluetooth"),
+                    .setSingleChoiceItems(arrayOf("${tv.name} por WiFi","TV conectada por Bluetooth"),
                         if (wifiVolume()) 0 else 1) { d, i ->
                         cancelVolume()
                         prefs.edit().putBoolean("wifiVolume",i == 0).apply()
                         refresh()
-                        message.text = if (wifiVolume()) "Volumen · MU6100 por WiFi" else "Volumen · Bluetooth"
+                        message.text = if (wifiVolume()) "Volumen · ${tv.name} por WiFi" else "Volumen · Bluetooth"
                         d.dismiss()
                     }.show()
             }
@@ -282,8 +284,8 @@ class MainActivity : Activity() {
                     d.dismiss()
                 }.show()
         }
-        if (!sergio && youtube() && youtubeIp.isNotEmpty()) {
-            items[if (directSearch()) "Búsqueda · MU6100 por WiFi" else "Búsqueda · Teclado Bluetooth"] = {
+        if (!sergio && youtube() && tv.ip.isNotEmpty()) {
+            items[if (directSearch()) "Búsqueda · ${tv.name} por WiFi" else "Búsqueda · Teclado Bluetooth"] = {
                 prefs.edit().putBoolean("directSearch",!directSearch()).apply()
                 ui.destination(false,directSearch())
                 message.text = instructions()
@@ -345,6 +347,7 @@ class MainActivity : Activity() {
             pad.alpha = 1f
         }
         state.isEnabled = idle
+        ui.wifi.isEnabled = idle
         ui.sergio.isEnabled = idle
         ui.youtube.isEnabled = idle
         ui.mode.isEnabled = idle
@@ -380,15 +383,15 @@ class MainActivity : Activity() {
     private fun nextVolume() {
         val key = volumeQueue.pollFirst() ?: return
         val steps = TvVolume.takeSteps(key,volumeQueue)
-        val ip = youtubeIp
+        val host = tv
         val worker = Thread {
             val current = Thread.currentThread()
-            val result = try { TvVolume.send(ip,key,steps) } catch (_: Exception) { null }
+            val result = try { TvVolume.send(host,key,steps) } catch (_: Exception) { null }
             runOnUiThread {
                 if (volumeJob === current) {
                     volumeJob = null
                     if (result == null) volumeQueue.clear()
-                    val status = result?.let { "MU6100 · $it" } ?: "Sin respuesta de volumen · Revisa el WiFi"
+                    val status = result?.let { "${host.name} · $it" } ?: "Sin respuesta de volumen · Revisa el WiFi"
                     if (!sending && speech == null) message.text = status
                     else android.widget.Toast.makeText(this,status,android.widget.Toast.LENGTH_SHORT).show()
                     nextVolume()
@@ -409,7 +412,7 @@ class MainActivity : Activity() {
         if (wifiVolume()) {
             if (volumeQueue.size < 5) volumeQueue.addLast(mask)
             if (volumeJob == null) {
-                if (!sending && speech == null) message.text = "MU6100 · Ajustando volumen…"
+                if (!sending && speech == null) message.text = "${tv.name} · Ajustando volumen…"
                 nextVolume()
             }
             return
@@ -447,7 +450,7 @@ class MainActivity : Activity() {
         message.text = if (useSergio) "Abriendo SergioFlix IA…" else "Buscando en YouTube…"
         refresh()
         Log.i("Luna",if (useSergio) "Búsqueda en SergioFlix" else "Búsqueda DIAL en YouTube")
-        val host = youtubeIp
+        val host = tv
         val worker = Thread {
             val current = Thread.currentThread()
             val result = try {
@@ -455,7 +458,7 @@ class MainActivity : Activity() {
             } catch (_: IllegalArgumentException) {
                 "Usa de 1 a 200 caracteres visibles."
             } catch (_: Exception) {
-                "Sin confirmación. Revisa el WiFi y el MU6100."
+                "Sin confirmación. Revisa el WiFi y ${host.name}."
             }
             runOnUiThread {
                 if (wifiSearch === current) {
@@ -639,7 +642,7 @@ class MainActivity : Activity() {
         setDraft(phrase)
         if (networkSearch()) {
             if (autoEnter()) search()
-            else message.text = "MU6100 · Revisa el dictado y toca la lupa"
+            else message.text = "${tv.name} · Revisa el dictado y toca la lupa"
         } else if (host != null && remote?.device == host) {
             when {
                 liveEnabled() -> stream(phrase,autoEnter())
@@ -664,7 +667,23 @@ class MainActivity : Activity() {
         super.onStart()
         restoreYoutubeOk()
         tvConnection.start()
-        if (!pairing && remote == null && prefs.contains("host") && btPermissions.all {
+        reconnectSavedHost()
+    }
+
+    private fun selectTv(next: TvTarget) {
+        if (next == tv) return
+        // Soltar el dispositivo anterior antes de dirigir órdenes al nuevo.
+        cancelVolume()
+        release()
+        tv = next
+        prefs.edit().putString("tvModel",tv.model).apply()
+        message.text = instructions()
+        Log.i("Luna","TV seleccionada: ${tv.name}")
+        reconnectSavedHost()
+    }
+
+    private fun reconnectSavedHost() {
+        if (!pairing && remote == null && prefs.contains(tv.bluetoothKey) && btPermissions.all {
                 checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin(false)
     }
 
@@ -684,17 +703,18 @@ class MainActivity : Activity() {
         }
         remote?.close()
         connecting = choose
-        remote = BluetoothRemote(this,bluetooth,{
+        val otherHosts = profiles.filter { it != tv }.mapNotNull { prefs.getString(it.bluetoothKey,null) }
+        remote = BluetoothRemote(this,bluetooth,otherHosts,{
             state.text = "Conectar Bluetooth"
             if (wifiSearch == null && speech == null) message.text = it
         }, {
-            val saved = bluetooth.bondedDevices.firstOrNull { it.address == prefs.getString("host",null) }
+            val saved = bluetooth.bondedDevices.firstOrNull { it.address == prefs.getString(tv.bluetoothKey,null) }
             if (connecting || saved == null) chooseHost(bluetooth)
             else remote?.connect(saved)
         }, { device ->
             dialog?.dismiss()
             connected = true
-            prefs.edit().putString("host",device.address).apply()
+            prefs.edit().putString(tv.bluetoothKey,device.address).apply()
             state.text = "●  ${device.name ?: "TV Bluetooth"}"
             if (wifiSearch == null && speech == null) message.text = instructions()
             refresh()
@@ -709,10 +729,10 @@ class MainActivity : Activity() {
 
     private fun chooseHost(bluetooth: BluetoothAdapter) {
         state.text = "Selecciona tu televisor"
-        val devices = bluetooth.bondedDevices.sortedBy { it.name ?: it.address }
+        val devices = bluetooth.bondedDevices.filter { remote?.allowed(it) == true }.sortedBy { it.name ?: it.address }
         val choices = devices.map { it.name ?: "Equipo ${it.address.takeLast(5)}" } + "＋  Vincular desde la TV"
         dialog?.dismiss()
-        dialog = AlertDialog.Builder(this).setTitle("Conectar por Bluetooth")
+        dialog = AlertDialog.Builder(this).setTitle("Bluetooth · ${tv.label}")
             .setItems(choices.toTypedArray()) { _, i ->
                 if (i < devices.size) remote?.connect(devices[i])
                 else {
@@ -750,7 +770,7 @@ class MainActivity : Activity() {
     }
 
     private fun disconnect() {
-        prefs.edit().remove("host").apply()
+        prefs.edit().remove(tv.bluetoothKey).apply()
         release()
     }
 

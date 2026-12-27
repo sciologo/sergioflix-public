@@ -7,13 +7,16 @@ plugins {
 
 val local = rootProject.file("../private/luna")
 val config = JsonSlurper().parse(local.resolve("config.json")) as Map<*, *>
-// Solo el modelo comprobado. No incorporar la configuración privada al APK.
-val youtubeTv = (config["tvs"] as? Map<*, *>)?.values?.filterIsInstance<Map<*, *>>()
-    ?.singleOrNull { it["model"] == "UN55MU6100" }
-val youtubeIp = youtubeTv?.get("ip")?.toString().orEmpty()
-if (youtubeIp.isNotEmpty()) {
-    val parts = youtubeIp.split('.').map { it.toIntOrNull() ?: -1 }
-    require(parts.size == 4 && parts.all { it in 0..255 } && parts.joinToString(".") == youtubeIp &&
+// Empaquetar únicamente las dos direcciones privadas declaradas y verificadas.
+val tvs = (config["tvs"] as? Map<*, *>)?.values?.filterIsInstance<Map<*, *>>().orEmpty()
+fun tvIp(model: String) = tvs.singleOrNull { it["model"] == model }?.get("ip")?.toString().orEmpty()
+val muIp = tvIp("UN55MU6100")
+val frameIp = tvIp("QN43LS03AAGXZS")
+val tvIps = listOf(muIp,frameIp).filter { it.isNotEmpty() }
+require(tvIps.distinct().size == tvIps.size) { "Cada TV necesita su propia IP" }
+for (ip in tvIps) {
+    val parts = ip.split('.').map { it.toIntOrNull() ?: -1 }
+    require(parts.size == 4 && parts.all { it in 0..255 } && parts.joinToString(".") == ip &&
         (parts[0] == 10 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 192 && parts[1] == 168))
 }
 val networkRes = layout.buildDirectory.dir("generated/lunaNetwork/res")
@@ -21,13 +24,14 @@ val sergioCert = local.resolve("android-res/raw/sergio_server.crt").isFile
 val policyTemplate = file("security.xml")
 val prepareLunaNetwork by tasks.registering {
     inputs.file(policyTemplate)
-    inputs.property("youtubeIp",youtubeIp)
+    inputs.property("tvIps",tvIps)
     inputs.property("sergioCert",sergioCert)
     outputs.dir(networkRes)
     doLast {
         // DIAL y RenderingControl usan HTTP local. El resto conserva la política HTTPS original.
-        val exception = if (youtubeIp.isEmpty()) "" else
-            """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$youtubeIp</domain></domain-config>"""
+        val exception = tvIps.joinToString("\n") { ip ->
+            """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$ip</domain></domain-config>"""
+        }
         val output = networkRes.get().file("xml/security.xml").asFile
         output.parentFile.mkdirs()
         val policy = if (!sergioCert) policyTemplate.readText() else policyTemplate.readText()
@@ -45,10 +49,11 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.14"
+        versionCode = 15
+        versionName = "0.15"
         resValue("string","sergio_url",if (sergioCert) "https://${config["host"]}:8443/api/" else "")
-        resValue("string","youtube_ip",youtubeIp)
+        resValue("string","mu_ip",muIp)
+        resValue("string","frame_ip",frameIp)
         resValue("string", "server", "https://${config["host"]}:8743")
     }
     // Únicamente el certificado público. Nunca incluir el directorio privado completo.

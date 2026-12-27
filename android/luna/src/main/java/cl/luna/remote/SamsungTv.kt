@@ -6,11 +6,12 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
 
-/** Solo la IP local configurada en el APK. Verificar el modelo antes de operar. */
+/** Solo las IP locales configuradas en el APK. Verificar el modelo antes de operar. */
 internal object SamsungTv {
     // Usar solo las dos apps conocidas y esperar a que Tizen las traiga al frente.
-    fun open(ip: String, youtube: Boolean): Boolean {
-        if (!isMu6100(ip)) return false
+    fun open(tv: TvTarget, youtube: Boolean): Boolean {
+        if (!matches(tv)) return false
+        val ip = tv.ip
         val app = if (youtube) "applications/111299001912" else "applications/SergioFlx1.SergioFlix"
         val name = if (youtube) "YouTube" else "SergioFlix"
         val status = read(ip,app)
@@ -32,7 +33,7 @@ internal object SamsungTv {
         return false
     }
 
-    fun isMu6100(ip: String) = read(ip,"").getJSONObject("device").optString("modelName") == "UN55MU6100"
+    fun matches(tv: TvTarget) = tv.matches(read(tv.ip,"").getJSONObject("device").optString("modelName"))
 
     fun connection(ip: String, port: Int, path: String) =
         (URL("http",ip,port,path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {

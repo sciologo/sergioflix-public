@@ -15,6 +15,7 @@ import android.annotation.TargetApi
 internal class BluetoothRemote(
     private val context: Context,
     private val adapter: BluetoothAdapter,
+    private val otherHosts: List<String>,
     private val status: (String) -> Unit,
     private val ready: () -> Unit,
     private val connected: (BluetoothDevice) -> Unit,
@@ -33,6 +34,7 @@ internal class BluetoothRemote(
     private var releasedAt = 0L
     private var lastClick = 0L
     val device get() = target
+    fun allowed(host: BluetoothDevice) = host.address !in otherHosts
 
     fun start() {
         status("Preparando teclado y mouse…")
@@ -89,6 +91,11 @@ internal class BluetoothRemote(
         override fun onConnectionStateChanged(host: BluetoothDevice, state: Int) {
             if (closed) return
             if (state == BluetoothProfile.STATE_CONNECTED) {
+                // Android puede reconectar el televisor anterior al registrar el perfil HID.
+                if (!allowed(host)) {
+                    proxy?.disconnect(host)
+                    return
+                }
                 if (target != null && target != host) return
                 // No enviar datos automáticamente, incluso si la TV inició la conexión.
                 target = host
@@ -100,7 +107,7 @@ internal class BluetoothRemote(
         }
 
         override fun onGetReport(host: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
-            if (closed) return
+            if (closed || !allowed(host)) return
             val bytes = when {
                 type == BluetoothHidDevice.REPORT_TYPE_OUTPUT && id.toInt() == Hid.KEYBOARD -> byteArrayOf(0)
                 id.toInt() == Hid.KEYBOARD -> keyboard
@@ -118,6 +125,7 @@ internal class BluetoothRemote(
     }
 
     fun connect(host: BluetoothDevice) {
+        if (!allowed(host)) return
         val hid = proxy ?: return
         if (hid.getConnectionState(host) == BluetoothProfile.STATE_CONNECTED) {
             target = host
