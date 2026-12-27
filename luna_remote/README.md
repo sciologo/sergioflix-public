@@ -1,7 +1,44 @@
-# Luna Remote | YouTube en Samsung
+# Luna Remote 0.2 | Teclado y mouse Bluetooth
 
-Prototipo independiente. No instala nada en la TV ni modifica el servidor de
-SergioFlix. El PC debe seguir encendido en la misma LAN. No guarda audio ni
+## Uso desde el celular
+
+Instala el APK sobre la versión 0.1. Conserva los datos del modo WiFi si ambos
+paquetes usan la misma firma. Bluetooth funciona directamente desde Android 9
+en teléfonos con perfil HID Device y receptores que admitan teclado y mouse.
+El modo WiFi sigue disponible en Android 8. La pantalla Bluetooth funciona sin
+iniciar el PC, abrir la API ni introducir el código de Luna.
+
+1. Cierra la app de teclado anterior. Android solo admite una app HID registrada.
+2. Activa Bluetooth y pulsa **Conectar**. Autoriza Dispositivos cercanos y elige
+   la TV si ya está vinculada. Comprueba el nombre del equipo antes de enviar.
+3. Para un equipo nuevo, pulsa **Vincular desde la TV** y acepta los 120 segundos
+   de visibilidad. En Samsung MU de 2017 busca General → Administrador de
+   dispositivos externos → Administrador de teclado → Agregar teclado Bluetooth.
+   Selecciona el teléfono, confirma el enlace y vuelve a pulsar Conectar si hace falta.
+4. Enfoca el campo de búsqueda con el touchpad o las flechas y Enter. Espera
+   hasta ver el cursor o el teclado de la app receptora. Escribe
+   o pega «pink floyd» y pulsa **Enviar**. El botón **Dictar** pide el permiso
+   de micrófono y envía automáticamente la transcripción al finalizar si la TV
+   sigue conectada. El reconocedor del sistema usa es-CL y puede requerir Internet.
+   Desactiva **Pulsar Enter después del texto** para revisar el campo de destino.
+5. Un toque hace clic. Mantén y desliza para arrastrar. Dos dedos mueven la rueda.
+   El botón **Borrar** envía retroceso a la TV. El interruptor de distribución
+   cambia entre Español Latinoamérica e Inglés US. Debe coincidir con la TV.
+   No admite emojis. Si una tecla no está representada se rechaza toda la frase.
+
+La app debe estar en primer plano. Al salir libera las teclas y el enlace.
+Intenta reconectar al volver. **Desconectar** borra la preferencia de Luna,
+sin eliminar el emparejamiento en Android. Solo se registra la actividad del
+mando, nunca el audio o la consulta. Tras hacer clic se reserva un breve margen
+para el cambio de pantalla. Si el campo tarda más en aparecer, el receptor puede
+perder las primeras letras. No hay lectura de pantalla ni detección de publicidad.
+La compatibilidad con cada campo y los gestos depende de la aplicación de TV. Usa **Detener** si cambia el foco. Prueba primero con texto no sensible.
+
+## Modo WiFi anterior y compilación
+
+El botón **WiFi** abre el control previo, que usa el servidor del PC. Para regresar
+usa Atrás en Android. No instala nada en la TV ni modifica el servidor de
+SergioFlix. Para este modo el PC debe seguir encendido en la misma LAN. No guarda audio ni
 consultas. Usa HTTPS, una clave por móvil y un registro de actividad por
 identificador de dispositivo en `private/luna/access.log`. Los resultados se
 verifican mirando la TV. El protocolo informa si YouTube está en pantalla,
@@ -22,13 +59,15 @@ py -3.12 -m venv private/luna/venv
 private/luna/venv/Scripts/python -m pip install -r luna_remote/requirements.txt
 private/luna/venv/Scripts/python -m luna_remote preparar
 Set-Location android
-.\gradlew.bat -Pluna :luna:assembleDebug
+.\gradlew.bat -Pluna :luna:assembleDebug :luna:testDebugUnitTest :luna:lintDebug
 Set-Location ..
 ```
 
 3. Instala en tu Android el APK local de prueba de
    `android/luna/build/outputs/apk/debug/luna-debug.apk`. Incluye únicamente
    la dirección local y el certificado **público** de Luna como ancla de confianza.
+Los siguientes pasos solo se necesitan para el modo WiFi.
+
 4. Si Windows bloquea el acceso desde el móvil, solo en tu red doméstica de
    confianza ejecuta **Configurar red Luna.cmd**. Si confirmas y aceptas el aviso
    de administrador, la red Pública pasa a Privada y se activan las demás reglas
@@ -44,7 +83,7 @@ Set-Location ..
    y su token queda en `private/luna/*.token`. Usa solo una LAN de confianza,
    la biblioteca Samsung acepta el certificado autofirmado de la TV sin verificar.
 
-## Uso
+## Uso del modo WiFi
 
 En **Conexión y pruebas** pulsa **Vincular TV** y acepta el aviso del Samsung
 la primera vez. En el celular dicta o escribe una consulta y pulsa Buscar en TV
