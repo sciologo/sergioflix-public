@@ -1,6 +1,11 @@
 package cl.luna.remote
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -15,8 +20,9 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
         set(value) {
             release()
             field = value
-            text = if (value) "Desliza para navegar · Toca para elegir\nMantén pulsado para volver"
-                else "Desliza para mover · Toca para hacer clic\nDos dedos para desplazar"
+            text = if (value) "OK" else "Clic"
+            contentDescription = if (value) "Aceptar. Mantén pulsado para volver" else "Mouse. Toca para hacer clic"
+            invalidate()
         }
     private var x = 0f
     private var y = 0f
@@ -33,6 +39,31 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
     init {
         gravity = Gravity.CENTER
         isClickable = true
+        setTextColor(Color.WHITE)
+        textSize = 24f
+        setTypeface(typeface, Typeface.BOLD)
+        background = GradientDrawable().apply {
+            setColor(0xff111114.toInt())
+            cornerRadius = 34 * density
+            setStroke(density.toInt().coerceAtLeast(1),0x22ffffff)
+        }
+    }
+
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: Canvas) {
+        val radius = minOf(width,height) * .34f
+        val cx = width / 2f
+        val cy = height / 2f
+        ink.color = 0x34ffffff
+        val dx = (cx / density / 10).toInt() - 1
+        val dy = (cy / density / 10).toInt() - 1
+        for (i in -dx..dx) for (j in -dy..dy)
+            canvas.drawCircle(cx + i*10*density,cy + j*10*density,.8f*density,ink)
+        ink.color = 0xffe53d49.toInt()
+        canvas.drawCircle(cx,cy,radius,ink)
+        ink.color = if (isPressed) 0xff4c3036.toInt() else 0xff212125.toInt()
+        canvas.drawCircle(cx,cy,(radius - 1.5f*density).coerceAtLeast(0f),ink)
+        super.onDraw(canvas)
     }
 
     override fun performClick(): Boolean {
@@ -47,6 +78,7 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!isEnabled) return false
+        isPressed = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
         if (tvMode) {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -111,6 +143,7 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
     }
 
     fun release() {
+        isPressed = false
         removeCallbacks(hold)
         if (drag) send(0,0,0,0)
         drag = false

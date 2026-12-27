@@ -1,4 +1,4 @@
-# Luna Remote 0.4 | Teclado y mouse Bluetooth
+# Luna Remote 0.5 | Teclado y mouse Bluetooth
 
 ## Uso desde el celular
 
@@ -15,29 +15,48 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
    de visibilidad. En Samsung MU de 2017 busca General → Administrador de
    dispositivos externos → Administrador de teclado → Agregar teclado Bluetooth.
    Selecciona el teléfono, confirma el enlace y vuelve a pulsar Conectar si hace falta.
-4. En **Mando TV** desliza un dedo para mover la selección un paso. Toca para
-   aceptar y mantén pulsado para volver. Usa estos gestos o las flechas para
-   enfocar el buscador de YouTube cuando la app no muestre el puntero. Espera
-   hasta ver el cursor o el teclado de la app receptora. Escribe
-   o pega «pink floyd» y pulsa **Enviar**. El botón **Dictar** pide el permiso
-   de micrófono y envía automáticamente la transcripción al finalizar si la TV
-   sigue conectada. El reconocedor del sistema usa es-CL y puede requerir Internet.
-   Por defecto revisa el campo de destino y pulsa Enter por separado. Puedes activar
-   **Pulsar Enter después del texto** para confirmar automáticamente.
-5. Pulsa **Mando TV ⇄** para cambiar a **Mouse** cuando la app acepte puntero.
-   Un toque hace clic. Mantén y desliza para arrastrar. Dos dedos mueven la rueda.
-   El botón **Borrar** envía retroceso a la TV. El interruptor de distribución
-   cambia entre Español Latinoamérica e Inglés US. Debe coincidir con la TV.
-   No admite emojis. Si una tecla no está representada se rechaza toda la frase.
+4. Desliza el dedo por el centro para mover la selección o usa las flechas.
+   Toca **OK** para elegir. Mantén el centro pulsado para volver o usa la flecha
+   curva. En YouTube deja activo el modo de flechas si no aparece el puntero.
+5. Abre **Buscar** en la TV y espera a que el campo esté vacío y tenga el foco.
+   Toca el campo de Luna. **En vivo** envía los cambios por Bluetooth mientras
+   escribes o borras. Puedes pegar hasta 200 caracteres. La lupa del mando o
+   del teclado espera a que terminen las teclas y confirma con Enter una vez.
+   Al completar la búsqueda se limpia el campo local.
+6. **Dictar** pide permiso de micrófono y envía la transcripción final a la TV
+   conectada. Pulsa la lupa para confirmar o activa **Buscar al dictar** en
+   **⋯** para confirmar automáticamente. El reconocedor del sistema usa es-CL
+   y puede requerir Internet. Sin conexión se conserva el texto como borrador
+   hasta que pulses la lupa. El botón rojo permite detener el envío o el dictado.
+7. Toca el icono de mouse para pasar a puntero. Un toque hace clic, mantener
+   y deslizar arrastra y dos dedos mueven la rueda. Mantener Volver en este modo
+   hace clic derecho. El icono de TV restaura los gestos con flechas. Los tres
+   botones inferiores envían bajar volumen, silencio y subir volumen mediante
+   HID Consumer Control. Su efecto depende del receptor.
+
+### Edición y recuperación
+
+El teléfono muestra lo que intentas escribir. Luna solo conoce las teclas enviadas.
+Si editas en medio, borra y vuelve a escribir el final desde la primera diferencia.
+Mantén el cursor de la TV al final. Navegar o hacer clic puede cambiar el foco y
+cierra la edición en vivo. Si ves diferencias, detén el envío, vacía la búsqueda
+en la TV y usa **⋯ → Limpiar solo el celular** antes de volver a escribir.
+Una desconexión cancela las teclas pendientes y deja un borrador sin retransmitir.
+Al pulsar la lupa con un borrador se envía la frase completa.
+
+En **⋯** también puedes cambiar a **Por frase**, enviar sin buscar, pulsar Enter
+o borrar un carácter de la TV. Elige Español LATAM o Inglés US según el teclado
+físico configurado en la TV. Si hay un carácter incompatible como un emoji,
+corrígelo para continuar. Las letras ya enviadas pueden seguir en la pantalla.
 
 ### Si se pierden letras
 
-Si en YouTube faltan letras incluso con Lento, selecciona **Ritmo → YouTube**.
+Si en YouTube faltan letras incluso con Lento, selecciona **⋯ → Ritmo de escritura → YouTube**.
 Este ajuste se guarda hasta que lo cambies. Separa Shift y AltGr de las letras,
-espera más antes y después del espacio y desmarca Enter automático al seleccionarlo.
+espera más antes y después del espacio y desactiva Buscar al dictar al seleccionarlo.
 Con el buscador vacío y listo prueba «Karaoke Pink Floyd». Revisa la frase antes
 de pulsar Enter. El texto se envía tal cual, sin reintentos de caracteres perdidos.
-Usa **Mando TV** para navegar si la aplicación no muestra el puntero.
+Usa **Flechas** para navegar si la aplicación no muestra el puntero.
 
 En el navegador puedes volver a TV (predeterminado) o Lento. Rápido conserva
 la cadencia de letras de 0.2. Desactiva Enter automático para comprobar el texto
@@ -57,7 +76,7 @@ La compatibilidad con cada campo y los gestos depende de la aplicación de TV. U
 
 ## Modo WiFi anterior y compilación
 
-El botón **WiFi** abre el control previo, que usa el servidor del PC. Para regresar
+La opción **⋯ → Mando WiFi** abre el control previo, que usa el servidor del PC. Para regresar
 usa Atrás en Android. No instala nada en la TV ni modifica el servidor de
 SergioFlix. Para este modo el PC debe seguir encendido en la misma LAN. No guarda audio ni
 consultas. Usa HTTPS, una clave por móvil y un registro de actividad por

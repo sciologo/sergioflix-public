@@ -6,6 +6,10 @@ import java.text.Normalizer
 internal object Hid {
     const val KEYBOARD = 1
     const val MOUSE = 2
+    const val MEDIA = 3
+    const val MUTE = 1
+    const val LOUDER = 2
+    const val QUIETER = 4
     const val ENTER = 40
     const val BACKSPACE = 42
 
@@ -66,7 +70,11 @@ internal object Hid {
         0x05,9, 0x19,1, 0x29,3, 0x15,0, 0x25,1, 0x95,3, 0x75,1, 0x81,2,
         0x95,1, 0x75,5, 0x81,1,
         0x05,1, 0x09,0x30, 0x09,0x31, 0x09,0x38, 0x15,0x81, 0x25,127,
-        0x75,8, 0x95,3, 0x81,6, 0xC0, 0xC0
+        0x75,8, 0x95,3, 0x81,6, 0xC0, 0xC0,
+        // Página Consumer, informe independiente de silencio, subir y bajar volumen.
+        0x05,12, 0x09,1, 0xA1,1, 0x85,MEDIA, 0x15,0, 0x25,1,
+        0x09,0xE2, 0x09,0xE9, 0x09,0xEA, 0x75,1, 0x95,3, 0x81,2,
+        0x75,5, 0x95,1, 0x81,1, 0xC0
     ).map { it.toByte() }.toByteArray()
 
     fun key(code: Int = 0, shift: Boolean = false, altGr: Boolean = false) =
@@ -97,6 +105,11 @@ internal object Hid {
     fun encode(raw: String, spanish: Boolean, enter: Boolean): List<ByteArray> {
         val value = Normalizer.normalize(raw, Normalizer.Form.NFC).replace(Regex("\\s+"), " ").trim()
         require(value.length in 1..200) { "Usa de 1 a 200 caracteres." }
+        return characters(value, spanish) + if (enter) listOf(key(ENTER)) else emptyList()
+    }
+
+    // En vivo hay que preservar incluso un espacio aislado al final de la consulta.
+    fun characters(value: String, spanish: Boolean): List<ByteArray> {
         val output = mutableListOf<ByteArray>()
         for (c in value) {
             val accent = "áéíóúüÁÉÍÓÚÜ".indexOf(c)
@@ -108,7 +121,6 @@ internal object Hid {
                 if (spanish && c in "´¨") output.add(key(44))
             }
         }
-        if (enter) output.add(key(ENTER))
         return output
     }
 }

@@ -28,6 +28,9 @@ internal class BluetoothRemote(
     private var writing = false
     private var keyboard = Hid.key()
     private var mouse = Hid.mouse()
+    private var media = byteArrayOf(0)
+    private var previous: ByteArray? = null
+    private var releasedAt = 0L
     private var lastClick = 0L
     val device get() = target
 
@@ -63,6 +66,10 @@ internal class BluetoothRemote(
         timer.removeCallbacksAndMessages(null)
         writing = false
         target = null
+        keyboard = Hid.key()
+        mouse = Hid.mouse()
+        media = byteArrayOf(0)
+        previous = null
         lost()
         status(message)
     }
@@ -98,6 +105,7 @@ internal class BluetoothRemote(
                 type == BluetoothHidDevice.REPORT_TYPE_OUTPUT && id.toInt() == Hid.KEYBOARD -> byteArrayOf(0)
                 id.toInt() == Hid.KEYBOARD -> keyboard
                 id.toInt() == Hid.MOUSE -> mouse
+                id.toInt() == Hid.MEDIA -> media
                 else -> return
             }
             proxy?.replyReport(host, type, id, bytes)
@@ -131,7 +139,11 @@ internal class BluetoothRemote(
             disconnected("Falló el envío Bluetooth. Revisa la conexión.")
             return false
         }
-        if (id == Hid.KEYBOARD) keyboard = bytes else mouse = bytes
+        when (id) {
+            Hid.KEYBOARD -> keyboard = bytes
+            Hid.MOUSE -> mouse = bytes
+            Hid.MEDIA -> media = bytes
+        }
         return true
     }
 
@@ -141,8 +153,19 @@ internal class BluetoothRemote(
         report(Hid.MOUSE, Hid.mouse(buttons, dx, dy, wheel))
     }
 
+    fun volume(mask: Int, done: () -> Unit) {
+        if (writing || target == null) return
+        writing = true
+        if (report(Hid.MEDIA, byteArrayOf(mask.toByte()))) timer.postDelayed({
+            if (report(Hid.MEDIA, byteArrayOf(0))) {
+                writing = false
+                done()
+            }
+        }, 70)
+    }
+
     // El ritmo se aplica al pulsar y soltar, sin dormir ni bloquear la interfaz.
-    fun type(keys: List<ByteArray>, isText: Boolean, pace: Hid.Pace, done: () -> Unit) {
+    fun type(keys: List<ByteArray>, isText: Boolean, pace: Hid.Pace, live: Boolean = false, done: () -> Unit) {
         if (writing || target == null) return
         writing = true
         val frames = if (isText) Hid.frames(keys, pace) else
@@ -151,18 +174,26 @@ internal class BluetoothRemote(
         fun next() {
             if (!writing || closed) return
             if (index == frames.size) {
+                previous = if (isText) keys.last() else null
+                releasedAt = SystemClock.uptimeMillis()
                 writing = false
                 done()
                 return
             }
             val frame = frames[index++]
             if (!report(Hid.KEYBOARD, frame.bytes)) return
-            if (!isText && frame.bytes[2].toInt() == Hid.ENTER) lastClick = SystemClock.uptimeMillis()
+            if (frame.bytes[2].toInt() == Hid.ENTER) lastClick = SystemClock.uptimeMillis()
             timer.postDelayed(::next, frame.waitMs)
         }
         // La pantalla recién abierta puede consumir la primera pulsación.
         // Despertar el enlace con una liberación neutra y dejar que el campo reciba foco.
-        if (isText) {
+        if (live) {
+            // No repetir el calentamiento del envío por frase en cada edición.
+            val now = SystemClock.uptimeMillis()
+            val delay = previous?.let { pace.rest(it, keys.first()) - (now - releasedAt) } ?: 0L
+            val focus = if (lastClick == 0L) 0L else 2200L - (now - lastClick)
+            timer.postDelayed(::next, maxOf(0L, delay, focus))
+        } else if (isText) {
             val remaining = 2200L - (SystemClock.uptimeMillis() - lastClick)
             if (report(Hid.KEYBOARD, Hid.key())) timer.postDelayed(::next, remaining.coerceAtLeast(if (pace == Hid.Pace.FAST) 180L else 400L))
         } else next()
@@ -171,7 +202,9 @@ internal class BluetoothRemote(
     fun stop() {
         timer.removeCallbacksAndMessages(null)
         writing = false
+        previous = null
         if (target != null) {
+            if (media[0].toInt() != 0) report(Hid.MEDIA, byteArrayOf(0))
             report(Hid.KEYBOARD, Hid.key())
             report(Hid.MOUSE, Hid.mouse())
         }

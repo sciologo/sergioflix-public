@@ -123,6 +123,6 @@ class HidTest {
             }
         }
         assertEquals(0,depth)
-        assertEquals(mapOf(Hid.KEYBOARD to 64,Hid.MOUSE to 32),bits)
+        assertEquals(mapOf(Hid.KEYBOARD to 64,Hid.MOUSE to 32, Hid.MEDIA to 8),bits)
     }
 }

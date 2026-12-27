@@ -7,19 +7,14 @@ import android.app.AlertDialog
 import android.bluetooth.*
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.*
 
 /** Mando local independiente del servidor. La actividad WiFi anterior conserva sus datos. */
 @SuppressLint("SetTextI18n", "MissingPermission", "NewApi")
@@ -33,253 +28,309 @@ class MainActivity : Activity() {
     private var connecting = false
     private var pairing = false
     private var dialog: AlertDialog? = null
-    private lateinit var column: LinearLayout
-    private lateinit var pad: Touchpad
-    private lateinit var state: TextView
-    private lateinit var message: TextView
-    private lateinit var text: EditText
-    private lateinit var link: Button
-    private lateinit var mic: Button
-    private lateinit var send: Button
-    private lateinit var submit: CheckBox
-    private lateinit var layout: Button
-    private lateinit var mode: Button
-    private lateinit var speed: Button
+    private lateinit var ui: RemotePanel
+    private val pad get() = ui.pad
+    private val message get() = ui.message
+    private val state get() = ui.state
+    private val text get() = ui.text
+    private val live = LiveText()
+    private var updating = false
+    private var streaming = false
+    private var attached = false
+    private var valid = true
+    private var draftOnly = false
+    private val showStop = Runnable { if (streaming) ui.showStop(true) }
     private var pace = Hid.Pace.TV
-    private val controls = mutableListOf<View>()
-    private val mint = Color.rgb(166,228,220)
-    private val muted = Color.rgb(177,194,214)
-    private val panel = Color.rgb(27,37,54)
-    private val dark = Color.rgb(13,18,28)
     private val btPermissions get() = if (Build.VERSION.SDK_INT >= 31)
         arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
         else emptyArray()
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private fun shape(fill: Int) = GradientDrawable().apply {
-        cornerRadius = dp(15).toFloat()
-        setColor(fill)
-    }
-
-    private fun row(): LinearLayout = LinearLayout(this).also {
-        it.gravity = Gravity.CENTER_VERTICAL
-        column.addView(it, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-
-    private fun <T : View> T.place(parent: LinearLayout, height: Int = 0, weight: Float = 1f): T {
-        val width = if (parent == column) -1 else if (weight == 0f) -2 else 0
-        val params = LinearLayout.LayoutParams(width, if (height == 0) -2 else dp(height),
-            if (parent == column) 0f else weight)
-        params.setMargins(dp(4),dp(4),dp(4),dp(4))
-        parent.addView(this, params)
-        return this
-    }
-
-    private fun label(value: String, size: Int, parent: LinearLayout = column) = TextView(this).apply {
-        text = value
-        textSize = size.toFloat()
-        setTextColor(if (size >= 18) Color.WHITE else muted)
-        if (size >= 18) setTypeface(typeface, Typeface.BOLD)
-    }.place(parent)
-
-    private fun button(parent: LinearLayout, title: String, primary: Boolean = false,
-                       weight: Float = 1f, click: () -> Unit) = Button(this).apply {
-        text = title
-        isAllCaps = false
-        textSize = 15f
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(10),0,dp(10),0)
-        setTextColor(if (primary) dark else mint)
-        background = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x4096DAD0), shape(if (primary) mint else panel), null)
-        setOnClickListener { click() }
-    }.place(parent, 50, weight)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(dark)
-            isFillViewport = true
-            if (Build.VERSION.SDK_INT >= 35) setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
-                    android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime())
-                view.setPadding(bars.left,bars.top,bars.right,bars.bottom)
-                insets
-            }
-        }
-        column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14),dp(12),dp(14),dp(18))
-            isFocusableInTouchMode = true
-        }
-        scroll.addView(column)
-        setContentView(scroll)
-        val heading = row()
-        label("☾  Luna Remote", 22, heading)
-        button(heading,"WiFi  ›",weight=0f) {
-            stopInput()
-            startActivity(Intent(this, WifiActivity::class.java))
-        }
-        val connection = row()
-        state = label("Bluetooth · Sin conexión", 15, connection)
-        link = button(connection, "Conectar", weight=0f) {
-            if (connected) disconnect() else begin(true)
-        }
-        val options = row()
         pace = Hid.Pace.values().firstOrNull { it.name == prefs.getString("pace", null) } ?: Hid.Pace.TV
-        mode = button(options, "") {
-            pad.tvMode = !pad.tvMode
-            prefs.edit().putBoolean("tvMode", pad.tvMode).apply()
-            updateMode()
-        }
-        speed = button(options,"Ritmo: ${pace.title}") {
-            val choices = Hid.Pace.values()
-            AlertDialog.Builder(this).setTitle("Ritmo de escritura")
-                .setItems(arrayOf("TV · recomendado", "Lento · si faltan letras", "Rápido · original", "YouTube · pausa entre palabras")) { _, index ->
-                    pace = choices[index]
-                    prefs.edit().putString("pace",pace.name).apply()
-                    speed.text = "Ritmo: ${pace.title}"
-                    if (pace == Hid.Pace.YOUTUBE) {
-                        submit.isChecked = false
-                        message.text = "Abre Buscar en YouTube. Comprueba la frase antes de pulsar Enter."
-                    }
-                }.show()
-        }
-        pad = Touchpad(this, { code -> write(listOf(Hid.key(code))) }) { b,x,y,w -> remote?.pointer(b,x,y,w) }.apply {
-            tvMode = prefs.getBoolean("tvMode",true)
-            background = shape(Color.rgb(20,31,47)).apply { setStroke(dp(1),Color.rgb(51,68,89)) }
-            setTextColor(muted)
-            textSize = 14f
-            setLineSpacing(dp(5).toFloat(), 1f)
-        }.place(column, 126)
-        controls.add(pad)
-        val clicks = row()
-        primaryClick = button(clicks,"") {
-            if (pad.tvMode) write(listOf(Hid.key(Hid.ENTER))) else clickMouse(1)
-        }
-        secondaryClick = button(clicks,"") {
-            if (pad.tvMode) write(listOf(Hid.key(41))) else clickMouse(2)
-        }
-        controls.add(primaryClick)
-        controls.add(secondaryClick)
-        updateMode()
-        val title = row()
-        label("Teclado", 19, title)
-        layout = button(title, layoutName(), weight=0f) {
-            prefs.edit().putBoolean("latam", !spanish()).apply()
-            layout.text = layoutName()
-            message.text = "Usa la misma distribución configurada en la TV."
-        }
-        text = EditText(this).apply {
-            hint = "Escribe o pega una búsqueda"
-            setHintTextColor(muted)
-            setTextColor(Color.WHITE)
-            setPadding(dp(14),dp(10),dp(14),dp(10))
-            textSize = 16f
-            background = shape(panel)
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            setSelectAllOnFocus(true)
-            setOnEditorActionListener { _, action, _ ->
-                if (action == EditorInfo.IME_ACTION_SEND) { transmit(); true } else false
+        ui = RemotePanel(this,::navigate) { b,x,y,w ->
+            // Un clic puede llevar el foco a otro campo de la TV.
+            if (b != 0 && attached) {
+                detach(clear = true)
+                message.text = instructions()
             }
-        }.place(column,54)
-        val actions = row()
-        mic = button(actions,"Dictar") { if (speech != null) stopInput() else dictate() }
-        send = button(actions,"Enviar",true) { if (sending) stopInput() else transmit() }
-        submit = CheckBox(this).apply {
-            text = "Pulsar Enter después del texto"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            buttonTintList = android.content.res.ColorStateList.valueOf(mint)
-            // Mostrar lo recibido antes de buscar, salvo que el usuario elija confirmar automáticamente.
-            isChecked = prefs.getBoolean("enter",false)
-            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("enter",checked).apply() }
-        }.place(column,44)
-        message = label("Conecta tu TV y selecciona el buscador. Dictar envía la frase al terminar.",14)
-        message.setTextColor(mint)
-        val keys = row()
-        for ((name,code) in listOf("Esc" to 41, "Borrar" to Hid.BACKSPACE, "Enter" to Hid.ENTER)) {
-            controls.add(button(keys,name) { write(listOf(Hid.key(code))) })
+            remote?.pointer(b,x,y,w)
         }
-        val arrows = row()
-        for ((name,code) in listOf("←" to 80, "↑" to 82, "↓" to 81, "→" to 79)) {
-            controls.add(button(arrows,name) { write(listOf(Hid.key(code))) })
+        setContentView(ui)
+        ui.showMode(prefs.getBoolean("tvMode",true))
+        state.setOnClickListener { if (connected) options() else begin(true) }
+        ui.more.setOnClickListener { options() }
+        ui.keyboard.setOnClickListener {
+            text.requestFocus()
+            getSystemService(InputMethodManager::class.java).showSoftInput(text,0)
         }
-        label("Toca el modo para alternar entre Mando TV y Mouse. Borrar elimina un carácter en la TV.",13)
-        column.requestFocus()
+        ui.mode.setOnClickListener {
+            ui.showMode(!pad.tvMode)
+            prefs.edit().putBoolean("tvMode",pad.tvMode).apply()
+            message.text = if (pad.tvMode) "Flechas · Mantén el centro para volver"
+                else "Mouse · Mantén y mueve para arrastrar"
+        }
+        ui.back.setOnClickListener { navigate(41) }
+        ui.back.setOnLongClickListener {
+            if (pad.tvMode) navigate(41) else {
+                remote?.pointer(2)
+                remote?.pointer(0)
+            }
+            true
+        }
+        ui.less.setOnClickListener { volume(Hid.QUIETER) }
+        ui.mute.setOnClickListener { volume(Hid.MUTE) }
+        ui.moreVolume.setOnClickListener { volume(Hid.LOUDER) }
+        ui.mic.setOnClickListener {
+            when {
+                sending || speech != null -> stopInput()
+                else -> dictate()
+            }
+        }
+        ui.search.setOnClickListener { search() }
+        text.setOnEditorActionListener { _, action, event ->
+            if (action == EditorInfo.IME_ACTION_SEARCH ||
+                event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER) {
+                if (event == null || event.action == android.view.KeyEvent.ACTION_DOWN) search()
+                true
+            } else false
+        }
+        text.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable) {
+                if (updating) return
+                if (!connected || !liveEnabled() || draftOnly) {
+                    draftOnly = s.isNotEmpty()
+                    message.text = instructions()
+                    return
+                }
+                stream(s.toString())
+            }
+        })
+        message.text = instructions()
         refresh()
     }
 
-    private lateinit var primaryClick: Button
-    private lateinit var secondaryClick: Button
+    private fun spanish() = prefs.getBoolean("latam",true)
+    private fun liveEnabled() = prefs.getBoolean("live",true)
+    private fun autoEnter() = prefs.getBoolean("enter",false)
 
-    private fun updateMode() {
-        mode.text = if (pad.tvMode) "Mando TV  ⇄" else "Mouse  ⇄"
-        primaryClick.text = if (pad.tvMode) "Aceptar" else "Clic izquierdo"
-        secondaryClick.text = if (pad.tvMode) "Volver" else "Clic derecho"
+    private fun instructions() = when {
+        !connected -> "Toca Conectar TV para usar Bluetooth"
+        !liveEnabled() -> "Por frase · Toca la lupa para enviar y buscar"
+        !attached && text.length() > 0 -> "Borrador · La lupa enviará la frase completa"
+        else -> "En vivo · Abre un campo vacío en la TV"
     }
 
-    private fun spanish() = prefs.getBoolean("latam", true)
-    private fun layoutName() = if (spanish()) "Español LATAM" else "Inglés US"
+    // El borrador no se retransmite al volver a conectar o al cambiar de pantalla.
+    private fun detach(clear: Boolean = false) {
+        live.reset()
+        attached = false
+        valid = true
+        if (clear) setDraft("")
+        draftOnly = text.length() > 0
+    }
+
+    private fun setDraft(value: String) {
+        updating = true
+        text.setText(value)
+        text.setSelection(value.length)
+        updating = false
+    }
+
+    private fun options() {
+        val items = linkedMapOf<String, () -> Unit>()
+        items[if (connected) "Desconectar TV" else "Conectar TV"] = {
+            if (connected) disconnect() else begin(true)
+        }
+        items[if (liveEnabled()) "Escritura en vivo ✓ · Cambiar a frase" else "Por frase · Activar en vivo"] = {
+            if (attached) detach(clear = true)
+            prefs.edit().putBoolean("live",!liveEnabled()).apply()
+            message.text = instructions()
+        }
+        items["Ritmo de escritura · ${pace.title}"] = {
+            AlertDialog.Builder(this).setTitle("Ritmo de escritura")
+                .setItems(arrayOf("TV", "Lento", "Rápido", "YouTube · pausa entre palabras")) { _, i ->
+                    pace = Hid.Pace.values()[i]
+                    val edit = prefs.edit().putString("pace",pace.name)
+                    if (pace == Hid.Pace.YOUTUBE) edit.putBoolean("enter",false)
+                    edit.apply()
+                    message.text = "Ritmo · ${pace.title}"
+                }.show()
+        }
+        items[if (spanish()) "Teclado · Español LATAM" else "Teclado · Inglés US"] = {
+            prefs.edit().putBoolean("latam", !spanish()).apply()
+            message.text = "Usa la misma distribución que en la TV"
+        }
+        items["Buscar al dictar · " + if (autoEnter()) "Sí" else "No"] = {
+            prefs.edit().putBoolean("enter", !autoEnter()).apply()
+        }
+        if (connected) {
+            if (!liveEnabled()) items["Escribir frase sin buscar"] = { transmit(false) }
+            items["Borrar una letra en la TV"] = {
+                if (attached && valid && text.length() > 0) text.text.delete(text.length()-1,text.length())
+                else navigate(Hid.BACKSPACE)
+            }
+            items["Enter en la TV"] = { navigate(Hid.ENTER) }
+        }
+        items["Limpiar solo el celular"] = {
+            detach(clear = true)
+            message.text = instructions()
+        }
+        items["Mando WiFi"] = {
+            stopInput()
+            startActivity(Intent(this,WifiActivity::class.java))
+        }
+        AlertDialog.Builder(this).setTitle("Luna Remote")
+            .setItems(items.keys.toTypedArray()) { _, i -> items.values.elementAt(i)() }.show()
+    }
 
     private fun refresh() {
         val idle = !sending && speech == null
-        for (control in controls) {
+        val canEdit = speech == null && (!sending || (streaming && !live.submit))
+        for (control in listOf<View>(pad,ui.back,ui.less,ui.mute,ui.moreVolume) + ui.arrows.map { it.first }) {
             control.isEnabled = idle && connected
-            control.alpha = if (control.isEnabled) 1f else 0.55f
+            control.alpha = if (control.isEnabled) 1f else .66f
         }
-        text.isEnabled = idle
-        submit.isEnabled = idle
-        layout.isEnabled = idle
-        mode.isEnabled = idle
-        speed.isEnabled = idle
-        mic.isEnabled = !sending
-        mic.text = if (speech == null) "Dictar" else "Cancelar"
-        send.isEnabled = speech == null
-        send.text = if (sending) "Detener" else "Enviar"
-        link.text = if (connected) "Desconectar" else "Conectar"
+        state.isEnabled = idle
+        ui.mode.isEnabled = idle
+        text.isEnabled = canEdit
+        ui.keyboard.isEnabled = canEdit
+        ui.search.isEnabled = canEdit
+        ui.mic.removeCallbacks(showStop)
+        // Evitar que el icono cambie por cada pulsación corta.
+        if (streaming && !live.submit) ui.mic.postDelayed(showStop,240)
+        else ui.showStop(!idle)
+        ui.more.isEnabled = idle
     }
 
-    private fun clickMouse(button: Int) {
-        remote?.pointer(button)
-        remote?.pointer(0)
-    }
-
-    private fun transmit() {
-        if (sending || speech != null) return
-        if (!connected) { message.text = "Pulsa Conectar y elige tu TV para enviar."; return }
-        val keys = try { Hid.encode(text.text.toString(), spanish(), submit.isChecked) }
-        catch (e: IllegalArgumentException) { message.text = e.message; return }
+    private fun hideKeyboard() {
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(text.windowToken,0)
-        Log.i("Luna","Envío de texto Bluetooth")
-        write(keys, isText = true)
+        text.clearFocus()
     }
 
-    private fun write(keys: List<ByteArray>, isText: Boolean = false) {
+    private fun navigate(code: Int) {
+        if (!connected || sending || speech != null) return
+        hideKeyboard()
+        if (attached) detach(clear = true)
+        write(listOf(Hid.key(code)))
+        message.text = instructions()
+    }
+
+    private fun volume(mask: Int) {
+        if (!connected || sending || speech != null) return
+        pad.release()
+        sending = true
+        refresh()
+        remote?.volume(mask) {
+            sending = false
+            refresh()
+        }
+    }
+
+    private fun search() {
+        if (!connected) { begin(true); return }
+        if (speech != null || (sending && !streaming) || live.submit) return
+        if (text.text.isBlank()) {
+            message.text = "Escribe o dicta una búsqueda"
+            return
+        }
+        if (liveEnabled() && attached) stream(text.text.toString(),true)
+        else transmit(true)
+    }
+
+    /** Cada cambio del IME reemplaza el objetivo, incluso pegado y autocorrecciones. */
+    private fun stream(value: String, enter: Boolean = false) {
+        try {
+            live.edit(value,spanish(),enter)
+            valid = true
+        } catch (e: IllegalArgumentException) {
+            valid = false
+            message.text = e.message
+            return
+        }
+        attached = true
+        draftOnly = false
+        if (enter) hideKeyboard()
+        if (!streaming) {
+            pad.release()
+            sending = true
+            streaming = true
+            Log.i("Luna","Edición Bluetooth")
+            message.text = "En vivo · Lupa para buscar"
+            refresh()
+            nextEdit()
+        } else if (enter) refresh()
+    }
+
+    private fun nextEdit() {
+        val keys = if (valid) live.next() else null
+        if (keys == null) {
+            sending = false
+            streaming = false
+            if (valid) message.text = "En vivo · Lupa para buscar"
+            refresh()
+            return
+        }
+        val enter = keys.singleOrNull()?.get(2)?.toInt() == Hid.ENTER
+        if (enter) streaming = false
+        if (enter) {
+            message.text = "Buscando…"
+            refresh()
+        }
+        remote?.type(keys,true,pace,live = true) {
+            if (enter) finishSearch() else nextEdit()
+        }
+    }
+
+    private fun finishSearch() {
+        sending = false
+        streaming = false
+        detach(clear = true)
+        message.text = "Búsqueda enviada · Revisa la TV"
+        refresh()
+    }
+
+    private fun transmit(enter: Boolean) {
+        if (sending || speech != null || !connected) return
+        val keys = try { Hid.encode(text.text.toString(),spanish(),enter) }
+        catch (e: IllegalArgumentException) { message.text = e.message; return }
+        hideKeyboard()
+        Log.i("Luna","Envío de frase Bluetooth")
+        write(keys, isText = true, enter = enter)
+    }
+
+    private fun write(keys: List<ByteArray>, isText: Boolean = false, enter: Boolean = false) {
         if (!connected || sending) return
         sending = true
         pad.release()
         if (isText) message.text = "Enviando al televisor…"
         refresh()
         remote?.type(keys, isText, pace) {
-            sending = false
-            if (isText) message.text = if (submit.isChecked) "Enviado. Comprueba los resultados en la TV."
-                else "Revisa el texto en la TV. Si está completo, pulsa Enter."
-            refresh()
+            if (enter) finishSearch()
+            else {
+                sending = false
+                if (isText) {
+                    detach(clear = true)
+                    message.text = "Frase enviada · Pulsa OK para confirmar"
+                }
+                refresh()
+            }
         }
     }
 
     private fun stopInput() {
+        val cancelDictation = speech != null && connected
         speech?.cancel()
         speech = null
         pad.release()
         remote?.stop()
-        if (sending) message.text = "Envío detenido. Revisa lo escrito en la TV."
-        else message.text = "Listo para dictar o escribir."
+        val interrupted = sending
         sending = false
+        streaming = false
+        if (!cancelDictation) detach()
+        message.text = if (interrupted) "Envío detenido · Revisa la TV antes de continuar" else instructions()
         refresh()
     }
 
@@ -288,6 +339,8 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),2)
             return
         }
+        if (sending) return
+        hideKeyboard()
         val host = remote?.device
         speech = Dictation(this) { phrase, error ->
             speech?.cancel()
@@ -296,10 +349,13 @@ class MainActivity : Activity() {
             if (phrase.isNullOrBlank()) message.text = error
             else if (phrase.length > 200) message.text = "La frase supera los 200 caracteres. Dicta una más corta."
             else {
-                text.setText(phrase)
-                text.setSelection(phrase.length)
-                if (host != null && remote?.device == host) transmit()
-                else message.text = "Texto listo. Conecta la TV y pulsa Enviar."
+                setDraft(phrase)
+                if (host != null && remote?.device == host) {
+                    if (liveEnabled()) stream(phrase,autoEnter()) else transmit(autoEnter())
+                } else {
+                    detach()
+                    message.text = "Borrador listo · Conecta la TV y toca la lupa"
+                }
             }
         }
         message.text = "Escuchando…"
@@ -336,7 +392,7 @@ class MainActivity : Activity() {
         }
         remote?.close()
         connecting = choose
-        remote = BluetoothRemote(this,bluetooth,{ state.text = it }, {
+        remote = BluetoothRemote(this,bluetooth,{ state.text = "Conectar TV"; message.text = it }, {
             val saved = bluetooth.bondedDevices.firstOrNull { it.address == prefs.getString("host",null) }
             if (connecting || saved == null) chooseHost(bluetooth)
             else remote?.connect(saved)
@@ -345,7 +401,7 @@ class MainActivity : Activity() {
             connected = true
             prefs.edit().putString("host",device.address).apply()
             state.text = "●  ${device.name ?: "TV Bluetooth"}"
-            message.text = "Abre Buscar y espera a que aparezca el teclado. Dictar envía la frase al terminar."
+            message.text = instructions()
             refresh()
         }, {
             connected = false
@@ -397,7 +453,7 @@ class MainActivity : Activity() {
         stopInput()
         remote?.close()
         remote = null
-        state.text = "Bluetooth · Sin conexión"
+        state.text = "Conectar TV"
     }
 
     override fun onStop() {
