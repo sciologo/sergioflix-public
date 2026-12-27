@@ -906,7 +906,7 @@ class Subtitles:
         return 'subtitle_duration_mismatch' if duration and (
             end < duration * .78 or end > max(duration * 1.12, duration + 120)) else ''
 
-    async def _manual_vtt(self, source_id):
+    async def _manual_vtt(self, source_id, *, search_key=None):
         """Texto original elegido manualmente: identidad y cobertura, sin afirmar sincronía."""
         subtitle = await run_in_threadpool(self.playback.source, source_id)
         stream = subtitle['stream']
@@ -917,7 +917,18 @@ class Subtitles:
         if (subtitle['content_id'], subtitle['video_id']) != (video['content_id'], video['video_id']):
             raise ProviderError('invalid_subtitle', 'La pista no pertenece a esta reproducción.', 422)
         reason = identity_reason(video, {'name':stream.get('name',''), **stream.get('subtitleMetadata', {})})
-        if reason:
+        # Solo el reintento explícito puede ofrecer una pista ambigua. Al servirla,
+        # exigir que siga publicada para este mismo vídeo y audio.
+        if reason == 'identity_unverified':
+            key = self._preparation_key(video_source_id)
+            if search_key is not None:
+                allowed = key == search_key and key in self.fresh_searches
+            else:
+                allowed = any(item.get('identity_unverified') and item['source_id'] == source_id
+                              for item in self.manual_items.get(key, ()))
+            if not allowed:
+                raise ProviderError(reason, 'No se pudo confirmar esta pista.', 422)
+        elif reason:
             raise ProviderError(reason, 'Esta pista no corresponde a la edición elegida.', 422)
         body = await self._download_vtt(source_id)
         timings = _timings(body, 'vtt')
@@ -925,7 +936,7 @@ class Subtitles:
         end = max(end for _, end in timings) / 1000
         if self._coverage_reason(end, self._known_duration(video_source_id, video)):
             raise ProviderError('subtitle_duration_mismatch', 'Esta pista no cubre la edición del video. Elige otra versión.', 422)
-        return body, end, video.get('expected_duration_ms', 0)
+        return body, end, video.get('expected_duration_ms', 0), bool(reason)
 
     async def _prepare_alternatives(self, source_id, tracks):
         """Comprobar archivos de texto pequeños en paralelo, sin esperar análisis de audio."""
@@ -938,13 +949,14 @@ class Subtitles:
             if not track.get('source_id') or track.get('verified') or track.get('key') in known: return
             try:
                 async with asyncio.timeout(SEARCH_SECONDS):
-                    body, end, expected = await self._manual_vtt(track['source_id'])
+                    body, end, expected, ambiguous = await self._manual_vtt(track['source_id'], search_key=key)
                 body_hash = hashlib.sha256(body.encode()).hexdigest()
                 alignment_key = digest([source['video_id'], asset['key'], audio_key, body_hash])
                 # La identidad aproximada incluye el ID efímero: no cruza ediciones.
                 if key != self._preparation_key(source_id):
                     return
                 self.manual_items[key].append(dict(track, manual_only=True, alignment_key=alignment_key,
+                    identity_unverified=ambiguous,
                     _body_hash=body_hash, _timings=_timings(body, 'vtt'),
                     url=track['url'] + '?manual=true', _end_seconds=end, _expected_duration_ms=expected))
                 self._preparation_state(key, 'searching', message='Hay alternativas en español; comprobando sincronía.')
@@ -993,7 +1005,7 @@ class Subtitles:
 
     async def deliver(self, source_id, offset_ms=0, manual=False):
         if manual:
-            body, _, _ = await self._manual_vtt(source_id)
+            body, *_ = await self._manual_vtt(source_id)
             audit('subtitle_manual_delivery', status='unverified')
             return Response(prune(shift(body, offset_ms)), media_type='text/vtt; charset=utf-8')
         source = await run_in_threadpool(self.playback.source, source_id)

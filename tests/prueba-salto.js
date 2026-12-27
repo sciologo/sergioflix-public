@@ -3197,6 +3197,11 @@ comprobar('la calibración definitiva no duplica la corrección inicial',
   app.state.subs.sync === 0 && app.state.subs.list[app.state.subs.track].verified);
 
 prepararSubtituloPorDefecto('eng');
+app.loadSubtitles([],null,{subtitle_state:'available',subtitle_alternatives:[
+  Object.assign({},primeraRapida,{identity_unverified:true})]});
+comprobar('una alternativa de identidad incierta requiere elección explícita',
+  app.state.subs.list.length === 1 && app.state.subs.track === -1);
+prepararSubtituloPorDefecto('eng');
 var corregido = {subtitle_key:manualMovie.key,subtitle_manual:true,subtitle_offset_ms:2250,
   subtitle_alignment_key:marcaTexto};
 app.loadSubtitles([],corregido,{subtitle_state:'available',subtitle_alternatives:[primeraRapida]}); avanzar(100);

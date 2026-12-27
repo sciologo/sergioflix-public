@@ -120,3 +120,28 @@ def test_quick_options_are_published_before_the_shared_deadline_and_retained_on_
         assert final['subtitle_state']=='available' and final['subtitle_alternatives']
         assert await subs.prepared('video',.01)==final
     asyncio.run(run())
+
+
+def test_explicit_retry_offers_ambiguous_episode_only_for_manual_selection(tmp_path):
+    subs,video,subtitle,track = movie(tmp_path,'tt0877057:1:1',1440,1410)
+    video['subtitle_context'] = {'ambiguous':True}
+    subtitle['stream']['name'] = 'Death Note S01E01.srt'
+    async def tracks(_): return [track]
+    subs.tracks = tracks
+
+    async def run():
+        initial = await subs.prepared('video',5)
+        assert not initial['subtitle_alternatives']
+        retry = await subs.start_prepare('video',refresh=True)
+        assert not retry['subtitles']
+        option, = retry['subtitle_alternatives']
+        assert option['manual_only'] and option['identity_unverified'] and not option['verified']
+        assert b'Hola' in (await subs.deliver('full',manual=True)).body
+        subtitle['stream']['name'] = 'Death Note S01E02.srt'
+        with pytest.raises(ProviderError,match='episode_mismatch'):
+            await subs.deliver('full',manual=True)
+        subtitle['stream']['name'] = 'Death Note S01E01.srt'
+        subs.media_tools.audio_selections['video'] = 2
+        with pytest.raises(ProviderError,match='identity_unverified'):
+            await subs.deliver('full',manual=True)
+    asyncio.run(run())

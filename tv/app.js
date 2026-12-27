@@ -4575,7 +4575,7 @@
         play.live || play.localKaraoke || state.subs.disabled || state.subs.track >= 0) return false;
     for (var i = desde || 0; i < state.subs.list.length; i++) {
       var item = state.subs.list[i];
-      if (!item.manual_only || !item.key || !esSubtituloEspanol(item)) continue;
+      if (!item.manual_only || item.identity_unverified || !item.key || !esSubtituloEspanol(item)) continue;
       state.subs.track = i; state.subs.sync = item.suggested_offset_ms || 0;
       state.subs.manual = false; state.subs.restore = null;
       state.subs.provisional = true;
@@ -5023,7 +5023,7 @@
     }
     for (var i = 0; i < state.subs.list.length; i++) {
       options.push({ label: (state.subs.list[i].label || ('Español ' + (i + 1))) +
-        (state.subs.list[i].manual_only ? ' · sincronía sin comprobar' :
+        (state.subs.list[i].identity_unverified ? ' · sin confirmar' : state.subs.list[i].manual_only ? ' · sincronía sin comprobar' :
           state.subs.list[i].validation_required && !state.subs.list[i].verified ? ' · sin confirmar' : ''), pick: i });
     }
     options.push({ label: 'Sin subtítulos', pick: -1 });
