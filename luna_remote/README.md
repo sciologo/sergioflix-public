@@ -1,4 +1,4 @@
-# Luna Remote 0.7 | Teclado y mouse Bluetooth
+# Luna Remote 0.8 | Teclado y mouse Bluetooth
 
 ## Buscar directamente en YouTube del MU6100
 
@@ -18,6 +18,22 @@ positiva indica que el receptor aceptó el pedido. El mando no puede leer la pan
 No hay reenvío por teclado si falla la red. El destino WiFi es el MU6100 aunque el
 mando Bluetooth se conecte a otro equipo. En **⋯ → Búsqueda** puedes volver al
 teclado Bluetooth. El modo **Mando WiFi** con servidor del PC es independiente.
+
+## Volumen del MU6100
+
+Los botones −, altavoz y + ajustan volumen y silencio directamente por WiFi
+en el MU6100 configurado, aunque no haya Bluetooth ni esté abierto YouTube.
+La barra de estado muestra la lectura devuelta por la TV. No es necesario
+que el PC esté encendido. Este ajuste es independiente de la búsqueda y del
+modo de puntero. Si vas a controlar otro equipo, selecciona **⋯ → Volumen →
+TV conectada por Bluetooth**. Con esa opción se usa HID Consumer Control
+y su efecto depende del receptor.
+
+Luna comprueba el modelo y usa el servicio UPnP RenderingControl del MU6100
+por HTTP local en el puerto 9197. Lee el nivel antes de ajustarlo y después
+del cambio. Los toques rápidos en la misma dirección se agrupan y el nivel
+se limita al intervalo 0 a 100. Si falla la conexión, se cancelan los toques
+pendientes para evitar cambios tardíos.
 
 ## Mando y teclado Bluetooth
 
@@ -51,8 +67,7 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
    Sin conexión queda un borrador. El botón rojo permite detener el envío o dictado.
 7. Para el navegador, toca el icono de mouse. Un toque hace clic, mantener
    y deslizar arrastra y dos dedos mueven la rueda. Mantener Volver en este modo
-   hace clic derecho. Los tres botones inferiores envían bajar volumen, silencio
-   y subir volumen mediante HID Consumer Control. Su efecto depende del receptor.
+   hace clic derecho.
 
 ### Edición y recuperación
 

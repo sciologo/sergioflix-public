@@ -36,6 +36,10 @@ class MainActivity : Activity() {
     private val live = LiveText()
     private val youtubeIp by lazy { getString(R.string.youtube_ip) }
     private var wifiSearch: Thread? = null
+    private var volumeJob: Thread? = null
+    private val volumeQueue = java.util.ArrayDeque<Int>()
+    private fun wifiVolume() = youtubeIp.isNotEmpty() && prefs.getBoolean("wifiVolume",true)
+
     private fun directSearch() = youtube() && youtubeIp.isNotEmpty() &&
         prefs.getBoolean("directSearch",true)
 
@@ -168,6 +172,19 @@ class MainActivity : Activity() {
         items[if (connected) "Desconectar TV" else "Conectar Bluetooth"] = {
             if (connected) disconnect() else begin(true)
         }
+        if (youtubeIp.isNotEmpty()) {
+            items[if (wifiVolume()) "Volumen · MU6100 por WiFi" else "Volumen · Bluetooth"] = {
+                AlertDialog.Builder(this).setTitle("Control de volumen")
+                    .setSingleChoiceItems(arrayOf("MU6100 por WiFi","TV conectada por Bluetooth"),
+                        if (wifiVolume()) 0 else 1) { d, i ->
+                        cancelVolume()
+                        prefs.edit().putBoolean("wifiVolume",i == 0).apply()
+                        refresh()
+                        message.text = if (wifiVolume()) "Volumen · MU6100 por WiFi" else "Volumen · Bluetooth"
+                        d.dismiss()
+                    }.show()
+            }
+        }
         items["Escritura · ${inputMode.title}"] = {
             val modes = Hid.InputMode.values()
             AlertDialog.Builder(this).setTitle("Escritura")
@@ -223,9 +240,14 @@ class MainActivity : Activity() {
     private fun refresh() {
         val idle = !sending && speech == null
         val canEdit = speech == null && (!sending || (streaming && !live.submit))
-        for (control in listOf<View>(pad,ui.back,ui.less,ui.mute,ui.moreVolume) + ui.arrows.map { it.first }) {
+        for (control in listOf<View>(pad,ui.back) + ui.arrows.map { it.first }) {
             control.isEnabled = idle && connected
             control.alpha = if (control.isEnabled) 1f else .66f
+        }
+        val canAdjust = wifiVolume() || (idle && connected)
+        for (control in listOf(ui.less,ui.mute,ui.moreVolume)) {
+            control.isEnabled = canAdjust
+            control.alpha = if (canAdjust) 1f else .66f
         }
         // OK durante la última letra se encola como una única confirmación.
         if (connected && streaming && pad.tvMode && canEdit) {
@@ -261,7 +283,44 @@ class MainActivity : Activity() {
         if (connected) message.text = instructions()
     }
 
+    // Serializar los toques rápidos para que dos lecturas no usen el mismo nivel.
+    private fun nextVolume() {
+        val key = volumeQueue.pollFirst() ?: return
+        val steps = TvVolume.takeSteps(key,volumeQueue)
+        val ip = youtubeIp
+        val worker = Thread {
+            val current = Thread.currentThread()
+            val result = try { TvVolume.send(ip,key,steps) } catch (_: Exception) { null }
+            runOnUiThread {
+                if (volumeJob === current) {
+                    volumeJob = null
+                    if (result == null) volumeQueue.clear()
+                    val status = result?.let { "MU6100 · $it" } ?: "Sin respuesta de volumen · Revisa el WiFi"
+                    if (!sending && speech == null) message.text = status
+                    else android.widget.Toast.makeText(this,status,android.widget.Toast.LENGTH_SHORT).show()
+                    nextVolume()
+                }
+            }
+        }
+        volumeJob = worker
+        worker.start()
+    }
+
+    private fun cancelVolume() {
+        volumeQueue.clear()
+        volumeJob?.interrupt()
+        volumeJob = null
+    }
+
     private fun volume(mask: Int) {
+        if (wifiVolume()) {
+            if (volumeQueue.size < 5) volumeQueue.addLast(mask)
+            if (volumeJob == null) {
+                if (!sending && speech == null) message.text = "MU6100 · Ajustando volumen…"
+                nextVolume()
+            }
+            return
+        }
         if (!connected || sending || speech != null) return
         pad.release()
         sending = true
@@ -541,6 +600,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        cancelVolume()
         if (!pairing) release()
         super.onStop()
     }

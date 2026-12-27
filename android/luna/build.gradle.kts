@@ -23,7 +23,7 @@ val prepareLunaNetwork by tasks.registering {
     inputs.property("youtubeIp",youtubeIp)
     outputs.dir(networkRes)
     doLast {
-        // DIAL solo usa HTTP local. El resto conserva la política HTTPS original.
+        // DIAL y RenderingControl usan HTTP local. El resto conserva la política HTTPS original.
         val exception = if (youtubeIp.isEmpty()) "" else
             """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$youtubeIp</domain></domain-config>"""
         val output = networkRes.get().file("xml/security.xml").asFile
@@ -41,8 +41,8 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.8"
         resValue("string","youtube_ip",youtubeIp)
         resValue("string", "server", "https://${config["host"]}:8743")
     }
