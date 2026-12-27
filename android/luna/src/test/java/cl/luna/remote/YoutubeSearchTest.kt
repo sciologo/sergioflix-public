@@ -1,0 +1,21 @@
+package cl.luna.remote
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class YoutubeSearchTest {
+    @Test fun verifiedQueriesReplaceTheWholeField() {
+        assertEquals("launch=search&q=Karaoke%20Queen",YoutubeSearch.payload("Karaoke Queen"))
+        assertEquals("launch=search&q=Karaoke%20Bee%20Gees",YoutubeSearch.payload("Karaoke Bee Gees"))
+    }
+
+    @Test fun oneParameterWithUnicodeAndPunctuation() {
+        assertEquals("launch=search&q=Ni%C3%B1a%20%26%20C%2B%2B%3F%23%3D",
+            YoutubeSearch.payload("Niña & C++?#="))
+    }
+
+    @Test fun rejectInvalidQueries() {
+        for (input in listOf(" ","abc\u0000def","a".repeat(201)))
+            assertThrows(IllegalArgumentException::class.java) { YoutubeSearch.payload(input) }
+    }
+}

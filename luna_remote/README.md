@@ -1,6 +1,25 @@
-# Luna Remote 0.6 | Teclado y mouse Bluetooth
+# Luna Remote 0.7 | Teclado y mouse Bluetooth
 
-## Uso desde el celular
+## Buscar directamente en YouTube del MU6100
+
+Con el celular y el UN55MU6100 en la misma red doméstica y YouTube abierto,
+elige **⋯ → Escritura → YouTube**. El mensaje debe indicar **MU6100 por WiFi**.
+Escribe o dicta, toca la lupa y revisa los resultados. Edita la frase en el celular
+y vuelve a tocar la lupa para sustituir la consulta completa. No hace falta
+vaciar el campo de la TV, mover la selección, usar Bluetooth ni encender el PC.
+**Buscar al dictar** envía el resultado final sin pulsar la lupa si está activado.
+
+La búsqueda usa DIAL directamente desde Android. Solo se habilita al compilar con
+un único UN55MU6100 en la configuración privada y una IP local válida. Reserva
+su IP en el router. La dirección está en el APK. DIAL usa HTTP local sin cifrado
+en esa dirección, por lo que solo debe usarse en la red doméstica de confianza.
+Antes del envío, Luna comprueba el modelo y que YouTube esté visible. Una respuesta
+positiva indica que el receptor aceptó el pedido. El mando no puede leer la pantalla.
+No hay reenvío por teclado si falla la red. El destino WiFi es el MU6100 aunque el
+mando Bluetooth se conecte a otro equipo. En **⋯ → Búsqueda** puedes volver al
+teclado Bluetooth. El modo **Mando WiFi** con servidor del PC es independiente.
+
+## Mando y teclado Bluetooth
 
 Instala el APK sobre la versión anterior. Conserva los datos del modo WiFi si ambos
 paquetes usan la misma firma. Bluetooth funciona directamente desde Android 9
@@ -9,7 +28,7 @@ El modo WiFi sigue disponible en Android 8. La pantalla Bluetooth funciona sin
 iniciar el PC, abrir la API ni introducir el código de Luna.
 
 1. Cierra la app de teclado anterior. Android solo admite una app HID registrada.
-2. Activa Bluetooth y pulsa **Conectar**. Autoriza Dispositivos cercanos y elige
+2. Activa Bluetooth y pulsa **Conectar Bluetooth**. Autoriza Dispositivos cercanos y elige
    la TV si ya está vinculada. Comprueba el nombre del equipo antes de enviar.
 3. Para un equipo nuevo, pulsa **Vincular desde la TV** y acepta los 120 segundos
    de visibilidad. En Samsung MU de 2017 busca General → Administrador de
@@ -51,7 +70,7 @@ en la TV y usa **⋯ → Limpiar solo el celular** antes de volver a escribir.
 Una desconexión cancela las teclas pendientes y deja un borrador sin retransmitir.
 Al pulsar la lupa con un borrador se envía la frase completa.
 
-En **⋯** puedes enviar sin buscar o pulsar Enter. Elige Español LATAM o Inglés US según el teclado
+En **⋯** puedes enviar sin buscar por Bluetooth o pulsar Enter. Elige Español LATAM o Inglés US según el teclado
 físico configurado en la TV. Si hay un carácter incompatible como un emoji,
 corrígelo para continuar. Las letras ya enviadas pueden seguir en la pantalla.
 

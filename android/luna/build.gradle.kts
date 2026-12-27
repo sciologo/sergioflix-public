@@ -7,6 +7,33 @@ plugins {
 
 val local = rootProject.file("../private/luna")
 val config = JsonSlurper().parse(local.resolve("config.json")) as Map<*, *>
+// Solo el modelo comprobado. No incorporar la configuración privada al APK.
+val youtubeTv = (config["tvs"] as? Map<*, *>)?.values?.filterIsInstance<Map<*, *>>()
+    ?.singleOrNull { it["model"] == "UN55MU6100" }
+val youtubeIp = youtubeTv?.get("ip")?.toString().orEmpty()
+if (youtubeIp.isNotEmpty()) {
+    val parts = youtubeIp.split('.').map { it.toIntOrNull() ?: -1 }
+    require(parts.size == 4 && parts.all { it in 0..255 } && parts.joinToString(".") == youtubeIp &&
+        (parts[0] == 10 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 192 && parts[1] == 168))
+}
+val networkRes = layout.buildDirectory.dir("generated/lunaNetwork/res")
+val policyTemplate = file("security.xml")
+val prepareLunaNetwork by tasks.registering {
+    inputs.file(policyTemplate)
+    inputs.property("youtubeIp",youtubeIp)
+    outputs.dir(networkRes)
+    doLast {
+        // DIAL solo usa HTTP local. El resto conserva la política HTTPS original.
+        val exception = if (youtubeIp.isEmpty()) "" else
+            """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$youtubeIp</domain></domain-config>"""
+        val output = networkRes.get().file("xml/security.xml").asFile
+        output.parentFile.mkdirs()
+        output.writeText(policyTemplate.readText().replace("</network-security-config>",
+            "$exception\n</network-security-config>"))
+    }
+}
+tasks.named("preBuild") { dependsOn(prepareLunaNetwork) }
+
 android {
     namespace = "cl.luna.remote"
     compileSdk = 35
@@ -14,11 +41,13 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
+        resValue("string","youtube_ip",youtubeIp)
         resValue("string", "server", "https://${config["host"]}:8743")
     }
     // Únicamente el certificado público. Nunca incluir el directorio privado completo.
+    sourceSets["main"].res.srcDir(networkRes)
     sourceSets["main"].res.srcDir(local.resolve("android-res"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -34,6 +34,11 @@ class MainActivity : Activity() {
     private val state get() = ui.state
     private val text get() = ui.text
     private val live = LiveText()
+    private val youtubeIp by lazy { getString(R.string.youtube_ip) }
+    private var wifiSearch: Thread? = null
+    private fun directSearch() = youtube() && youtubeIp.isNotEmpty() &&
+        prefs.getBoolean("directSearch",true)
+
     private var inputMode = Hid.InputMode.YOUTUBE
     private var updating = false
     private var streaming = false
@@ -60,6 +65,7 @@ class MainActivity : Activity() {
             remote?.pointer(b,x,y,w)
         }
         setContentView(ui)
+        state.text = "Conectar Bluetooth"
         ui.showMode(youtube() || prefs.getBoolean("tvMode",true))
         state.setOnClickListener { if (connected) options() else begin(true) }
         ui.more.setOnClickListener { options() }
@@ -133,7 +139,8 @@ class MainActivity : Activity() {
     private fun autoEnter() = prefs.getBoolean("enter",false)
 
     private fun instructions() = when {
-        !connected -> if (youtube()) "YouTube · Toca Conectar TV" else "Toca Conectar TV para usar Bluetooth"
+        directSearch() -> "YouTube · MU6100 por WiFi · Toca la lupa"
+        !connected -> "Conecta el mando para usar el teclado"
         youtube() -> "YouTube · Edita aquí y busca con la lupa"
         !liveEnabled() -> "Por frase · Toca la lupa para enviar y buscar"
         !attached && text.length() > 0 -> "Borrador · La lupa enviará la frase completa"
@@ -158,7 +165,7 @@ class MainActivity : Activity() {
 
     private fun options() {
         val items = linkedMapOf<String, () -> Unit>()
-        items[if (connected) "Desconectar TV" else "Conectar TV"] = {
+        items[if (connected) "Desconectar TV" else "Conectar Bluetooth"] = {
             if (connected) disconnect() else begin(true)
         }
         items["Escritura · ${inputMode.title}"] = {
@@ -169,6 +176,12 @@ class MainActivity : Activity() {
                     changeInput(mode,mode == Hid.InputMode.YOUTUBE || pad.tvMode)
                     d.dismiss()
                 }.show()
+        }
+        if (youtube() && youtubeIp.isNotEmpty()) {
+            items[if (directSearch()) "Búsqueda · MU6100 por WiFi" else "Búsqueda · Teclado Bluetooth"] = {
+                prefs.edit().putBoolean("directSearch",!directSearch()).apply()
+                message.text = instructions()
+            }
         }
         items["Ritmo de escritura · ${pace.title}"] = {
             AlertDialog.Builder(this).setTitle("Ritmo de escritura")
@@ -188,7 +201,7 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("enter", !autoEnter()).apply()
         }
         if (connected) {
-            if (!liveEnabled()) items["Escribir frase sin buscar"] = { transmit(false) }
+            if (!liveEnabled() && !directSearch()) items["Escribir frase sin buscar"] = { transmit(false) }
             if (!youtube()) items["Borrar una letra en la TV"] = {
                 if (attached && valid && text.length() > 0) text.text.delete(text.length()-1,text.length())
                 else navigate(Hid.BACKSPACE)
@@ -260,14 +273,46 @@ class MainActivity : Activity() {
     }
 
     private fun search() {
-        if (!connected) { begin(true); return }
+        if (!directSearch() && !connected) { begin(true); return }
         if (speech != null || (sending && !streaming) || live.submit) return
         if (text.text.isBlank()) {
             message.text = "Escribe o dicta una búsqueda"
             return
         }
-        if (liveEnabled() && attached) stream(text.text.toString(),true)
+        if (directSearch()) searchOnWifi(text.text.toString())
+        else if (liveEnabled() && attached) stream(text.text.toString(),true)
         else transmit(true)
+    }
+
+    // No limpiar el borrador. La siguiente petición sustituye la búsqueda completa.
+    private fun searchOnWifi(query: String) {
+        hideKeyboard()
+        pad.release()
+        sending = true
+        message.text = "Buscando en el MU6100…"
+        refresh()
+        Log.i("Luna","Búsqueda DIAL en YouTube")
+        val host = youtubeIp
+        val worker = Thread {
+            val current = Thread.currentThread()
+            val result = try {
+                YoutubeSearch.send(host,query)
+            } catch (_: IllegalArgumentException) {
+                "Usa de 1 a 200 caracteres visibles."
+            } catch (_: Exception) {
+                "Sin confirmación. Revisa el WiFi y el MU6100."
+            }
+            runOnUiThread {
+                if (wifiSearch === current) {
+                    wifiSearch = null
+                    sending = false
+                    message.text = result
+                    refresh()
+                }
+            }
+        }
+        wifiSearch = worker
+        worker.start()
     }
 
     /** Cada cambio del IME reemplaza el objetivo, incluso pegado y autocorrecciones. */
@@ -351,6 +396,8 @@ class MainActivity : Activity() {
     }
 
     private fun stopInput() {
+        wifiSearch?.interrupt()
+        wifiSearch = null
         val cancelDictation = speech != null && connected
         speech?.cancel()
         speech = null
@@ -380,7 +427,10 @@ class MainActivity : Activity() {
             else if (phrase.length > 200) message.text = "La frase supera los 200 caracteres. Dicta una más corta."
             else {
                 setDraft(phrase)
-                if (host != null && remote?.device == host) {
+                if (directSearch()) {
+                    if (autoEnter()) searchOnWifi(phrase)
+                    else message.text = "MU6100 · Revisa el dictado y toca la lupa"
+                } else if (host != null && remote?.device == host) {
                     when {
                         liveEnabled() -> stream(phrase,autoEnter())
                         youtube() && !autoEnter() -> message.text = "Revisa el dictado y toca la lupa"
@@ -426,7 +476,7 @@ class MainActivity : Activity() {
         }
         remote?.close()
         connecting = choose
-        remote = BluetoothRemote(this,bluetooth,{ state.text = "Conectar TV"; message.text = it }, {
+        remote = BluetoothRemote(this,bluetooth,{ state.text = "Conectar Bluetooth"; message.text = it }, {
             val saved = bluetooth.bondedDevices.firstOrNull { it.address == prefs.getString("host",null) }
             if (connecting || saved == null) chooseHost(bluetooth)
             else remote?.connect(saved)
@@ -487,7 +537,7 @@ class MainActivity : Activity() {
         stopInput()
         remote?.close()
         remote = null
-        state.text = "Conectar TV"
+        state.text = "Conectar Bluetooth"
     }
 
     override fun onStop() {
