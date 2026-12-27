@@ -8,6 +8,30 @@ import java.net.URL
 
 /** Solo la IP local configurada en el APK. Verificar el modelo antes de operar. */
 internal object SamsungTv {
+    // Usar solo las dos apps conocidas y esperar a que Tizen las traiga al frente.
+    fun open(ip: String, youtube: Boolean): Boolean {
+        if (!isMu6100(ip)) return false
+        val app = if (youtube) "applications/111299001912" else "applications/SergioFlx1.SergioFlix"
+        val name = if (youtube) "YouTube" else "SergioFlix"
+        val status = read(ip,app)
+        if (status.optString("name") != name) return false
+        if (status.optBoolean("visible")) return true
+        val launch = connection(ip,8001,"/api/v2/$app")
+        try {
+            launch.requestMethod = "POST"
+            launch.doOutput = true
+            launch.setFixedLengthStreamingMode(0)
+            if (Thread.currentThread().isInterrupted) return false
+            launch.outputStream.close()
+            if (launch.responseCode !in 200..299) return false
+        } finally { launch.disconnect() }
+        repeat(15) {
+            Thread.sleep(600)
+            if (read(ip,app).optBoolean("visible")) return true
+        }
+        return false
+    }
+
     fun isMu6100(ip: String) = read(ip,"").getJSONObject("device").optString("modelName") == "UN55MU6100"
 
     fun connection(ip: String, port: Int, path: String) =

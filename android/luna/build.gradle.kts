@@ -17,10 +17,12 @@ if (youtubeIp.isNotEmpty()) {
         (parts[0] == 10 || parts[0] == 172 && parts[1] in 16..31 || parts[0] == 192 && parts[1] == 168))
 }
 val networkRes = layout.buildDirectory.dir("generated/lunaNetwork/res")
+val sergioCert = local.resolve("android-res/raw/sergio_server.crt").isFile
 val policyTemplate = file("security.xml")
 val prepareLunaNetwork by tasks.registering {
     inputs.file(policyTemplate)
     inputs.property("youtubeIp",youtubeIp)
+    inputs.property("sergioCert",sergioCert)
     outputs.dir(networkRes)
     doLast {
         // DIAL y RenderingControl usan HTTP local. El resto conserva la política HTTPS original.
@@ -28,7 +30,9 @@ val prepareLunaNetwork by tasks.registering {
             """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$youtubeIp</domain></domain-config>"""
         val output = networkRes.get().file("xml/security.xml").asFile
         output.parentFile.mkdirs()
-        output.writeText(policyTemplate.readText().replace("</network-security-config>",
+        val policy = if (!sergioCert) policyTemplate.readText() else policyTemplate.readText()
+            .replace("</trust-anchors>", """<certificates src="@raw/sergio_server"/></trust-anchors>""")
+        output.writeText(policy.replace("</network-security-config>",
             "$exception\n</network-security-config>"))
     }
 }
@@ -41,8 +45,9 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.9"
+        versionCode = 11
+        versionName = "0.11"
+        resValue("string","sergio_url",if (sergioCert) "https://${config["host"]}:8443/api/" else "")
         resValue("string","youtube_ip",youtubeIp)
         resValue("string", "server", "https://${config["host"]}:8743")
     }

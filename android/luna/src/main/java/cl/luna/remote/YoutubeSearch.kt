@@ -12,12 +12,8 @@ internal object YoutubeSearch {
 
     fun send(ip: String, text: String): String {
         val data = payload(text).toByteArray(Charsets.UTF_8)
-        // Si cambió la IP o la app visible, no enviar la consulta a otro equipo.
-        if (!SamsungTv.isMu6100(ip))
-            return "La TV no coincide con el MU6100. Revisa la red."
-        val app = SamsungTv.read(ip,"applications/111299001912")
-        if (app.optString("name") != "YouTube" || !app.optBoolean("visible"))
-            return "Abre YouTube en el MU6100 y toca la lupa."
+        if (!SamsungTv.open(ip,youtube = true))
+            return "No se pudo abrir YouTube en el MU6100."
         val request = SamsungTv.connection(ip,8080,"/ws/apps/YouTube")
         return try {
             request.requestMethod = "POST"

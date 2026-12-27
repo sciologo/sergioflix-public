@@ -39,6 +39,9 @@ class MainActivity : Activity() {
     private val text get() = ui.text
     private val live = LiveText()
     private val youtubeIp by lazy { getString(R.string.youtube_ip) }
+    private var sergio = false
+    private val service by lazy { SergioSearch(getString(R.string.sergio_url),prefs) }
+    private val tvConnection by lazy { TvConnection(ui.wifi,youtubeIp) }
     private var wifiSearch: Thread? = null
     private var volumeJob: Thread? = null
     private val volumeQueue = java.util.ArrayDeque<Int>()
@@ -73,8 +76,17 @@ class MainActivity : Activity() {
             remote?.pointer(b,x,y,w)
         }
         setContentView(ui)
+        sergio = prefs.getBoolean("sergio",false) && service.paired &&
+            youtubeIp.isNotEmpty() && getString(R.string.sergio_url).isNotEmpty()
+        ui.destination(sergio,!sergio && directSearch())
+        if (youtubeIp.isEmpty()) ui.wifi.visibility = View.GONE
+        if (youtubeIp.isEmpty() || getString(R.string.sergio_url).isEmpty()) ui.destinations.visibility = View.GONE
+        ui.youtube.setOnClickListener { selectSergio(false) }
+        ui.sergio.setOnClickListener {
+            if (!service.paired) linkSergio() else selectSergio(true)
+        }
         state.text = "Conectar Bluetooth"
-        ui.showMode(youtube() || prefs.getBoolean("tvMode",true))
+        ui.showMode(prefs.getBoolean("tvMode",true))
         state.setOnClickListener { if (connected) options() else begin(true) }
         ui.more.setOnClickListener { options() }
         ui.keyboard.setOnClickListener {
@@ -82,7 +94,11 @@ class MainActivity : Activity() {
             getSystemService(InputMethodManager::class.java).showSoftInput(text,0)
         }
         ui.mode.setOnClickListener {
-            if (pad.tvMode) {
+            if (networkSearch() && ui.destinations.visibility == View.VISIBLE) {
+                // El mouse solo cambia la navegación, nunca el destino de la frase.
+                ui.showMode(!pad.tvMode)
+                prefs.edit().putBoolean("tvMode",pad.tvMode).apply()
+            } else if (pad.tvMode) {
                 val other = prefs.getString("mouseInput",null)
                 val mode = if (other == Hid.InputMode.PHRASE.name) Hid.InputMode.PHRASE else Hid.InputMode.LIVE
                 changeInput(mode,false)
@@ -137,7 +153,57 @@ class MainActivity : Activity() {
 
     private fun spanish() = prefs.getBoolean("latam",true)
     private fun youtube() = inputMode == Hid.InputMode.YOUTUBE
-    private fun liveEnabled() = inputMode.sendChanges
+    private fun liveEnabled() = !sergio && inputMode.sendChanges
+    private fun networkSearch() = sergio || directSearch()
+
+    private fun selectSergio(enabled: Boolean) {
+        detach()
+        sergio = enabled
+        inputMode = Hid.InputMode.YOUTUBE
+        prefs.edit().putBoolean("sergio",enabled).putBoolean("directSearch",true)
+            .putString("inputMode",inputMode.name).apply()
+        ui.destination(enabled,!enabled)
+        message.text = instructions()
+    }
+
+    // Reutilizar el vínculo de dispositivo de SergioFlix, nunca la clave del administrador.
+    private fun linkSergio() {
+        val code = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(8))
+            gravity = android.view.Gravity.CENTER
+            hint = "8 dígitos"
+        }
+        AlertDialog.Builder(this).setTitle("Vincular SergioFlix")
+            .setMessage("En el panel del PC, toca «Generar código para el televisor». Escríbelo aquí una sola vez.")
+            .setView(code).setNegativeButton("Cancelar",null)
+            .setPositiveButton("Vincular") { _,_ ->
+                val pin = code.text.toString()
+                if (pin.length != 8) {
+                    message.text = "Toca la S e ingresa los 8 dígitos"
+                    return@setPositiveButton
+                }
+                sending = true
+                refresh()
+                message.text = "Vinculando SergioFlix…"
+                val worker = Thread {
+                    val current = Thread.currentThread()
+                    val error = try {
+                        if (service.pair(pin)) null else "Código inválido o vencido. Genera otro en el PC."
+                    } catch (_: Exception) { "No se pudo conectar con el PC de SergioFlix." }
+                    runOnUiThread {
+                        if (wifiSearch === current) {
+                            wifiSearch = null
+                            sending = false
+                            if (error == null) selectSergio(true) else message.text = error
+                            refresh()
+                        }
+                    }
+                }
+                wifiSearch = worker
+                worker.start()
+            }.show()
+    }
 
     private fun changeInput(mode: Hid.InputMode, tv: Boolean) {
         if (attached) detach(clear = true)
@@ -150,10 +216,11 @@ class MainActivity : Activity() {
     }
 
     // El ritmo YouTube puede desactivar Enter en un teclado físico. DIAL no usa Enter.
-    private fun voicePreference() = if (directSearch()) "wifiVoiceSearch" else "enter"
-    private fun autoEnter() = prefs.getBoolean(voicePreference(),directSearch())
+    private fun voicePreference() = if (networkSearch()) "wifiVoiceSearch" else "enter"
+    private fun autoEnter() = prefs.getBoolean(voicePreference(),networkSearch())
 
     private fun instructions() = when {
+        sergio -> "SergioFlix IA · Dicta o toca la lupa"
         directSearch() -> "YouTube · MU6100 por WiFi · Toca la lupa"
         !connected -> "Conecta el mando para usar el teclado"
         youtube() -> "YouTube · Edita aquí y busca con la lupa"
@@ -201,13 +268,17 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Escritura")
                 .setSingleChoiceItems(modes.map { it.title }.toTypedArray(),inputMode.ordinal) { d, i ->
                     val mode = modes[i]
+                    sergio = false
+                    prefs.edit().putBoolean("sergio",false).apply()
                     changeInput(mode,mode == Hid.InputMode.YOUTUBE || pad.tvMode)
+                    ui.destination(false,directSearch())
                     d.dismiss()
                 }.show()
         }
-        if (youtube() && youtubeIp.isNotEmpty()) {
+        if (!sergio && youtube() && youtubeIp.isNotEmpty()) {
             items[if (directSearch()) "Búsqueda · MU6100 por WiFi" else "Búsqueda · Teclado Bluetooth"] = {
                 prefs.edit().putBoolean("directSearch",!directSearch()).apply()
+                ui.destination(false,directSearch())
                 message.text = instructions()
             }
         }
@@ -229,7 +300,7 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean(voicePreference(), !autoEnter()).apply()
             message.text = if (autoEnter()) "Buscar al dictar activado" else "Revisa el dictado antes de buscar"
         }
-        if (connected) {
+        if (connected && !sergio) {
             if (!liveEnabled() && !directSearch()) items["Escribir frase sin buscar"] = { transmit(false) }
             if (!youtube()) items["Borrar una letra en la TV"] = {
                 if (attached && valid && text.length() > 0) text.text.delete(text.length()-1,text.length())
@@ -267,6 +338,8 @@ class MainActivity : Activity() {
             pad.alpha = 1f
         }
         state.isEnabled = idle
+        ui.sergio.isEnabled = idle
+        ui.youtube.isEnabled = idle
         ui.mode.isEnabled = idle
         text.isEnabled = canEdit
         ui.keyboard.isEnabled = canEdit
@@ -344,13 +417,14 @@ class MainActivity : Activity() {
     }
 
     private fun search() {
-        if (!directSearch() && !connected) { begin(true); return }
+        if (!networkSearch() && !connected) { begin(true); return }
         if (speech != null || (sending && !streaming) || live.submit) return
         if (text.text.isBlank()) {
             message.text = "Escribe o dicta una búsqueda"
             return
         }
-        if (directSearch()) searchOnWifi(text.text.toString())
+        if (sergio && !service.paired) linkSergio()
+        else if (networkSearch()) searchOnWifi(text.text.toString())
         else if (liveEnabled() && attached) stream(text.text.toString(),true)
         else transmit(true)
     }
@@ -360,14 +434,15 @@ class MainActivity : Activity() {
         hideKeyboard()
         pad.release()
         sending = true
-        message.text = "Buscando en el MU6100…"
+        val useSergio = sergio
+        message.text = if (useSergio) "Abriendo SergioFlix IA…" else "Buscando en YouTube…"
         refresh()
-        Log.i("Luna","Búsqueda DIAL en YouTube")
+        Log.i("Luna",if (useSergio) "Búsqueda en SergioFlix" else "Búsqueda DIAL en YouTube")
         val host = youtubeIp
         val worker = Thread {
             val current = Thread.currentThread()
             val result = try {
-                YoutubeSearch.send(host,query)
+                if (useSergio) service.send(host,query) else YoutubeSearch.send(host,query)
             } catch (_: IllegalArgumentException) {
                 "Usa de 1 a 200 caracteres visibles."
             } catch (_: Exception) {
@@ -486,7 +561,7 @@ class MainActivity : Activity() {
         Log.i("Luna","Solicitud de dictado")
         // El diálogo nativo es visible incluso si no hay un RecognitionService
         // disponible para Luna. Solo Android captura audio en este recorrido.
-        if (directSearch()) {
+        if (networkSearch()) {
             try {
                 startActivityForResult(Dictation.request(),voiceRequest)
                 return
@@ -553,7 +628,7 @@ class MainActivity : Activity() {
         if (sending || speech != null) return
         Log.i("Luna","Dictado final recibido")
         setDraft(phrase)
-        if (directSearch()) {
+        if (networkSearch()) {
             if (autoEnter()) search()
             else message.text = "MU6100 · Revisa el dictado y toca la lupa"
         } else if (host != null && remote?.device == host) {
@@ -578,6 +653,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        tvConnection.start()
         if (!pairing && remote == null && prefs.contains("host") && btPermissions.all {
                 checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin(false)
     }
@@ -615,7 +691,7 @@ class MainActivity : Activity() {
         }, {
             connected = false
             // La conexión HID puede cambiar al regresar del diálogo de Android.
-            if (wifiSearch != null || (directSearch() && speech != null)) refresh()
+            if (wifiSearch != null || (networkSearch() && speech != null)) refresh()
             else stopInput()
         })
         remote?.start()
@@ -678,6 +754,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        tvConnection.stop()
         cancelVolume()
         if (!pairing) release()
         super.onStop()

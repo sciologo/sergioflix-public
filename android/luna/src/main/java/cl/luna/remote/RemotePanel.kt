@@ -62,7 +62,7 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
         setTextColor(muted)
     }
 
-    val state = label(16).apply {
+    val state = label(14).apply {
         text = "Conectar TV"
         setTextColor(Color.WHITE)
         setTypeface(typeface, Typeface.BOLD)
@@ -71,6 +71,33 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
         background = RippleDrawable(ColorStateList.valueOf(0x33ffffff),null,shape(Color.WHITE,24))
     }
     val more = icon(R.drawable.ic_more,"Opciones")
+    val wifi = icon(R.drawable.ic_wifi,"Comprobar WiFi de la TV")
+    private fun target(name: String, logo: Int) = label(14).apply {
+        text = name
+        setTypeface(typeface,Typeface.BOLD)
+        setCompoundDrawablesWithIntrinsicBounds(logo,0,0,0)
+        compoundDrawablePadding = dp(5)
+        gravity = Gravity.CENTER
+        isSingleLine = true
+        setPadding(dp(8),0,dp(8),0)
+    }
+    val sergio = target("SergioFlix IA",R.drawable.ic_sergio)
+    val youtube = target("YouTube",R.drawable.ic_youtube)
+
+    fun destination(isSergio: Boolean, isYoutube: Boolean) {
+        for (view in listOf(sergio,youtube)) {
+            val active = if (view === sergio) isSergio else isYoutube
+            view.isSelected = active
+            view.setTextColor(if (active) Color.WHITE else muted)
+            view.alpha = if (active) 1f else .72f
+            view.background = RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+                shape(if (active) 0xff39393f.toInt() else 0,24,if (active) 0x44ffffff else 0),
+                shape(Color.WHITE,24))
+        }
+        val name = if (isSergio) "SergioFlix IA" else if (isYoutube) "YouTube" else "la TV"
+        text.hint = if (isSergio) name else "Buscar en $name"
+        search.contentDescription = "Buscar en $name"
+    }
     val message = label(13).apply {
         maxLines = 3
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -104,6 +131,7 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     )
     private val deck = FrameLayout(context)
     private val head = row(56)
+    val destinations = row(48)
     private val field = row(64)
     private val hint = label(13)
     private val actions: LinearLayout
@@ -119,7 +147,13 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
             setColorFilter(red)
         },48)
         head.item(state)
+        head.item(wifi,48,48)
         head.item(more,48)
+        destinations.background = shape(0xff19191d.toInt(),26)
+        destinations.setPadding(dp(4),dp(4),dp(4),dp(4))
+        destinations.item(youtube)
+        destinations.item(sergio)
+        (destinations.layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8)
         field.background = shape(0xff19191d.toInt(),24,0x36ffffff)
         field.setPadding(dp(4),0,dp(7),0)
         field.item(keyboard,48)
@@ -169,7 +203,8 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val availableWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
+        val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom -
+            (if (destinations.visibility == VISIBLE) dp(56) else 0)
         val compact = height < dp(610)
         column.layoutParams.width = minOf(availableWidth,dp(438))
         // Reservar el espacio de escritura antes de calcular el tamaño del mando.

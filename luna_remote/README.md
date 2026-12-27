@@ -1,9 +1,45 @@
-# Luna Remote 0.9 | Teclado y mouse Bluetooth
+# Luna Remote 0.11 | Mando WiFi y Bluetooth
+
+## WiFi y SergioFlix IA
+
+El icono WiFi verde indica que el MU6100 respondió en la red local. Se actualiza
+cada 15 segundos con Luna en primer plano. Tócalo para reconectar o abrir los
+ajustes de red si no responde. Las flechas, OK y el mouse siguen usando Bluetooth.
+
+El selector **YouTube | SergioFlix IA** dirige la lupa y el dictado. Luna recuerda
+la elección al cerrarse. Cambiar el destino conserva el borrador. Solo al buscar
+se abre la aplicación seleccionada en el MU6100. Cambiar a mouse conserva el
+destino. Si prefieres escribir en el navegador por Bluetooth usa **⋯ → Escritura**.
+
+Para usar SergioFlix por primera vez genera
+un código de ocho dígitos en el panel de administración del PC con **Generar
+código para el televisor** y escríbelo en Luna. Es de un solo uso y dura cinco
+minutos. Si vuelves a abrir el diálogo necesitarás un código vigente.
+
+La TV debe estar encendida, con SergioFlix instalado y vinculado, y el servidor
+del PC debe tener su asistente configurado. Luna abre SergioFlix en el MU6100
+al enviar. El mensaje de recepción confirma que la TV inició la consulta.
+El resultado de la IA aparece en la TV. Una película en curso puede pausarse.
+
+### Activar la integración en una instalación doméstica
+
+1. En el servidor, guarda la IPv4 local del MU6100 en `private/luna-tv.ip`
+   y reinicia el servicio. Actualiza también la carpeta `tv/` y vuelve a abrir
+   SergioFlix en Tizen. Sin ese archivo las rutas de Luna quedan desactivadas.
+2. Antes de compilar, copia solo el certificado público `private/server.crt` a
+   `private/luna/android-res/raw/sergio_server.crt`. El host de Luna debe ser
+   el del servidor HTTPS de SergioFlix en el puerto 8443. Sin ese certificado
+   se oculta la S. El APK personal y las direcciones locales quedan fuera de Git.
+3. El servidor usa un único proceso para HTTPS y HTTP local. Solo la TV indicada
+   y autenticada puede recoger la consulta. Se mantiene en memoria hasta recibir
+   confirmación o durante 20 segundos. Una espera anterior de la TV se invalida
+   al volver del segundo plano. El teléfono conserva su clave en datos privados.
 
 ## Buscar directamente en YouTube del MU6100
 
-Con el celular y el UN55MU6100 en la misma red doméstica y YouTube abierto,
-elige **⋯ → Escritura → YouTube**. El mensaje debe indicar **MU6100 por WiFi**.
+Con el celular y el UN55MU6100 en la misma red doméstica, selecciona **YouTube**.
+En una instalación sin selector, elige **⋯ → Escritura → YouTube** y activa
+la búsqueda por WiFi. El mensaje debe indicar **MU6100 por WiFi**.
 Escribe o dicta, toca la lupa y revisa los resultados. Edita la frase en el celular
 y vuelve a tocar la lupa para sustituir la consulta completa. No hace falta
 vaciar el campo de la TV, mover la selección, usar Bluetooth ni encender el PC.
@@ -158,7 +194,7 @@ Set-Location ..
 
 3. Instala en tu Android el APK local de prueba de
    `android/luna/build/outputs/apk/debug/luna-debug.apk`. Incluye únicamente
-   la dirección local y el certificado **público** de Luna como ancla de confianza.
+   las direcciones locales y los certificados **públicos** configurados como anclas de confianza.
 Los siguientes pasos solo se necesitan para el modo WiFi.
 
 4. Si Windows bloquea el acceso desde el móvil, solo en tu red doméstica de

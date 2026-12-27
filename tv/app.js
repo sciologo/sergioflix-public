@@ -1956,7 +1956,7 @@
   // El botón siempre inicia una consulta. Volver de una ficha conserva la selección.
   function nuevaConsultaIA() { abrirAsistente(true); }
 
-  function abrirAsistente(nueva) {
+  function abrirAsistente(nueva, consultaLuna) {
     if (state.screen === 'pair' || state.assistantOpen) return;
     pausarPortada();
     state.assistantOriginZone = state.homeZone;
@@ -1968,6 +1968,12 @@
     // Al abrir sobre una película se pausa el sonido para que el dictado se entienda.
     state.assistantResume = state.screen === 'player' && state.playing && !el('video').paused;
     if (state.assistantResume) try { el('video').pause(); } catch (error) { /* continúa */ }
+    if (consultaLuna) {
+      state.assistantZone = 'input';
+      el('assistant-input').value = consultaLuna;
+      enviarAsistente();
+      return;
+    }
     // El dictado es explícito. El teclado y las búsquedas anteriores quedan intactos al cancelar.
     if (nueva && window.VozTV) {
       state.assistantEditing = false; state.assistantZone = 'voz';
@@ -6113,7 +6119,50 @@
 
   /* --------------------------------------------------------------- inicio */
 
+  // Solo la TV vinculada recibe consultas. La espera larga se cancela al ocultar la app.
+  function escucharLuna() {
+    if (!window.navigator || !/Tizen|SMART-TV/i.test(window.navigator.userAgent)) return;
+    var active = null, timer, disabled = false;
+    function listen() {
+      window.clearTimeout(timer);
+      if (disabled || document.hidden || active) return;
+      if (!state.key || state.screen === 'pair' || state.screen === 'brand') {
+        timer = window.setTimeout(listen, 1500);
+        return;
+      }
+      var xhr = active = new XMLHttpRequest();
+      xhr.open('POST', '/api/luna/recibir', true);
+      xhr.timeout = 30000;
+      xhr.setRequestHeader('X-API-Key', state.key);
+      xhr.onloadend = function () {
+        if (xhr !== active) return;
+        active = null;
+        disabled = xhr.status === 403 || xhr.status === 404;
+        timer = window.setTimeout(listen, xhr.status === 204 ? 100 : 3000);
+        if (xhr.status !== 200 || document.hidden || !state.key || state.screen === 'pair') return;
+        var data;
+        try { data = JSON.parse(xhr.responseText); } catch (error) { return; }
+        if (!data.prompt || !/^[a-f0-9]{32}$/.test(data.id)) return;
+        var resume = state.assistantOpen && state.assistantResume;
+        if (state.assistantOpen) cerrarAsistente(false);
+        abrirAsistente(false, data.prompt);
+        if (resume) state.assistantResume = true;
+        var ack = new XMLHttpRequest();
+        ack.open('POST', '/api/luna/confirmar/' + data.id, true);
+        ack.setRequestHeader('X-API-Key', state.key);
+        ack.send();
+      };
+      xhr.send();
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden && active) active.abort();
+      listen();
+    });
+    listen();
+  }
+
   function start() {
+    escucharLuna();
     document.addEventListener('keydown', onKey, false);
     document.addEventListener('keyup', onKeyUp, false);
     function suspender() {

@@ -335,6 +335,8 @@ def create_app(settings: Settings | None = None, store=None, transport=None, dns
 
     from app.orbita import register as register_orbita
     register_orbita(app, authorized, key_header, ROOT / "private" / "orbita.key")
+    from app.luna import register as register_luna
+    register_luna(app, authorized, ROOT / "private" / "luna-tv.ip")
 
     @app.middleware("http")
     async def request_audit(request, call_next):
