@@ -1,27 +1,34 @@
-# Luna Remote 0.17 | Mando WiFi y Bluetooth
+# Luna Remote 0.19 | Mando WiFi y Bluetooth
 
 El ícono S Play Esencial identifica a Luna Remote en Android y en la cabecera del mando.
 
 ## WiFi y SergioFlix IA
 
 Toca **WiFi** en la cabecera y elige **MU6100 · 55″** o **The Frame · 43″**.
-El indicador verde significa que el modelo elegido respondió. Se actualiza cada
-15 segundos con la app en primer plano. Selecciona **Reconectar** para comprobarlo
-de inmediato. Luna conserva tu elección incluso si apagas la TV. La actualización
+Luna comprueba la red y recupera el mando de la TV elegida. El icono verde
+indica que la red y los enlaces de control están listos, el amarillo indica
+conexión parcial o en curso, y el rojo indica que no hay conexión. El estado
+refleja los enlaces y no confirma cada pulsación en la TV. La comprobación de
+red se repite cada 15 segundos con la app en primer plano. Para reintentar,
+toca **WiFi → Reconectar**. Si aparece **Abrir WiFi**, vuelve a Luna después
+de elegir la red del televisor. Luna conserva tu elección incluso si apagas la TV. La actualización
 mantiene el MU6100 como destino inicial cuando están configuradas ambas TV.
 
 Las búsquedas de voz y texto, el volumen y el silencio por WiFi se dirigen a la
 pantalla elegida. Cada botón del mando se ilumina brevemente al pulsarlo,
 sin sonido ni vibración. La luz confirma el toque en el teléfono.
 
-En **The Frame**, toca una flecha y acepta **Permitir** en la TV la primera vez.
+En **The Frame**, acepta **Permitir** en la TV al seleccionarla por primera vez.
 Las flechas, los gestos de navegación, OK, Volver y el volumen usan el mando
 Samsung por WiFi. El permiso se guarda en el teléfono. Si lo rechazas, revisa
 los permisos de Luna Remote en la TV y vuelve a tocar una flecha.
 
-En **MU6100**, las flechas y OK siguen usando Bluetooth. Para esas teclas o
-para usar el mouse en cualquiera de los dos modelos, toca **⋯ → Conectar Bluetooth**
-y vincula el teléfono con el televisor elegido como teclado la primera vez.
+En **MU6100**, Luna intenta conectar Bluetooth al elegir la TV. Autoriza
+**Dispositivos cercanos** y la activación de Bluetooth si Android lo pide.
+Solo hay que elegir el equipo si no hay un vínculo válido guardado. Si todavía
+no está vinculado, selecciona **Vincular desde la TV** y añade el teléfono como
+teclado. Si cancelas, las búsquedas WiFi siguen disponibles. En The Frame,
+tocar el mouse solicita Bluetooth cuando hace falta.
 Al cambiar de pantalla, Luna suelta el enlace anterior y recupera el de la nueva
 TV si ya lo conoce. Los vínculos se guardan por separado.
 

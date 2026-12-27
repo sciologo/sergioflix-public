@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TvTargetTest {
+    @Test fun muNeedsWifiAndBluetoothEvenAfterChangingFromFrame() {
+        assertEquals(LinkState.PARTIAL, LinkState.resolve(null,false,false,false,false))
+        assertEquals(LinkState.PARTIAL, LinkState.resolve(true,false,true,false,false))
+        assertEquals(LinkState.READY, LinkState.resolve(true,false,false,true,false))
+        assertEquals(LinkState.PARTIAL, LinkState.resolve(false,false,false,true,false))
+        assertEquals(LinkState.OFFLINE, LinkState.resolve(false,false,false,false,false))
+    }
+
+    @Test fun frameNeedsAnAuthorizedChannelButBluetoothIsOptional() {
+        assertEquals(LinkState.PARTIAL, LinkState.resolve(true,true,false,true,false))
+        assertEquals(LinkState.READY, LinkState.resolve(true,true,true,false,false))
+        assertEquals(LinkState.PARTIAL, LinkState.resolve(true,true,true,false,true))
+        assertEquals(LinkState.READY, LinkState.resolve(true,true,true,true,true))
+        assertEquals(LinkState.OFFLINE, LinkState.resolve(false,true,false,false,false))
+    }
+
     @Test fun distinctProfilesAndModelChecks() {
         val (mu,frame) = TvTarget.profiles("192.168.0.10","192.168.0.11")
         assertEquals("host",mu.bluetoothKey)

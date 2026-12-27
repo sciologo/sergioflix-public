@@ -30,6 +30,9 @@ class MainActivity : Activity() {
     private var connected = false
     private var sending = false
     private var connecting = false
+    private var requestingBt = false
+    private var firstCheck = true
+    private var wantMouse = false
     private var pairing = false
     private var dialog: AlertDialog? = null
     private lateinit var ui: RemotePanel
@@ -42,19 +45,24 @@ class MainActivity : Activity() {
     private lateinit var tv: TvTarget
     private var sergio = false
     private val service by lazy { SergioSearch(getString(R.string.sergio_url),prefs) }
-    private val tvConnection by lazy { TvConnection(ui.wifi,profiles,{ tv },::selectTv) }
+    private val tvConnection by lazy {
+        TvConnection(ui.wifi,profiles,{ tv },::selectTv,{ online ->
+            LinkState.resolve(online,frameWifi(),frameRemote?.ready == true,connected,!wifiVolume())
+        },::connectControls)
+    }
     private var wifiSearch: Thread? = null
     private var volumeJob: Thread? = null
     private val volumeQueue = java.util.ArrayDeque<Int>()
     private val framePin by lazy { getString(R.string.frame_pin) }
     private fun frameWifi() = tv.usesFrameRemote(framePin)
     private var frameRemote: FrameRemote? = null
-    private fun pressFrame(key: FrameKey) {
-        val control = frameRemote ?: FrameRemote(tv,framePin,prefs) {
+    private fun frameControl(): FrameRemote =
+        frameRemote ?: FrameRemote(tv,framePin,prefs) {
+            tvConnection.render()
             if (!sending && speech == null) message.text = it
         }.also { frameRemote = it }
-        control.press(key)
-    }
+
+    private fun pressFrame(key: FrameKey) = frameControl().press(key)
 
     // Una preferencia Bluetooth del MU6100 no debe desactivar la barra de The Frame.
     private fun volumePreference() = if (frameWifi()) "frameWifiVolume" else "wifiVolume"
@@ -101,7 +109,7 @@ class MainActivity : Activity() {
         }
         state.text = "Conectar Bluetooth"
         ui.showMode(prefs.getBoolean("tvMode",true))
-        state.setOnClickListener { if (connected || frameWifi()) options() else begin(true) }
+        state.setOnClickListener { if (connected || frameWifi()) options() else begin(false) }
         ui.more.setOnClickListener { options() }
         ui.keyboard.setOnClickListener {
             text.requestFocus()
@@ -109,7 +117,8 @@ class MainActivity : Activity() {
         }
         ui.mode.setOnClickListener {
             if (frameWifi() && !connected && pad.tvMode) {
-                message.text = "Para el mouse, toca ⋯ → Conectar Bluetooth"
+                wantMouse = true
+                begin(false)
                 return@setOnClickListener
             }
             if (networkSearch() && ui.destinations.visibility == View.VISIBLE) {
@@ -285,6 +294,7 @@ class MainActivity : Activity() {
                         refresh()
                         message.text = if (wifiVolume()) "Volumen · ${tv.name} por WiFi" else "Volumen · Bluetooth"
                         d.dismiss()
+                        if (!wifiVolume() && !connected) begin(false)
                     }.show()
             }
         }
@@ -346,6 +356,7 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        tvConnection.render()
         val idle = !sending && speech == null
         if (!connected && frameWifi()) state.text = tv.name
         val canEdit = speech == null && (!sending || (streaming && !live.submit))
@@ -684,17 +695,22 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 1) requestingBt = false
         if (results.isEmpty() || results.any { it != PackageManager.PERMISSION_GRANTED }) {
             if (code == 2) voiceError("Para dictar en Luna, permite el micrófono en los ajustes de la app.",true)
-            else message.text = "Permiso denegado. Puedes activarlo en Ajustes de Android."
-        } else if (code == 1) begin(true) else if (code == 2) dictateInline()
+            else {
+                wantMouse = false
+                message.text = "Bluetooth sin permiso · Activa Dispositivos cercanos en Ajustes"
+            }
+        } else if (code == 1) begin(connecting) else if (code == 2) dictateInline()
     }
 
     override fun onStart() {
         super.onStart()
         restoreYoutubeOk()
         tvConnection.start()
-        reconnectSavedHost()
+        // El enlace guardado también sirve cuando la red local está caída.
+        if (!frameWifi() || !wifiVolume()) reconnectSavedHost()
     }
 
     private fun selectTv(next: TvTarget) {
@@ -703,48 +719,77 @@ class MainActivity : Activity() {
         cancelVolume()
         frameRemote?.close()
         frameRemote = null
+        wantMouse = false
         release()
         tv = next
+        ui.showMode(true)
         state.text = if (frameWifi()) tv.name else "Conectar Bluetooth"
         refresh()
         prefs.edit().putString("tvModel",tv.model).apply()
         message.text = instructions()
         Log.i("Luna","TV seleccionada: ${tv.name}")
-        reconnectSavedHost()
+    }
+
+    // Seleccionar la misma TV también repara una conexión incompleta.
+    private fun connectControls(manual: Boolean) {
+        // Si la app se abre con una TV ya vinculada, permitir activar Bluetooth
+        // una vez. Volver de Android o cancelar nunca debe repetir el aviso.
+        val resumeSaved = firstCheck && prefs.contains(tv.bluetoothKey) && remote == null
+        firstCheck = false
+        if (frameWifi()) frameControl().connect(manual)
+        if (connected || pairing || requestingBt || dialog?.isShowing == true) return
+        if (frameWifi() && wifiVolume()) return
+        if (manual || resumeSaved) begin(false) else reconnectSavedHost()
     }
 
     private fun reconnectSavedHost() {
-        if (!pairing && remote == null && prefs.contains(tv.bluetoothKey) && btPermissions.all {
-                checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin(false)
+        if (!pairing && !requestingBt && remote == null && prefs.contains(tv.bluetoothKey) && btPermissions.all {
+                checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } && adapter?.isEnabled == true) begin(false)
     }
 
     private fun begin(choose: Boolean) {
+        if (requestingBt || pairing) return
+        firstCheck = false
+        connecting = choose
         if (Build.VERSION.SDK_INT < 28 || adapter == null) {
-            state.text = "Se necesita Android 9 con Bluetooth HID."
+            wantMouse = false
+            message.text = "Se necesita Android 9 con Bluetooth HID."
             return
         }
         if (btPermissions.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+            requestingBt = true
             requestPermissions(btPermissions,1)
             return
         }
         val bluetooth = adapter ?: return
         if (!bluetooth.isEnabled) {
-            state.text = "Activa Bluetooth en el celular y vuelve a conectar."
+            // Android muestra su propio botón de autorización y devuelve el resultado.
+            requestingBt = true
+            try {
+                startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),5)
+            } catch (_: ActivityNotFoundException) {
+                requestingBt = false
+                wantMouse = false
+                message.text = "Activa Bluetooth en Ajustes y toca Reconectar"
+            }
             return
         }
         remote?.close()
-        connecting = choose
         val otherHosts = profiles.filter { it != tv }.mapNotNull { prefs.getString(it.bluetoothKey,null) }
         remote = BluetoothRemote(this,bluetooth,otherHosts,{
             state.text = "Conectar Bluetooth"
             if (wifiSearch == null && speech == null) message.text = it
         }, {
-            val saved = bluetooth.bondedDevices.firstOrNull { it.address == prefs.getString(tv.bluetoothKey,null) }
+            val saved = bluetooth.bondedDevices.firstOrNull {
+                it.address == prefs.getString(tv.bluetoothKey,null) && remote?.allowed(it) == true
+            }
             if (connecting || saved == null) chooseHost(bluetooth)
             else remote?.connect(saved)
         }, { device ->
             dialog?.dismiss()
             connected = true
+            if (wantMouse) ui.showMode(false)
+            wantMouse = false
             prefs.edit().putString(tv.bluetoothKey,device.address).apply()
             state.text = "●  ${device.name ?: "TV Bluetooth"}"
             if (wifiSearch == null && speech == null) message.text = instructions()
@@ -777,11 +822,29 @@ class MainActivity : Activity() {
                         state.text = "Activa la visibilidad en Ajustes de Bluetooth."
                     }
                 }
-            }.setNegativeButton("Cancelar",null).show()
+            }.setNegativeButton("Cancelar") { _,_ -> cancelHostSelection() }
+            .setOnCancelListener { cancelHostSelection() }.show()
+    }
+
+    private fun cancelHostSelection() {
+        wantMouse = false
+        remote?.close()
+        remote = null
+        state.text = if (frameWifi()) tv.name else "Conectar Bluetooth"
+        message.text = instructions()
     }
 
     override fun onActivityResult(code: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(code,resultCode,data)
+        if (code == 5) {
+            requestingBt = false
+            if (resultCode == RESULT_OK && adapter?.isEnabled == true) begin(connecting)
+            else {
+                wantMouse = false
+                message.text = "Bluetooth desactivado · Toca Reconectar para intentarlo de nuevo"
+            }
+            return
+        }
         if (code == voiceRequest) {
             if (resultCode == RESULT_CANCELED) {
                 message.text = "Dictado cancelado · Mantén pulsado el micrófono para dictar en Luna"

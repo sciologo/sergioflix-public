@@ -43,7 +43,8 @@ internal class FrameRemote(private val tv: TvTarget, pin: String,
     private val tokenKey = "remote_" + tv.model
     private var probe: Thread? = null
     private var socket: WebSocket? = null
-    private var ready = false
+    var ready = false
+        private set
     private val pending = ArrayDeque<FrameKey>()
     private val timeout = Runnable { fail("Sin respuesta · Revisa el permiso en The Frame") }
     private val client = OkHttpClient.Builder()
@@ -71,7 +72,14 @@ internal class FrameRemote(private val tv: TvTarget, pin: String,
             if (!pacing) drain.run()
             return
         }
+        connect()
+    }
+
+    // Abrir el canal sin enviar ninguna tecla. En segundo plano no pedir permisos.
+    fun connect(manual: Boolean = true) {
+        if (socket != null || probe != null) return
         val token = prefs.getString(tokenKey,null)
+        if (!manual && token == null) return
         status(if (token == null) "Pulsa Permitir en The Frame" else "Conectando mando a The Frame…")
         main.postDelayed(timeout,if (token == null) 25000L else 6000L)
         val task = Thread {
