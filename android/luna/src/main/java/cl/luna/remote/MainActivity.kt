@@ -136,10 +136,14 @@ class MainActivity : Activity() {
         speed = button(options,"Ritmo: ${pace.title}") {
             val choices = Hid.Pace.values()
             AlertDialog.Builder(this).setTitle("Ritmo de escritura")
-                .setItems(arrayOf("TV · recomendado", "Lento · si faltan letras", "Rápido · original")) { _, index ->
+                .setItems(arrayOf("TV · recomendado", "Lento · si faltan letras", "Rápido · original", "YouTube · pausa entre palabras")) { _, index ->
                     pace = choices[index]
                     prefs.edit().putString("pace",pace.name).apply()
                     speed.text = "Ritmo: ${pace.title}"
+                    if (pace == Hid.Pace.YOUTUBE) {
+                        submit.isChecked = false
+                        message.text = "Abre Buscar en YouTube. Comprueba la frase antes de pulsar Enter."
+                    }
                 }.show()
         }
         pad = Touchpad(this, { code -> write(listOf(Hid.key(code))) }) { b,x,y,w -> remote?.pointer(b,x,y,w) }.apply {

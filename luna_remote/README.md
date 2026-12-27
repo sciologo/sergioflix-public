@@ -1,4 +1,4 @@
-# Luna Remote 0.3 | Teclado y mouse Bluetooth
+# Luna Remote 0.4 | Teclado y mouse Bluetooth
 
 ## Uso desde el celular
 
@@ -32,7 +32,14 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
 
 ### Si se pierden letras
 
-En **Ritmo** prueba TV (predeterminado) y después Lento. Rápido conserva
+Si en YouTube faltan letras incluso con Lento, selecciona **Ritmo → YouTube**.
+Este ajuste se guarda hasta que lo cambies. Separa Shift y AltGr de las letras,
+espera más antes y después del espacio y desmarca Enter automático al seleccionarlo.
+Con el buscador vacío y listo prueba «Karaoke Pink Floyd». Revisa la frase antes
+de pulsar Enter. El texto se envía tal cual, sin reintentos de caracteres perdidos.
+Usa **Mando TV** para navegar si la aplicación no muestra el puntero.
+
+En el navegador puedes volver a TV (predeterminado) o Lento. Rápido conserva
 la cadencia de letras de 0.2. Desactiva Enter automático para comprobar el texto
 antes de enviarlo a buscar. En un campo vacío compara «queen 1985» y «pink floyd»
 en el buscador de la TV y en el navegador. Si solo cambian símbolos o acentos,

@@ -11,14 +11,34 @@ internal object Hid {
 
     // Separar la tecla de su liberación y dejar tiempo para las sugerencias.
     enum class Pace(val title: String, val press: Long, val gap: Long) {
-        TV("TV", 48, 82), SLOW("Lento", 65, 165), FAST("Rápido", 22, 22);
+        TV("TV", 48, 82), SLOW("Lento", 65, 165), FAST("Rápido", 22, 22),
+        YOUTUBE("YouTube", 85, 265);
 
         fun rest(current: ByteArray, next: ByteArray?): Long = when {
             next == null -> 0
+            this == YOUTUBE && next[2].toInt() == ENTER -> 750
+            this == YOUTUBE && current[2].toInt() == 44 -> 550
+            this == YOUTUBE && next[2].toInt() == 44 -> 425
             next[2].toInt() == ENTER -> if (this == FAST) 160 else 420
             this == FAST -> gap
             current[2] == next[2] || current[2].toInt() == 44 -> gap + 65
             else -> gap
+        }
+    }
+
+    /** Un informe mantiene su estado hasta la siguiente transición. */
+    data class Frame(val bytes: ByteArray, val waitMs: Long)
+
+    fun frames(keys: List<ByteArray>, pace: Pace): List<Frame> = buildList {
+        keys.forEachIndexed { index, current ->
+            // En YouTube, pulsar Shift/AltGr antes de la letra y soltarlo después,
+            // como en un teclado físico. Nunca duplicar una letra a ciegas.
+            val modifier = if (pace == Pace.YOUTUBE && current[0].toInt() != 0)
+                current.copyOf().also { it[2] = 0 } else null
+            if (modifier != null) add(Frame(modifier, 60))
+            add(Frame(current, pace.press))
+            if (modifier != null) add(Frame(modifier, 45))
+            add(Frame(key(), pace.rest(current, keys.getOrNull(index + 1))))
         }
     }
 

@@ -145,22 +145,20 @@ internal class BluetoothRemote(
     fun type(keys: List<ByteArray>, isText: Boolean, pace: Hid.Pace, done: () -> Unit) {
         if (writing || target == null) return
         writing = true
+        val frames = if (isText) Hid.frames(keys, pace) else
+            listOf(Hid.Frame(keys.single(), 55), Hid.Frame(Hid.key(), 0))
         var index = 0
         fun next() {
             if (!writing || closed) return
-            if (index == keys.size) {
+            if (index == frames.size) {
                 writing = false
                 done()
                 return
             }
-            val current = keys[index++]
-            if (!report(Hid.KEYBOARD, current)) return
-            if (!isText && current[2].toInt() == Hid.ENTER) lastClick = SystemClock.uptimeMillis()
-            timer.postDelayed({
-                if (writing && report(Hid.KEYBOARD, Hid.key())) {
-                    timer.postDelayed(::next, pace.rest(current, keys.getOrNull(index)))
-                }
-            }, if (isText) pace.press else 55L)
+            val frame = frames[index++]
+            if (!report(Hid.KEYBOARD, frame.bytes)) return
+            if (!isText && frame.bytes[2].toInt() == Hid.ENTER) lastClick = SystemClock.uptimeMillis()
+            timer.postDelayed(::next, frame.waitMs)
         }
         // La pantalla recién abierta puede consumir la primera pulsación.
         // Despertar el enlace con una liberación neutra y dejar que el campo reciba foco.

@@ -4,6 +4,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HidTest {
+    @Test fun youtubeKaraoke() {
+        val phrase = "Karaoke Pink Floyd"
+        val keys = Hid.encode(phrase, true, false)
+        val frames = Hid.frames(keys, Hid.Pace.YOUTUBE)
+        val letters = frames.filter { it.bytes[2].toInt() != 0 }
+        assertEquals(listOf(14,4,21,4,18,14,8,44,19,12,17,14,44,9,15,18,28,7),
+            letters.map { it.bytes[2].toInt() })
+        assertEquals(listOf(0,8,13), letters.indices.filter { letters[it].bytes[0].toInt() == 2 })
+        assertEquals(phrase.length * 2 + 6, frames.size)
+        for ((i, frame) in frames.withIndex()) {
+            if (frame.bytes[0].toInt() == 2 && frame.bytes[2].toInt() != 0) {
+                assertArrayEquals(Hid.key(0, shift = true), frames[i-1].bytes)
+                assertArrayEquals(Hid.key(0, shift = true), frames[i+1].bytes)
+                assertArrayEquals(Hid.key(), frames[i+2].bytes)
+            }
+            if (frame.bytes[2].toInt() == 44) {
+                assertTrue(frames[i-1].waitMs >= 400)
+                assertTrue(frames[i+1].waitMs >= 500)
+            }
+        }
+        assertArrayEquals(Hid.key(), frames.last().bytes)
+    }
+
+    @Test fun originalPacesPreserveReports() {
+        val keys = Hid.encode("Karaoke Pink Floyd", true, true)
+        for (pace in listOf(Hid.Pace.TV, Hid.Pace.FAST, Hid.Pace.SLOW)) {
+            val frames = Hid.frames(keys, pace)
+            assertEquals(keys.size * 2, frames.size)
+            keys.forEachIndexed { i, key ->
+                assertArrayEquals(key, frames[i * 2].bytes)
+                assertEquals(pace.press, frames[i * 2].waitMs)
+                assertArrayEquals(Hid.key(), frames[i * 2 + 1].bytes)
+                assertEquals(pace.rest(key, keys.getOrNull(i+1)), frames[i * 2 + 1].waitMs)
+            }
+        }
+    }
+
     @Test fun navigationGestures() {
         assertEquals(80, Hid.navigation(-70f, 2f, 170))
         assertEquals(79, Hid.navigation(60f, 10f, 200))

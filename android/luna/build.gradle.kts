@@ -14,8 +14,8 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
         resValue("string", "server", "https://${config["host"]}:8743")
     }
     // Únicamente el certificado público. Nunca incluir el directorio privado completo.
