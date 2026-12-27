@@ -1,4 +1,6 @@
-# Luna Remote 0.13 | Mando WiFi y Bluetooth
+# Luna Remote 0.14 | Mando WiFi y Bluetooth
+
+El ícono S Play Esencial identifica a Luna Remote en Android y en la cabecera del mando.
 
 ## WiFi y SergioFlix IA
 

@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1881" android:viewportHeight="1881">
+    <!-- El hueco del triángulo conserva el símbolo al aplicar el color del sistema. -->
+    <group android:translateX="313.5" android:translateY="313.5">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M947,283 H550 C410,283 317,377 317,499 Q317,622 467,676 L618,731 H443 L307,957 H702 C842,957 932,861 932,745 Q932,614 780,558 L655,513 H777 Z M592,579 Q592,562 607,570 L684,614 Q697,623 684,634 L608,678 Q592,685 592,669 Z"/>
+    </group>
+</vector>

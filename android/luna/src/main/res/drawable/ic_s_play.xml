@@ -1,0 +1,15 @@
+<!-- Versión sin fondo para la cabecera. Las capas oscuras forman el reverso de la cinta. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp"
+    android:viewportWidth="940" android:viewportHeight="940">
+    <group android:translateX="-157" android:translateY="-150">
+        <path android:fillColor="#87000D"
+            android:pathData="M383,387 H843 V424 L777,513 H383 Z M443,731 H886 V835 H378 V817 Z"/>
+        <path android:fillColor="#DA0017"
+            android:pathData="M317,499 L404,410 L475,443 L780,558 Q932,614 932,745 L852,832 L766,793 L467,676 Q317,622 317,499 Z"/>
+        <path android:fillColor="#FF0023"
+            android:pathData="M947,283 H550 C410,283 317,377 317,499 Q317,553 348,595 C366,497 439,424 577,424 H843 Z M307,957 H702 C842,957 932,861 932,745 Q932,692 897,651 C875,752 798,817 677,817 H378 Z"/>
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M592,579 Q592,562 607,570 L684,614 Q697,623 684,634 L608,678 Q592,685 592,669 Z"/>
+    </group>
+</vector>

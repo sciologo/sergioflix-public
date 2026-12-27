@@ -124,10 +124,10 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     )
     private val deck = FrameLayout(context)
     private val head = row(56)
-    private val moon = ImageView(context).apply {
-        scaleType = ImageView.ScaleType.CENTER
-        setImageResource(R.drawable.ic_moon)
-        setColorFilter(red)
+    private val brand = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setImageResource(R.drawable.ic_s_play)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     val destinations = LinearLayout(context)
     private val field = row(64)
@@ -139,7 +139,7 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
         setBackgroundColor(dark)
         isVerticalScrollBarEnabled = false
         addView(column,LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL))
-        head.item(moon,32)
+        head.item(brand,32,32)
         head.item(state)
         head.item(destinations,96,48)
         head.item(wifi,48,48)
@@ -198,7 +198,7 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val availableWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val height = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
-        moon.visibility = if (availableWidth < dp(350) && destinations.visibility == VISIBLE) GONE else VISIBLE
+        brand.visibility = if (availableWidth < dp(350) && destinations.visibility == VISIBLE) GONE else VISIBLE
         val compact = height < dp(610)
         column.layoutParams.width = minOf(availableWidth,dp(438))
         // Reservar el espacio de escritura antes de calcular el tamaño del mando.
