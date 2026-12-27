@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class YoutubeSearchTest {
+    @Test fun eachReceiverUsesItsOwnDialHeaders() {
+        val (mu,frame) = TvTarget.profiles("192.168.0.10","192.168.0.11")
+        assertEquals(mapOf("Content-Type" to "text/plain; charset=utf-8"),YoutubeSearch.headers(mu))
+        assertEquals(mapOf("Content-Type" to "text/plain", "Origin" to "package:cl.luna.remote"),
+            YoutubeSearch.headers(frame))
+    }
+
     @Test fun verifiedQueriesReplaceTheWholeField() {
         assertEquals("launch=search&q=Karaoke%20Queen",YoutubeSearch.payload("Karaoke Queen"))
         assertEquals("launch=search&q=Karaoke%20Bee%20Gees",YoutubeSearch.payload("Karaoke Bee Gees"))

@@ -4,6 +4,11 @@ import java.net.URLEncoder
 
 /** DIAL de la TV seleccionada. Un POST por búsqueda, sin emular teclado ni reenviar tras un error. */
 internal object YoutubeSearch {
+    // El receptor DIAL de The Frame devolvió 403 con las cabeceras del MU6100.
+    fun headers(tv: TvTarget): Map<String,String> = if (tv.model == "QN43LS03AAGXZS")
+        mapOf("Content-Type" to "text/plain", "Origin" to "package:cl.luna.remote")
+    else mapOf("Content-Type" to "text/plain; charset=utf-8")
+
     fun payload(text: String): String {
         val query = text.trim()
         require(query.length in 1..200 && query.none { it.isISOControl() })
@@ -19,7 +24,7 @@ internal object YoutubeSearch {
             request.requestMethod = "POST"
             request.doOutput = true
             request.setFixedLengthStreamingMode(data.size)
-            request.setRequestProperty("Content-Type","text/plain; charset=utf-8")
+            for ((name,value) in headers(tv)) request.setRequestProperty(name,value)
             if (Thread.currentThread().isInterrupted) return "Cancelado"
             request.outputStream.use { it.write(data) }
             if (request.responseCode in 200..299) "${tv.name} · Edita y toca la lupa para reemplazar"

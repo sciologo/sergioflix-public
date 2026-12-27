@@ -1,4 +1,4 @@
-# Luna Remote 0.15 | Mando WiFi y Bluetooth
+# Luna Remote 0.16 | Mando WiFi y Bluetooth
 
 El ícono S Play Esencial identifica a Luna Remote en Android y en la cabecera del mando.
 
@@ -74,11 +74,18 @@ una entrada por modelo compatible en `private/luna/config.json` (UN55MU6100 o
 QN43LS03AAGXZS). Asigna a cada uno una IPv4 local distinta y resérvala en el
 router. Las direcciones están en el APK. DIAL usa HTTP local sin cifrado
 en esas direcciones, por lo que solo debe usarse en la red doméstica de confianza.
-Antes del envío, Luna comprueba el modelo y que YouTube esté visible. Una respuesta
+Antes del envío, Luna comprueba el modelo y que YouTube esté visible.
+Para The Frame usa texto plano e identifica el paquete de Luna en la cabecera
+`Origin`. El MU6100 conserva su formato anterior. Una respuesta
 positiva indica que el receptor aceptó el pedido. El mando no puede leer la pantalla.
 No hay reenvío por teclado si falla la red. La selección de pantalla es independiente
 del selector de aplicaciones. En **⋯ → Búsqueda** puedes volver al
 teclado Bluetooth. El modo **Mando WiFi** con servidor del PC es independiente.
+
+Si The Frame abre YouTube en pantalla dividida, revisa **Configuración → General
+→ Funciones inteligentes → Inicio automático de Multi View**. En los modelos
+de 2021, [Samsung explica cómo desactivar esa opción](https://www.samsung.com/us/support/answer/ANS10002008/).
+El cambio se aplica también a otras transmisiones.
 
 ## Volumen de la TV seleccionada
 
@@ -89,6 +96,9 @@ que el PC esté encendido. Este ajuste es independiente de la búsqueda y del
 modo de puntero. Si vas a controlar otro equipo, selecciona **⋯ → Volumen →
 TV conectada por Bluetooth**. Con esa opción se usa HID Consumer Control
 y su efecto depende del receptor.
+
+Si el sonido sale por una barra externa, el valor leído en la TV puede quedarse
+fijo aunque la TV acepte la orden. Comprueba el volumen en la propia barra.
 
 Luna comprueba el modelo y usa el servicio UPnP RenderingControl de la TV
 por HTTP local en el puerto 9197. Lee el nivel antes de ajustarlo y después
