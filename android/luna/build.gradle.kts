@@ -1,4 +1,7 @@
 import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -21,16 +24,26 @@ for (ip in tvIps) {
 }
 val networkRes = layout.buildDirectory.dir("generated/lunaNetwork/res")
 val sergioCert = local.resolve("android-res/raw/sergio_server.crt").isFile
+// El certificado del mando solo es válido para la IP configurada de The Frame.
+val frameCert = local.resolve("android-res/raw/frame_server.crt")
+val framePin = if (frameIp.isEmpty() || !frameCert.isFile) "" else frameCert.inputStream().use {
+    val leaf = CertificateFactory.getInstance("X.509").generateCertificate(it)
+    Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(leaf.encoded))
+}
 val policyTemplate = file("security.xml")
 val prepareLunaNetwork by tasks.registering {
     inputs.file(policyTemplate)
     inputs.property("tvIps",tvIps)
     inputs.property("sergioCert",sergioCert)
+    inputs.property("framePin",framePin)
+    inputs.property("frameIp",frameIp)
     outputs.dir(networkRes)
     doLast {
         // DIAL y RenderingControl usan HTTP local. El resto conserva la política HTTPS original.
         val exception = tvIps.joinToString("\n") { ip ->
-            """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$ip</domain></domain-config>"""
+            val trust = if (ip == frameIp && framePin.isNotEmpty())
+                """<trust-anchors><certificates src="@raw/frame_server"/></trust-anchors>""" else ""
+            """<domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">$ip</domain>$trust</domain-config>"""
         }
         val output = networkRes.get().file("xml/security.xml").asFile
         output.parentFile.mkdirs()
@@ -49,8 +62,9 @@ android {
         applicationId = "cl.luna.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.16"
+        versionCode = 17
+        versionName = "0.17"
+        resValue("string","frame_pin",framePin)
         resValue("string","sergio_url",if (sergioCert) "https://${config["host"]}:8443/api/" else "")
         resValue("string","mu_ip",muIp)
         resValue("string","frame_ip",frameIp)
@@ -67,5 +81,6 @@ android {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }

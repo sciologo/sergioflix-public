@@ -1,4 +1,4 @@
-# Luna Remote 0.16 | Mando WiFi y Bluetooth
+# Luna Remote 0.17 | Mando WiFi y Bluetooth
 
 El ícono S Play Esencial identifica a Luna Remote en Android y en la cabecera del mando.
 
@@ -11,7 +11,16 @@ de inmediato. Luna conserva tu elección incluso si apagas la TV. La actualizaci
 mantiene el MU6100 como destino inicial cuando están configuradas ambas TV.
 
 Las búsquedas de voz y texto, el volumen y el silencio por WiFi se dirigen a la
-pantalla elegida. Para las flechas, OK y el mouse, toca **Conectar Bluetooth**
+pantalla elegida. Cada botón del mando se ilumina brevemente al pulsarlo,
+sin sonido ni vibración. La luz confirma el toque en el teléfono.
+
+En **The Frame**, toca una flecha y acepta **Permitir** en la TV la primera vez.
+Las flechas, los gestos de navegación, OK, Volver y el volumen usan el mando
+Samsung por WiFi. El permiso se guarda en el teléfono. Si lo rechazas, revisa
+los permisos de Luna Remote en la TV y vuelve a tocar una flecha.
+
+En **MU6100**, las flechas y OK siguen usando Bluetooth. Para esas teclas o
+para usar el mouse en cualquiera de los dos modelos, toca **⋯ → Conectar Bluetooth**
 y vincula el teléfono con el televisor elegido como teclado la primera vez.
 Al cambiar de pantalla, Luna suelta el enlace anterior y recupera el de la nueva
 TV si ya lo conoce. Los vínculos se guardan por separado.
@@ -91,20 +100,28 @@ El cambio se aplica también a otras transmisiones.
 
 Los botones −, altavoz y + ajustan volumen y silencio directamente por WiFi
 en la TV elegida, aunque no haya Bluetooth ni esté abierto YouTube.
-La barra de estado muestra la lectura devuelta por la TV. No es necesario
-que el PC esté encendido. Este ajuste es independiente de la búsqueda y del
+El PC puede estar apagado. Este ajuste es independiente de la búsqueda y del
 modo de puntero. Si vas a controlar otro equipo, selecciona **⋯ → Volumen →
 TV conectada por Bluetooth**. Con esa opción se usa HID Consumer Control
 y su efecto depende del receptor.
 
-Si el sonido sale por una barra externa, el valor leído en la TV puede quedarse
-fijo aunque la TV acepte la orden. Comprueba el volumen en la propia barra.
+En **The Frame** Luna envía las teclas de volumen y silencio por el canal
+de mando Samsung. Comprueba el indicador de la barra externa, ya que la
+lectura interna de la TV puede quedarse fija.
 
-Luna comprueba el modelo y usa el servicio UPnP RenderingControl de la TV
+En **MU6100** Luna comprueba el modelo y usa el servicio UPnP RenderingControl de la TV
 por HTTP local en el puerto 9197. Lee el nivel antes de ajustarlo y después
 del cambio. Los toques rápidos en la misma dirección se agrupan y el nivel
 se limita al intervalo 0 a 100. Si falla la conexión, se cancelan los toques
 pendientes para evitar cambios tardíos.
+
+### Compilación local para The Frame
+
+Guarda el certificado público de la TV verificada (puerto 8002, PEM) en
+`private/luna/android-res/raw/frame_server.crt` antes de compilar. Luna verifica
+el modelo, la dirección configurada y la huella del certificado al abrir el
+canal seguro. Si falta el certificado al compilar, se conservan Bluetooth y
+el ajuste UPnP anteriores. No publiques los archivos privados ni el APK doméstico.
 
 ## Mando y teclado Bluetooth
 

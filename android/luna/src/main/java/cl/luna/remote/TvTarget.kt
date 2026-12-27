@@ -4,6 +4,7 @@ package cl.luna.remote
 internal data class TvTarget(val model: String, val ip: String, val name: String,
                              val size: Int, val bluetoothKey: String) {
     val label get() = "$name · $size″"
+    fun usesFrameRemote(pin: String) = matches("QN43LS03AAGXZS") && pin.isNotBlank()
     fun matches(reported: String) = ip.isNotBlank() && model == reported
 
     companion object {

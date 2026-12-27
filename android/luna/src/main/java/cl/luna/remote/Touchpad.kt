@@ -32,7 +32,6 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
     private val density = resources.displayMetrics.density
     private val hold = Runnable {
         drag = true
-        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         send(1,0,0,0)
     }
 
@@ -61,7 +60,7 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
             canvas.drawCircle(cx + i*10*density,cy + j*10*density,.8f*density,ink)
         ink.color = 0xffe53d49.toInt()
         canvas.drawCircle(cx,cy,radius,ink)
-        ink.color = if (isPressed) 0xff4c3036.toInt() else 0xff212125.toInt()
+        ink.color = if (isPressed) 0xffb82338.toInt() else 0xff212125.toInt()
         canvas.drawCircle(cx,cy,(radius - 1.5f*density).coerceAtLeast(0f),ink)
         super.onDraw(canvas)
     }
@@ -69,7 +68,6 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
     override fun performClick(): Boolean {
         super.performClick()
         if (tvMode) {
-            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             navigate(Hid.ENTER)
         }
         else {

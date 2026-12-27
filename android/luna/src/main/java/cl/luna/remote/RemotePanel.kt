@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.text.InputType
 import android.view.Gravity
@@ -30,6 +31,8 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
+    // Mostrar el toque desde el primer instante, incluso dentro del ScrollView.
+    override fun shouldDelayChildPressedState() = false
     private fun shape(fill: Int, radius: Int, edge: Int = 0) = GradientDrawable().apply {
         cornerRadius = dp(radius).toFloat()
         setColor(fill)
@@ -55,6 +58,18 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
         if (fill != 0) elevation = dp(4).toFloat()
         if (fill == gray) face.colors = intArrayOf(0xff38383e.toInt(),0xff1c1c20.toInt())
         if (fill == red) face.colors = intArrayOf(0xffff555f.toInt(),0xffcc1c34.toInt())
+        highlight(if (fill == red) 0x50ffffff else 0x58ff374a)
+    }
+
+    // El halo se desvanece al soltar o cancelar. No intercepta gestos ni pulsaciones largas.
+    private fun View.highlight(tint: Int, radius: Int = 80) {
+        isSoundEffectsEnabled = false
+        isHapticFeedbackEnabled = false
+        foreground = StateListDrawable().apply {
+            setExitFadeDuration(210)
+            addState(intArrayOf(android.R.attr.state_pressed),
+                shape(tint,radius,0xccffffff.toInt()))
+        }
     }
 
     private fun label(size: Int) = TextView(context).apply {
@@ -64,6 +79,7 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     }
 
     val state = label(14).apply {
+        highlight(0x58ff374a,24)
         text = "Conectar TV"
         setTextColor(Color.WHITE)
         setTypeface(typeface, Typeface.BOLD)
@@ -111,7 +127,7 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     }
     val search = icon(R.drawable.ic_search,"Buscar en TV",red)
     val keyboard = icon(R.drawable.ic_kb,"Abrir teclado")
-    val pad = Touchpad(context,navigate,pointer)
+    val pad = Touchpad(context,navigate,pointer).apply { highlight(0x24ff374a,34) }
     val back = icon(R.drawable.ic_back,"Volver",gray)
     val mic = icon(R.drawable.ic_mic,"Dictar",red)
     val mode = icon(R.drawable.ic_mouse,"Usar mouse",gray)

@@ -46,7 +46,19 @@ class MainActivity : Activity() {
     private var wifiSearch: Thread? = null
     private var volumeJob: Thread? = null
     private val volumeQueue = java.util.ArrayDeque<Int>()
-    private fun wifiVolume() = tv.ip.isNotEmpty() && prefs.getBoolean("wifiVolume",true)
+    private val framePin by lazy { getString(R.string.frame_pin) }
+    private fun frameWifi() = tv.usesFrameRemote(framePin)
+    private var frameRemote: FrameRemote? = null
+    private fun pressFrame(key: FrameKey) {
+        val control = frameRemote ?: FrameRemote(tv,framePin,prefs) {
+            if (!sending && speech == null) message.text = it
+        }.also { frameRemote = it }
+        control.press(key)
+    }
+
+    // Una preferencia Bluetooth del MU6100 no debe desactivar la barra de The Frame.
+    private fun volumePreference() = if (frameWifi()) "frameWifiVolume" else "wifiVolume"
+    private fun wifiVolume() = tv.ip.isNotEmpty() && prefs.getBoolean(volumePreference(),true)
 
     private fun directSearch() = youtube() && tv.ip.isNotEmpty() &&
         prefs.getBoolean("directSearch",true)
@@ -89,13 +101,17 @@ class MainActivity : Activity() {
         }
         state.text = "Conectar Bluetooth"
         ui.showMode(prefs.getBoolean("tvMode",true))
-        state.setOnClickListener { if (connected) options() else begin(true) }
+        state.setOnClickListener { if (connected || frameWifi()) options() else begin(true) }
         ui.more.setOnClickListener { options() }
         ui.keyboard.setOnClickListener {
             text.requestFocus()
             getSystemService(InputMethodManager::class.java).showSoftInput(text,0)
         }
         ui.mode.setOnClickListener {
+            if (frameWifi() && !connected && pad.tvMode) {
+                message.text = "Para el mouse, toca ⋯ → Conectar Bluetooth"
+                return@setOnClickListener
+            }
             if (networkSearch() && ui.destinations.visibility == View.VISIBLE) {
                 // El mouse solo cambia la navegación, nunca el destino de la frase.
                 ui.showMode(!pad.tvMode)
@@ -265,7 +281,7 @@ class MainActivity : Activity() {
                     .setSingleChoiceItems(arrayOf("${tv.name} por WiFi","TV conectada por Bluetooth"),
                         if (wifiVolume()) 0 else 1) { d, i ->
                         cancelVolume()
-                        prefs.edit().putBoolean("wifiVolume",i == 0).apply()
+                        prefs.edit().putBoolean(volumePreference(),i == 0).apply()
                         refresh()
                         message.text = if (wifiVolume()) "Volumen · ${tv.name} por WiFi" else "Volumen · Bluetooth"
                         d.dismiss()
@@ -331,9 +347,12 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val idle = !sending && speech == null
+        if (!connected && frameWifi()) state.text = tv.name
         val canEdit = speech == null && (!sending || (streaming && !live.submit))
+        val canNavigate = connected || frameWifi()
+        if (frameWifi() && !connected && !pad.tvMode) ui.showMode(true)
         for (control in listOf<View>(pad,ui.back) + ui.arrows.map { it.first }) {
-            control.isEnabled = idle && connected
+            control.isEnabled = idle && canNavigate
             control.alpha = if (control.isEnabled) 1f else .66f
         }
         val canAdjust = wifiVolume() || (idle && connected)
@@ -367,7 +386,7 @@ class MainActivity : Activity() {
     }
 
     private fun navigate(code: Int) {
-        if (!connected || speech != null || !inputMode.allows(code)) return
+        if ((!connected && !frameWifi()) || speech != null || !inputMode.allows(code)) return
         if (sending) {
             if (streaming && code == Hid.ENTER && !live.submit) search()
             return
@@ -375,6 +394,10 @@ class MainActivity : Activity() {
         if (code in 79..82) restoreYoutubeOk()
         hideKeyboard()
         if (attached) detach(clear = true)
+        if (frameWifi()) {
+            FrameKey.navigation(code)?.let(::pressFrame)
+            return
+        }
         write(listOf(Hid.key(code)))
         if (connected) message.text = instructions()
     }
@@ -410,6 +433,10 @@ class MainActivity : Activity() {
 
     private fun volume(mask: Int) {
         if (wifiVolume()) {
+            if (frameWifi()) {
+                FrameKey.volume(mask)?.let(::pressFrame)
+                return
+            }
             if (volumeQueue.size < 5) volumeQueue.addLast(mask)
             if (volumeJob == null) {
                 if (!sending && speech == null) message.text = "${tv.name} · Ajustando volumen…"
@@ -674,8 +701,12 @@ class MainActivity : Activity() {
         if (next == tv) return
         // Soltar el dispositivo anterior antes de dirigir órdenes al nuevo.
         cancelVolume()
+        frameRemote?.close()
+        frameRemote = null
         release()
         tv = next
+        state.text = if (frameWifi()) tv.name else "Conectar Bluetooth"
+        refresh()
         prefs.edit().putString("tvModel",tv.model).apply()
         message.text = instructions()
         Log.i("Luna","TV seleccionada: ${tv.name}")
@@ -785,6 +816,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         tvConnection.stop()
+        frameRemote?.close()
         cancelVolume()
         if (!pairing) release()
         super.onStop()
