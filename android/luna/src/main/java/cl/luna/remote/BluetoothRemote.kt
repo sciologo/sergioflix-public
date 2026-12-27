@@ -142,7 +142,7 @@ internal class BluetoothRemote(
     }
 
     // El ritmo se aplica al pulsar y soltar, sin dormir ni bloquear la interfaz.
-    fun type(keys: List<ByteArray>, isText: Boolean, done: () -> Unit) {
+    fun type(keys: List<ByteArray>, isText: Boolean, pace: Hid.Pace, done: () -> Unit) {
         if (writing || target == null) return
         writing = true
         var index = 0
@@ -153,16 +153,20 @@ internal class BluetoothRemote(
                 done()
                 return
             }
-            if (!report(Hid.KEYBOARD, keys[index++])) return
+            val current = keys[index++]
+            if (!report(Hid.KEYBOARD, current)) return
+            if (!isText && current[2].toInt() == Hid.ENTER) lastClick = SystemClock.uptimeMillis()
             timer.postDelayed({
-                if (writing && report(Hid.KEYBOARD, Hid.key())) timer.postDelayed(::next, 22)
-            }, 22)
+                if (writing && report(Hid.KEYBOARD, Hid.key())) {
+                    timer.postDelayed(::next, pace.rest(current, keys.getOrNull(index)))
+                }
+            }, if (isText) pace.press else 55L)
         }
         // La pantalla recién abierta puede consumir la primera pulsación.
         // Despertar el enlace con una liberación neutra y dejar que el campo reciba foco.
         if (isText) {
             val remaining = 2200L - (SystemClock.uptimeMillis() - lastClick)
-            if (report(Hid.KEYBOARD, Hid.key())) timer.postDelayed(::next, remaining.coerceAtLeast(180L))
+            if (report(Hid.KEYBOARD, Hid.key())) timer.postDelayed(::next, remaining.coerceAtLeast(if (pace == Hid.Pace.FAST) 180L else 400L))
         } else next()
     }
 

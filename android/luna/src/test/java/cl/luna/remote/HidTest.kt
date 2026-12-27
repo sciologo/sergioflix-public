@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HidTest {
+    @Test fun navigationGestures() {
+        assertEquals(80, Hid.navigation(-70f, 2f, 170))
+        assertEquals(79, Hid.navigation(60f, 10f, 200))
+        assertEquals(82, Hid.navigation(3f, -40f, 200))
+        assertEquals(81, Hid.navigation(-1f, 25f, 130))
+        assertEquals(Hid.ENTER, Hid.navigation(2f, 1f, 120))
+        assertEquals(41, Hid.navigation(0f, 1f, 710))
+        assertNull(Hid.navigation(14f, 3f, 125))
+    }
+
+    @Test fun pacing() {
+        val e = Hid.key(8)
+        val n = Hid.key(17)
+        val tv = Hid.Pace.TV
+        assertTrue(tv.rest(e,e) > tv.rest(e,n))
+        assertTrue(tv.rest(e,Hid.key(Hid.ENTER)) >= 400)
+        assertTrue(Hid.Pace.SLOW.rest(e,n) > tv.rest(e,n))
+        assertEquals(44L, Hid.Pace.FAST.press + Hid.Pace.FAST.rest(e,n))
+        assertEquals(0L, tv.rest(e,null))
+    }
+
     private fun keys(value: String, spanish: Boolean = true, enter: Boolean = false) =
         Hid.encode(value, spanish, enter).map { it[0].toInt() to it[2].toInt() }
 

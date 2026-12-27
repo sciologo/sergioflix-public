@@ -43,6 +43,9 @@ class MainActivity : Activity() {
     private lateinit var send: Button
     private lateinit var submit: CheckBox
     private lateinit var layout: Button
+    private lateinit var mode: Button
+    private lateinit var speed: Button
+    private var pace = Hid.Pace.TV
     private val controls = mutableListOf<View>()
     private val mint = Color.rgb(166,228,220)
     private val muted = Color.rgb(177,194,214)
@@ -123,16 +126,40 @@ class MainActivity : Activity() {
         link = button(connection, "Conectar", weight=0f) {
             if (connected) disconnect() else begin(true)
         }
-        pad = Touchpad(this) { b,x,y,w -> remote?.pointer(b,x,y,w) }.apply {
+        val options = row()
+        pace = Hid.Pace.values().firstOrNull { it.name == prefs.getString("pace", null) } ?: Hid.Pace.TV
+        mode = button(options, "") {
+            pad.tvMode = !pad.tvMode
+            prefs.edit().putBoolean("tvMode", pad.tvMode).apply()
+            updateMode()
+        }
+        speed = button(options,"Ritmo: ${pace.title}") {
+            val choices = Hid.Pace.values()
+            AlertDialog.Builder(this).setTitle("Ritmo de escritura")
+                .setItems(arrayOf("TV · recomendado", "Lento · si faltan letras", "Rápido · original")) { _, index ->
+                    pace = choices[index]
+                    prefs.edit().putString("pace",pace.name).apply()
+                    speed.text = "Ritmo: ${pace.title}"
+                }.show()
+        }
+        pad = Touchpad(this, { code -> write(listOf(Hid.key(code))) }) { b,x,y,w -> remote?.pointer(b,x,y,w) }.apply {
+            tvMode = prefs.getBoolean("tvMode",true)
             background = shape(Color.rgb(20,31,47)).apply { setStroke(dp(1),Color.rgb(51,68,89)) }
             setTextColor(muted)
             textSize = 14f
             setLineSpacing(dp(5).toFloat(), 1f)
-        }.place(column, 154)
+        }.place(column, 126)
         controls.add(pad)
         val clicks = row()
-        controls.add(button(clicks,"Clic izquierdo") { clickMouse(1) })
-        controls.add(button(clicks,"Clic derecho") { clickMouse(2) })
+        primaryClick = button(clicks,"") {
+            if (pad.tvMode) write(listOf(Hid.key(Hid.ENTER))) else clickMouse(1)
+        }
+        secondaryClick = button(clicks,"") {
+            if (pad.tvMode) write(listOf(Hid.key(41))) else clickMouse(2)
+        }
+        controls.add(primaryClick)
+        controls.add(secondaryClick)
+        updateMode()
         val title = row()
         label("Teclado", 19, title)
         layout = button(title, layoutName(), weight=0f) {
@@ -163,7 +190,8 @@ class MainActivity : Activity() {
             textSize = 15f
             setTextColor(Color.WHITE)
             buttonTintList = android.content.res.ColorStateList.valueOf(mint)
-            isChecked = prefs.getBoolean("enter",true)
+            // Mostrar lo recibido antes de buscar, salvo que el usuario elija confirmar automáticamente.
+            isChecked = prefs.getBoolean("enter",false)
             setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("enter",checked).apply() }
         }.place(column,44)
         message = label("Conecta tu TV y selecciona el buscador. Dictar envía la frase al terminar.",14)
@@ -176,9 +204,18 @@ class MainActivity : Activity() {
         for ((name,code) in listOf("←" to 80, "↑" to 82, "↓" to 81, "→" to 79)) {
             controls.add(button(arrows,name) { write(listOf(Hid.key(code))) })
         }
-        label("Mantén pulsado y mueve para arrastrar. Borrar elimina un carácter en la TV.",13)
+        label("Toca el modo para alternar entre Mando TV y Mouse. Borrar elimina un carácter en la TV.",13)
         column.requestFocus()
         refresh()
+    }
+
+    private lateinit var primaryClick: Button
+    private lateinit var secondaryClick: Button
+
+    private fun updateMode() {
+        mode.text = if (pad.tvMode) "Mando TV  ⇄" else "Mouse  ⇄"
+        primaryClick.text = if (pad.tvMode) "Aceptar" else "Clic izquierdo"
+        secondaryClick.text = if (pad.tvMode) "Volver" else "Clic derecho"
     }
 
     private fun spanish() = prefs.getBoolean("latam", true)
@@ -193,6 +230,8 @@ class MainActivity : Activity() {
         text.isEnabled = idle
         submit.isEnabled = idle
         layout.isEnabled = idle
+        mode.isEnabled = idle
+        speed.isEnabled = idle
         mic.isEnabled = !sending
         mic.text = if (speech == null) "Dictar" else "Cancelar"
         send.isEnabled = speech == null
@@ -219,11 +258,12 @@ class MainActivity : Activity() {
         if (!connected || sending) return
         sending = true
         pad.release()
-        message.text = "Enviando al televisor…"
+        if (isText) message.text = "Enviando al televisor…"
         refresh()
-        remote?.type(keys, isText) {
+        remote?.type(keys, isText, pace) {
             sending = false
-            message.text = "Enviado por Bluetooth. Comprueba la pantalla de la TV."
+            if (isText) message.text = if (submit.isChecked) "Enviado. Comprueba los resultados en la TV."
+                else "Revisa el texto en la TV. Si está completo, pulsa Enter."
             refresh()
         }
     }
@@ -301,7 +341,7 @@ class MainActivity : Activity() {
             connected = true
             prefs.edit().putString("host",device.address).apply()
             state.text = "●  ${device.name ?: "TV Bluetooth"}"
-            message.text = "Enfoca el buscador de la TV. Dictar envía el texto al terminar."
+            message.text = "Abre Buscar y espera a que aparezca el teclado. Dictar envía la frase al terminar."
             refresh()
         }, {
             connected = false

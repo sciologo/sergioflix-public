@@ -1,8 +1,8 @@
-# Luna Remote 0.2 | Teclado y mouse Bluetooth
+# Luna Remote 0.3 | Teclado y mouse Bluetooth
 
 ## Uso desde el celular
 
-Instala el APK sobre la versión 0.1. Conserva los datos del modo WiFi si ambos
+Instala el APK sobre la versión anterior. Conserva los datos del modo WiFi si ambos
 paquetes usan la misma firma. Bluetooth funciona directamente desde Android 9
 en teléfonos con perfil HID Device y receptores que admitan teclado y mouse.
 El modo WiFi sigue disponible en Android 8. La pantalla Bluetooth funciona sin
@@ -15,16 +15,30 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
    de visibilidad. En Samsung MU de 2017 busca General → Administrador de
    dispositivos externos → Administrador de teclado → Agregar teclado Bluetooth.
    Selecciona el teléfono, confirma el enlace y vuelve a pulsar Conectar si hace falta.
-4. Enfoca el campo de búsqueda con el touchpad o las flechas y Enter. Espera
+4. En **Mando TV** desliza un dedo para mover la selección un paso. Toca para
+   aceptar y mantén pulsado para volver. Usa estos gestos o las flechas para
+   enfocar el buscador de YouTube cuando la app no muestre el puntero. Espera
    hasta ver el cursor o el teclado de la app receptora. Escribe
    o pega «pink floyd» y pulsa **Enviar**. El botón **Dictar** pide el permiso
    de micrófono y envía automáticamente la transcripción al finalizar si la TV
    sigue conectada. El reconocedor del sistema usa es-CL y puede requerir Internet.
-   Desactiva **Pulsar Enter después del texto** para revisar el campo de destino.
-5. Un toque hace clic. Mantén y desliza para arrastrar. Dos dedos mueven la rueda.
+   Por defecto revisa el campo de destino y pulsa Enter por separado. Puedes activar
+   **Pulsar Enter después del texto** para confirmar automáticamente.
+5. Pulsa **Mando TV ⇄** para cambiar a **Mouse** cuando la app acepte puntero.
+   Un toque hace clic. Mantén y desliza para arrastrar. Dos dedos mueven la rueda.
    El botón **Borrar** envía retroceso a la TV. El interruptor de distribución
    cambia entre Español Latinoamérica e Inglés US. Debe coincidir con la TV.
    No admite emojis. Si una tecla no está representada se rechaza toda la frase.
+
+### Si se pierden letras
+
+En **Ritmo** prueba TV (predeterminado) y después Lento. Rápido conserva
+la cadencia de letras de 0.2. Desactiva Enter automático para comprobar el texto
+antes de enviarlo a buscar. En un campo vacío compara «queen 1985» y «pink floyd»
+en el buscador de la TV y en el navegador. Si solo cambian símbolos o acentos,
+revisa que el idioma del teclado físico en la TV coincida con el del mando.
+El enlace Bluetooth no informa a Luna qué letras aceptó la aplicación.
+No hay reintento automático que pueda duplicar el texto.
 
 La app debe estar en primer plano. Al salir libera las teclas y el enlace.
 Intenta reconectar al volver. **Desconectar** borra la preferencia de Luna,

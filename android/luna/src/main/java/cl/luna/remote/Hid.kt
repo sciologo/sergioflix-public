@@ -8,6 +8,31 @@ internal object Hid {
     const val MOUSE = 2
     const val ENTER = 40
     const val BACKSPACE = 42
+
+    // Separar la tecla de su liberación y dejar tiempo para las sugerencias.
+    enum class Pace(val title: String, val press: Long, val gap: Long) {
+        TV("TV", 48, 82), SLOW("Lento", 65, 165), FAST("Rápido", 22, 22);
+
+        fun rest(current: ByteArray, next: ByteArray?): Long = when {
+            next == null -> 0
+            next[2].toInt() == ENTER -> if (this == FAST) 160 else 420
+            this == FAST -> gap
+            current[2] == next[2] || current[2].toInt() == 44 -> gap + 65
+            else -> gap
+        }
+    }
+
+    // Las apps de TV pueden aceptar las flechas aunque no dibujen el puntero.
+    // Se ejecuta una sola acción al soltar, sin repetir mientras se desliza.
+    fun navigation(dx: Float, dy: Float, durationMs: Long): Int? {
+        val horizontal = kotlin.math.abs(dx)
+        val vertical = kotlin.math.abs(dy)
+        if (maxOf(horizontal, vertical) < 8) return if (durationMs >= 600) 41 else ENTER
+        if (maxOf(horizontal, vertical) < 22) return null
+        return if (horizontal > vertical) {
+            if (dx > 0) 79 else 80
+        } else if (dy > 0) 81 else 82
+    }
     val descriptor = intArrayOf(
         // Teclado estándar de ocho bytes, con LED de bloqueo como salida.
         0x05,1, 0x09,6, 0xA1,1, 0x85,KEYBOARD, 0x05,7,

@@ -9,7 +9,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Un dedo mueve, toque hace clic, mantener y mover arrastra, dos dedos desplazan. */
-internal class Touchpad(context: Context, private val send: (Int,Int,Int,Int) -> Unit) : TextView(context) {
+internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
+                        private val send: (Int,Int,Int,Int) -> Unit) : TextView(context) {
+    var tvMode = false
+        set(value) {
+            release()
+            field = value
+            text = if (value) "Desliza para navegar · Toca para elegir\nMantén pulsado para volver"
+                else "Desliza para mover · Toca para hacer clic\nDos dedos para desplazar"
+        }
     private var x = 0f
     private var y = 0f
     private var wheel = 0f
@@ -24,19 +32,40 @@ internal class Touchpad(context: Context, private val send: (Int,Int,Int,Int) ->
 
     init {
         gravity = Gravity.CENTER
-        text = "Desliza para mover · Toca para hacer clic\nDos dedos para desplazar"
         isClickable = true
     }
 
     override fun performClick(): Boolean {
         super.performClick()
-        send(1,0,0,0)
-        send(0,0,0,0)
+        if (tvMode) navigate(Hid.ENTER)
+        else {
+            send(1,0,0,0)
+            send(0,0,0,0)
+        }
         return true
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!isEnabled) return false
+        if (tvMode) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    x = e.x
+                    y = e.y
+                    moved = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> moved = true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent.requestDisallowInterceptTouchEvent(false)
+                    if (!moved && e.actionMasked == MotionEvent.ACTION_UP) {
+                        val key = Hid.navigation((e.x-x)/density, (e.y-y)/density, e.eventTime-e.downTime)
+                        if (key == Hid.ENTER) performClick() else if (key != null) navigate(key)
+                    }
+                }
+            }
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
