@@ -1,4 +1,4 @@
-# Luna Remote 0.5 | Teclado y mouse Bluetooth
+# Luna Remote 0.6 | Teclado y mouse Bluetooth
 
 ## Uso desde el celular
 
@@ -18,23 +18,30 @@ iniciar el PC, abrir la API ni introducir el código de Luna.
 4. Desliza el dedo por el centro para mover la selección o usa las flechas.
    Toca **OK** para elegir. Mantén el centro pulsado para volver o usa la flecha
    curva. En YouTube deja activo el modo de flechas si no aparece el puntero.
-5. Abre **Buscar** en la TV y espera a que el campo esté vacío y tenga el foco.
-   Toca el campo de Luna. **En vivo** envía los cambios por Bluetooth mientras
-   escribes o borras. Puedes pegar hasta 200 caracteres. La lupa del mando o
-   del teclado espera a que terminen las teclas y confirma con Enter una vez.
-   Al completar la búsqueda se limpia el campo local.
-6. **Dictar** pide permiso de micrófono y envía la transcripción final a la TV
-   conectada. Pulsa la lupa para confirmar o activa **Buscar al dictar** en
-   **⋯** para confirmar automáticamente. El reconocedor del sistema usa es-CL
-   y puede requerir Internet. Sin conexión se conserva el texto como borrador
-   hasta que pulses la lupa. El botón rojo permite detener el envío o el dictado.
-7. Toca el icono de mouse para pasar a puntero. Un toque hace clic, mantener
+5. Al actualizar desde 0.5 se inicia en **YouTube** con **OK**, aunque antes se
+   usara el mouse. Si el centro dice **Clic**, toca el icono de TV para volver
+   a YouTube. El cambio es manual. Luna no sabe qué aplicación está en pantalla.
+   Abre **Buscar** en la TV y espera a que el campo esté vacío y tenga el foco.
+   Escribe y corrige en el celular. La lupa envía el texto y confirma con Enter.
+   El MU6100 puede interpretar Backspace como Volver. Este perfil no transmite
+   las correcciones ni ofrece el borrado remoto. Si ya hay texto en la TV,
+   usa las flechas y **OK** sobre Borrar en el teclado de YouTube.
+6. **Dictar** pide permiso de micrófono. En YouTube revisa el dictado y toca
+   la lupa o activa **Buscar al dictar** en **⋯** para enviar y confirmar
+   automáticamente. El reconocedor del sistema usa es-CL y puede requerir Internet.
+   Sin conexión queda un borrador. El botón rojo permite detener el envío o dictado.
+7. Para el navegador, toca el icono de mouse. Un toque hace clic, mantener
    y deslizar arrastra y dos dedos mueven la rueda. Mantener Volver en este modo
-   hace clic derecho. El icono de TV restaura los gestos con flechas. Los tres
-   botones inferiores envían bajar volumen, silencio y subir volumen mediante
-   HID Consumer Control. Su efecto depende del receptor.
+   hace clic derecho. Los tres botones inferiores envían bajar volumen, silencio
+   y subir volumen mediante HID Consumer Control. Su efecto depende del receptor.
 
 ### Edición y recuperación
+
+**⋯ → Escritura** permite escoger YouTube, En vivo o Por frase. Cambiar al
+mouse usa En vivo por defecto. En vivo envía las ediciones mientras escribes
+y admite borrado remoto. Úsalo solo donde funcione Backspace. La lupa o la
+tecla de búsqueda espera a que terminen las teclas y confirma con Enter una vez.
+La longitud máxima es de 200 caracteres.
 
 El teléfono muestra lo que intentas escribir. Luna solo conoce las teclas enviadas.
 Si editas en medio, borra y vuelve a escribir el final desde la primera diferencia.
@@ -44,8 +51,7 @@ en la TV y usa **⋯ → Limpiar solo el celular** antes de volver a escribir.
 Una desconexión cancela las teclas pendientes y deja un borrador sin retransmitir.
 Al pulsar la lupa con un borrador se envía la frase completa.
 
-En **⋯** también puedes cambiar a **Por frase**, enviar sin buscar, pulsar Enter
-o borrar un carácter de la TV. Elige Español LATAM o Inglés US según el teclado
+En **⋯** puedes enviar sin buscar o pulsar Enter. Elige Español LATAM o Inglés US según el teclado
 físico configurado en la TV. Si hay un carácter incompatible como un emoji,
 corrígelo para continuar. Las letras ya enviadas pueden seguir en la pantalla.
 

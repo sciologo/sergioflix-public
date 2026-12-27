@@ -201,8 +201,8 @@ internal class RemotePanel(context: Context, navigate: (Int) -> Unit,
     fun showMode(tv: Boolean) {
         pad.tvMode = tv
         mode.setImageResource(if (tv) R.drawable.ic_mouse else R.drawable.ic_tv)
-        mode.contentDescription = if (tv) "Usar mouse" else "Usar flechas"
+        mode.contentDescription = if (tv) "Mouse y escritura para navegador" else "YouTube con flechas y OK"
         mode.setColorFilter(if (tv) Color.WHITE else red)
-        hint.text = if (tv) "Desliza para navegar · Toca para elegir" else "Mouse · Dos dedos para desplazar"
+        hint.text = if (tv) "Desliza para navegar · Toca para elegir" else "Mouse · Toca el icono de TV para usar OK"
     }
 }

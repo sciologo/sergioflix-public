@@ -68,7 +68,10 @@ internal class Touchpad(context: Context, private val navigate: (Int) -> Unit,
 
     override fun performClick(): Boolean {
         super.performClick()
-        if (tvMode) navigate(Hid.ENTER)
+        if (tvMode) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            navigate(Hid.ENTER)
+        }
         else {
             send(1,0,0,0)
             send(0,0,0,0)

@@ -13,6 +13,14 @@ internal object Hid {
     const val ENTER = 40
     const val BACKSPACE = 42
 
+    // El MU6100 interpreta Backspace como Volver en YouTube. En ese perfil
+    // las correcciones se hacen en el celular antes del envío por frase.
+    enum class InputMode(val title: String) {
+        YOUTUBE("YouTube · editar aquí"), LIVE("En vivo"), PHRASE("Por frase");
+        val sendChanges get() = this == LIVE
+        fun allows(code: Int) = this != YOUTUBE || code != BACKSPACE
+    }
+
     // Separar la tecla de su liberación y dejar tiempo para las sugerencias.
     enum class Pace(val title: String, val press: Long, val gap: Long) {
         TV("TV", 48, 82), SLOW("Lento", 65, 165), FAST("Rápido", 22, 22),

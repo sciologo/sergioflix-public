@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private val state get() = ui.state
     private val text get() = ui.text
     private val live = LiveText()
+    private var inputMode = Hid.InputMode.YOUTUBE
     private var updating = false
     private var streaming = false
     private var attached = false
@@ -48,6 +49,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pace = Hid.Pace.values().firstOrNull { it.name == prefs.getString("pace", null) } ?: Hid.Pace.TV
+        inputMode = Hid.InputMode.values().firstOrNull { it.name == prefs.getString("inputMode",null) }
+            ?: Hid.InputMode.YOUTUBE
         ui = RemotePanel(this,::navigate) { b,x,y,w ->
             // Un clic puede llevar el foco a otro campo de la TV.
             if (b != 0 && attached) {
@@ -57,7 +60,7 @@ class MainActivity : Activity() {
             remote?.pointer(b,x,y,w)
         }
         setContentView(ui)
-        ui.showMode(prefs.getBoolean("tvMode",true))
+        ui.showMode(youtube() || prefs.getBoolean("tvMode",true))
         state.setOnClickListener { if (connected) options() else begin(true) }
         ui.more.setOnClickListener { options() }
         ui.keyboard.setOnClickListener {
@@ -65,10 +68,11 @@ class MainActivity : Activity() {
             getSystemService(InputMethodManager::class.java).showSoftInput(text,0)
         }
         ui.mode.setOnClickListener {
-            ui.showMode(!pad.tvMode)
-            prefs.edit().putBoolean("tvMode",pad.tvMode).apply()
-            message.text = if (pad.tvMode) "Flechas · Mantén el centro para volver"
-                else "Mouse · Mantén y mueve para arrastrar"
+            if (pad.tvMode) {
+                val other = prefs.getString("mouseInput",null)
+                val mode = if (other == Hid.InputMode.PHRASE.name) Hid.InputMode.PHRASE else Hid.InputMode.LIVE
+                changeInput(mode,false)
+            } else changeInput(Hid.InputMode.YOUTUBE,true)
         }
         ui.back.setOnClickListener { navigate(41) }
         ui.back.setOnLongClickListener {
@@ -113,11 +117,24 @@ class MainActivity : Activity() {
     }
 
     private fun spanish() = prefs.getBoolean("latam",true)
-    private fun liveEnabled() = prefs.getBoolean("live",true)
+    private fun youtube() = inputMode == Hid.InputMode.YOUTUBE
+    private fun liveEnabled() = inputMode.sendChanges
+
+    private fun changeInput(mode: Hid.InputMode, tv: Boolean) {
+        if (attached) detach(clear = true)
+        inputMode = mode
+        ui.showMode(tv)
+        val edit = prefs.edit().putString("inputMode",mode.name).putBoolean("tvMode",tv)
+        if (!tv) edit.putString("mouseInput",mode.name)
+        edit.apply()
+        message.text = instructions()
+    }
+
     private fun autoEnter() = prefs.getBoolean("enter",false)
 
     private fun instructions() = when {
-        !connected -> "Toca Conectar TV para usar Bluetooth"
+        !connected -> if (youtube()) "YouTube · Toca Conectar TV" else "Toca Conectar TV para usar Bluetooth"
+        youtube() -> "YouTube · Edita aquí y busca con la lupa"
         !liveEnabled() -> "Por frase · Toca la lupa para enviar y buscar"
         !attached && text.length() > 0 -> "Borrador · La lupa enviará la frase completa"
         else -> "En vivo · Abre un campo vacío en la TV"
@@ -144,10 +161,14 @@ class MainActivity : Activity() {
         items[if (connected) "Desconectar TV" else "Conectar TV"] = {
             if (connected) disconnect() else begin(true)
         }
-        items[if (liveEnabled()) "Escritura en vivo ✓ · Cambiar a frase" else "Por frase · Activar en vivo"] = {
-            if (attached) detach(clear = true)
-            prefs.edit().putBoolean("live",!liveEnabled()).apply()
-            message.text = instructions()
+        items["Escritura · ${inputMode.title}"] = {
+            val modes = Hid.InputMode.values()
+            AlertDialog.Builder(this).setTitle("Escritura")
+                .setSingleChoiceItems(modes.map { it.title }.toTypedArray(),inputMode.ordinal) { d, i ->
+                    val mode = modes[i]
+                    changeInput(mode,mode == Hid.InputMode.YOUTUBE || pad.tvMode)
+                    d.dismiss()
+                }.show()
         }
         items["Ritmo de escritura · ${pace.title}"] = {
             AlertDialog.Builder(this).setTitle("Ritmo de escritura")
@@ -168,7 +189,7 @@ class MainActivity : Activity() {
         }
         if (connected) {
             if (!liveEnabled()) items["Escribir frase sin buscar"] = { transmit(false) }
-            items["Borrar una letra en la TV"] = {
+            if (!youtube()) items["Borrar una letra en la TV"] = {
                 if (attached && valid && text.length() > 0) text.text.delete(text.length()-1,text.length())
                 else navigate(Hid.BACKSPACE)
             }
@@ -193,6 +214,11 @@ class MainActivity : Activity() {
             control.isEnabled = idle && connected
             control.alpha = if (control.isEnabled) 1f else .66f
         }
+        // OK durante la última letra se encola como una única confirmación.
+        if (connected && streaming && pad.tvMode && canEdit) {
+            pad.isEnabled = true
+            pad.alpha = 1f
+        }
         state.isEnabled = idle
         ui.mode.isEnabled = idle
         text.isEnabled = canEdit
@@ -211,11 +237,15 @@ class MainActivity : Activity() {
     }
 
     private fun navigate(code: Int) {
-        if (!connected || sending || speech != null) return
+        if (!connected || speech != null || !inputMode.allows(code)) return
+        if (sending) {
+            if (streaming && code == Hid.ENTER && !live.submit) search()
+            return
+        }
         hideKeyboard()
         if (attached) detach(clear = true)
         write(listOf(Hid.key(code)))
-        message.text = instructions()
+        if (connected) message.text = instructions()
     }
 
     private fun volume(mask: Int) {
@@ -351,7 +381,11 @@ class MainActivity : Activity() {
             else {
                 setDraft(phrase)
                 if (host != null && remote?.device == host) {
-                    if (liveEnabled()) stream(phrase,autoEnter()) else transmit(autoEnter())
+                    when {
+                        liveEnabled() -> stream(phrase,autoEnter())
+                        youtube() && !autoEnter() -> message.text = "Revisa el dictado y toca la lupa"
+                        else -> transmit(autoEnter())
+                    }
                 } else {
                     detach()
                     message.text = "Borrador listo · Conecta la TV y toca la lupa"

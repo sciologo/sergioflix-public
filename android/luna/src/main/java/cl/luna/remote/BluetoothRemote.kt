@@ -169,7 +169,8 @@ internal class BluetoothRemote(
         if (writing || target == null) return
         writing = true
         val frames = if (isText) Hid.frames(keys, pace) else
-            listOf(Hid.Frame(keys.single(), 55), Hid.Frame(Hid.key(), 0))
+            listOf(Hid.Frame(keys.single(), if (keys.single()[2].toInt() == Hid.ENTER) 95 else 55),
+                Hid.Frame(Hid.key(), 0))
         var index = 0
         fun next() {
             if (!writing || closed) return

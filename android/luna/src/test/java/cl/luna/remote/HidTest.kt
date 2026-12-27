@@ -51,6 +51,25 @@ class HidTest {
         assertNull(Hid.navigation(14f, 3f, 125))
     }
 
+    @Test fun youtubeDoesNotNavigateOnDelete() {
+        val mode = Hid.InputMode.YOUTUBE
+        assertFalse(mode.sendChanges)
+        assertFalse(mode.allows(Hid.BACKSPACE))
+        assertTrue(mode.allows(Hid.ENTER))
+        assertTrue(mode.allows(41)) // Volver sigue siendo una acción explícita.
+        assertTrue(Hid.InputMode.LIVE.sendChanges)
+        assertTrue(Hid.InputMode.LIVE.allows(Hid.BACKSPACE))
+        assertFalse(Hid.InputMode.PHRASE.sendChanges)
+    }
+
+    @Test fun editedSearchConfirmsOnlyOnce() {
+        val keys = Hid.encode("Karaoke Pink Floyd",true,true)
+        val reports = Hid.frames(keys,Hid.Pace.YOUTUBE).map { it.bytes[2].toInt() }
+        assertFalse(reports.contains(Hid.BACKSPACE))
+        assertFalse(reports.contains(41))
+        assertEquals(1,reports.count { it == Hid.ENTER })
+    }
+
     @Test fun pacing() {
         val e = Hid.key(8)
         val n = Hid.key(17)
